@@ -175,6 +175,9 @@ var registry = map[string]setter{
 	"INSTEADLY_GIGGY_TTS_VOICE": {
 		apply: strSetter(func(c *Config, v string) { c.Giggy.TTS.DefaultVoice = v }),
 	},
+	"INSTEADLY_GIGGY_TTS_MODE": {
+		apply: strSetter(func(c *Config, v string) { c.Giggy.TTS.Mode = v }),
+	},
 }
 
 func strSetter(fn func(*Config, string)) func(*Config, string) error {
@@ -252,7 +255,7 @@ func defaults() Config {
 		},
 		Giggy: Giggy{
 			BaseURL: "https://api.giggy.ai",
-			TTS:     GiggyTTS{DefaultVoice: "912cc55b-d819-5eda-9d89-df2ec59bb565"},
+			TTS:     GiggyTTS{DefaultVoice: "912cc55b-d819-5eda-9d89-df2ec59bb565", Mode: "fast"},
 		},
 		Mistral: Mistral{
 			BaseURL: "https://api.mistral.ai",

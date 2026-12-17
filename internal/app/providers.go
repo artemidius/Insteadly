@@ -174,6 +174,7 @@ func buildTTS(c config.TTS, mistral config.Mistral, giggy config.Giggy, log *slo
 			APIKey:       giggy.APIKey,
 			BaseURL:      giggy.BaseURL,
 			DefaultVoice: giggy.TTS.DefaultVoice,
+			Mode:         giggy.TTS.Mode,
 			Logger:       log,
 		})
 		if err != nil {

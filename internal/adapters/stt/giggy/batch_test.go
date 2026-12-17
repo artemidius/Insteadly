@@ -165,8 +165,8 @@ func TestTranscribeFileRawWavBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse query: %v", err)
 	}
-	if got := query.Get("mode"); got != "batch" {
-		t.Errorf("mode = %q, want batch", got)
+	if got := query.Get("mode"); got != "fast" {
+		t.Errorf("mode = %q, want fast", got)
 	}
 	if got := query.Get("language"); got != "de" {
 		t.Errorf("language = %q, want de", got)
@@ -219,8 +219,8 @@ func TestTranscribeFileEmptyTextAndNoLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse query: %v", err)
 	}
-	if got := query.Get("mode"); got != "batch" {
-		t.Errorf("mode = %q", got)
+	if got := query.Get("mode"); got != "fast" {
+		t.Errorf("mode = %q, want fast", got)
 	}
 	if _, ok := query["language"]; ok {
 		t.Error("language must be omitted when unset")

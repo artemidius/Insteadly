@@ -16,6 +16,11 @@ import (
 const (
 	defaultBaseURL = "https://api.giggy.ai"
 	defaultVoice   = "912cc55b-d819-5eda-9d89-df2ec59bb565"
+
+	modeFast           = "fast"
+	modeStreaming      = "streaming"
+	fastOutputFormat   = "mp3_24000_160"
+	streamOutputFormat = "pcm_24000"
 )
 
 // Config is the adapter's own settings.
@@ -23,16 +28,19 @@ type Config struct {
 	APIKey       string
 	BaseURL      string
 	DefaultVoice string
+	Mode         string // "fast" (default) | "streaming"
 	HTTPClient   *http.Client
 	Logger       *slog.Logger
 }
 
 // Adapter implements ports.TextToSpeech with Giggy synthesis.
 type Adapter struct {
-	cfg        Config
-	baseURL    string
-	httpClient *http.Client
-	log        *slog.Logger
+	cfg          Config
+	baseURL      string
+	httpClient   *http.Client
+	log          *slog.Logger
+	mode         string
+	outputFormat string
 }
 
 var _ ports.TextToSpeech = (*Adapter)(nil)
@@ -48,6 +56,18 @@ func New(cfg Config) (*Adapter, error) {
 	if cfg.DefaultVoice == "" {
 		cfg.DefaultVoice = defaultVoice
 	}
+	if cfg.Mode == "" {
+		cfg.Mode = modeFast
+	}
+	var outputFormat string
+	switch cfg.Mode {
+	case modeFast:
+		outputFormat = fastOutputFormat
+	case modeStreaming:
+		outputFormat = streamOutputFormat
+	default:
+		return nil, errors.New("giggy tts: invalid mode")
+	}
 	base, err := normalizeBaseURL(cfg.BaseURL)
 	if err != nil {
 		return nil, err
@@ -59,7 +79,10 @@ func New(cfg Config) (*Adapter, error) {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Adapter{cfg: cfg, baseURL: base, httpClient: cfg.HTTPClient, log: log}, nil
+	return &Adapter{
+		cfg: cfg, baseURL: base, httpClient: cfg.HTTPClient, log: log,
+		mode: cfg.Mode, outputFormat: outputFormat,
+	}, nil
 }
 
 func normalizeBaseURL(raw string) (string, error) {

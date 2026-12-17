@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,8 +26,7 @@ const (
 	maxTotalText    = 8000 // Giggy's documented text buffer
 	finalDrainLimit = 30 * time.Second
 	audioReadChunk  = 8 << 10
-	ttsMode         = "streaming"
-	ttsOutputFormat = "pcm_24000"
+	maxMP3Bytes     = 8 << 20
 )
 
 // synthesizeRequest is the REST body of one streaming synthesis.
@@ -120,11 +120,15 @@ func (s *realtimeStream) reader() {
 	body, err := json.Marshal(synthesizeRequest{
 		Text:         s.textSnapshot(),
 		VoiceID:      s.voice,
-		Mode:         ttsMode,
-		OutputFormat: ttsOutputFormat,
+		Mode:         s.adapter.mode,
+		OutputFormat: s.adapter.outputFormat,
 	})
 	if err != nil {
 		s.fail(fmt.Errorf("giggy tts: encode request: %w", err))
+		return
+	}
+	if s.adapter.mode == modeFast {
+		s.readFast(body)
 		return
 	}
 	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.adapter.synthesizeURL(), bytes.NewReader(body))
@@ -145,6 +149,10 @@ func (s *realtimeStream) reader() {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusSeeOther {
+		s.fail(&ProtocolError{Code: "unexpected redirect in streaming mode"})
+		return
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		s.fail(decodeAPIError(resp))
 		return
@@ -156,6 +164,100 @@ func (s *realtimeStream) reader() {
 		s.fail(err)
 		return
 	}
+}
+
+// readFast performs the fast-mode flow: POST, stop at the 303, then fetch the signed MP3
+// artifact without the API key. The key is never forwarded to the artifact host.
+func (s *realtimeStream) readFast(body []byte) {
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.adapter.synthesizeURL(), bytes.NewReader(body))
+	if err != nil {
+		s.fail(fmt.Errorf("giggy tts: build request: %w", err))
+		return
+	}
+	req.Header = s.adapter.authHeader()
+	req.Header.Set("Content-Type", "application/json")
+
+	client := *s.adapter.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.fail(fmt.Errorf("giggy tts: synthesize: %w", err))
+		return
+	}
+	if resp.StatusCode != http.StatusSeeOther {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			s.fail(&ProtocolError{Code: "unexpected 200 in fast mode"})
+			return
+		}
+		s.fail(decodeAPIError(resp))
+		return
+	}
+	location := resp.Header.Get("Location")
+	_ = resp.Body.Close()
+	if !validRedirectLocation(location) {
+		s.fail(&ProtocolError{Code: "missing redirect location"})
+		return
+	}
+
+	getReq, err := http.NewRequestWithContext(s.ctx, http.MethodGet, location, nil)
+	if err != nil {
+		s.fail(&ProtocolError{Code: "missing redirect location"})
+		return
+	}
+	artifact, err := s.adapter.httpClient.Do(getReq)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.fail(fmt.Errorf("giggy tts: fetch audio: %w", err))
+		return
+	}
+	defer artifact.Body.Close()
+	if artifact.StatusCode < 200 || artifact.StatusCode >= 300 {
+		s.fail(decodeAPIError(artifact))
+		return
+	}
+	if err := s.decodeMP3ToFrames(artifact.Body); err != nil {
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.fail(err)
+		return
+	}
+}
+
+// validRedirectLocation accepts only an absolute http(s) URL with a host.
+func validRedirectLocation(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// decodeMP3ToFrames reads the bounded MP3 body and feeds its decoded mono samples through
+// the canonical resampler and framer.
+func (s *realtimeStream) decodeMP3ToFrames(body io.Reader) error {
+	data, err := io.ReadAll(io.LimitReader(body, maxMP3Bytes+1))
+	if err != nil {
+		return fmt.Errorf("giggy tts: read audio: %w", err)
+	}
+	if len(data) > maxMP3Bytes {
+		return &ProtocolError{Code: "audio too large"}
+	}
+	return decodeMP3(data, func(samples []float64) {
+		out := s.res.feed(samples)
+		s.emitFrames(s.fr.push(int16LE(out)))
+	})
 }
 
 // streamBody decodes the raw little-endian int16 PCM body progressively. The body length

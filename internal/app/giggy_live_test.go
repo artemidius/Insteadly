@@ -36,40 +36,51 @@ func TestLiveGiggy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
-	// --- TTS ---
-	tts, err := ttsgiggy.New(ttsgiggy.Config{APIKey: key})
-	if err != nil {
-		t.Fatalf("tts New: %v", err)
+	// --- TTS, both modes ---
+	var fastFrames [][]byte
+	for _, mode := range []string{"fast", "streaming"} {
+		t.Run("tts-"+mode, func(t *testing.T) {
+			tts, err := ttsgiggy.New(ttsgiggy.Config{APIKey: key, Mode: mode})
+			if err != nil {
+				t.Fatalf("tts New: %v", err)
+			}
+			ttsStream, err := tts.Speak(ctx, ports.SpeakOptions{})
+			if err != nil {
+				t.Fatalf("tts Speak: %v", err)
+			}
+			// Giggy needs a 4+ word request; shorter text can clip, rush, or fail.
+			if err := ttsStream.FeedText(ctx, "Guten Tag. Ich möchte bitte einen Termin vereinbaren."); err != nil {
+				t.Fatalf("tts FeedText: %v", err)
+			}
+			audioDone := make(chan struct{})
+			var frames [][]byte
+			go func() {
+				for chunk := range ttsStream.Audio() {
+					frames = append(frames, chunk.Data)
+				}
+				close(audioDone)
+			}()
+			if err := ttsStream.Close(ctx); err != nil {
+				t.Fatalf("tts Close: %v", err)
+			}
+			<-audioDone
+			if len(frames) == 0 {
+				t.Fatal("TTS produced no canonical frames")
+			}
+			for _, frame := range frames {
+				if len(frame) != domain.FrameBytes {
+					t.Fatalf("TTS frame length = %d, want %d", len(frame), domain.FrameBytes)
+				}
+			}
+			t.Logf("live TTS %s produced %d canonical frames", mode, len(frames))
+			if mode == "fast" {
+				fastFrames = frames
+			}
+		})
 	}
-	ttsStream, err := tts.Speak(ctx, ports.SpeakOptions{})
-	if err != nil {
-		t.Fatalf("tts Speak: %v", err)
+	if len(fastFrames) == 0 {
+		t.Fatal("live fast TTS produced no canonical frames")
 	}
-	// Giggy needs a 4+ word request; shorter text can clip, rush, or fail.
-	if err := ttsStream.FeedText(ctx, "Guten Tag. Ich möchte bitte einen Termin vereinbaren."); err != nil {
-		t.Fatalf("tts FeedText: %v", err)
-	}
-	audioDone := make(chan struct{})
-	var frames [][]byte
-	go func() {
-		for chunk := range ttsStream.Audio() {
-			frames = append(frames, chunk.Data)
-		}
-		close(audioDone)
-	}()
-	if err := ttsStream.Close(ctx); err != nil {
-		t.Fatalf("tts Close: %v", err)
-	}
-	<-audioDone
-	if len(frames) == 0 {
-		t.Fatal("TTS produced no canonical frames")
-	}
-	for _, frame := range frames {
-		if len(frame) != domain.FrameBytes {
-			t.Fatalf("TTS frame length = %d, want %d", len(frame), domain.FrameBytes)
-		}
-	}
-	t.Logf("live TTS produced %d canonical frames", len(frames))
 
 	// --- Live STT ---
 	stt, err := sttgiggy.New(sttgiggy.Config{APIKey: key})
@@ -88,7 +99,7 @@ func TestLiveGiggy(t *testing.T) {
 		}
 		resDone <- events
 	}()
-	for _, frame := range frames {
+	for _, frame := range fastFrames {
 		if err := sttStream.Feed(ctx, domain.AudioChunk{Data: frame}); err != nil {
 			t.Fatalf("stt Feed: %v", err)
 		}
@@ -109,7 +120,7 @@ func TestLiveGiggy(t *testing.T) {
 
 	// --- Batch ---
 	var pcm bytes.Buffer
-	for _, frame := range frames {
+	for _, frame := range fastFrames {
 		pcm.Write(frame)
 	}
 	transcript, err := stt.TranscribeFile(ctx, bytes.NewReader(pcm.Bytes()), ports.BatchOptions{Language: "de"})

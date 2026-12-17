@@ -179,6 +179,7 @@ type Giggy struct {
 // GiggyTTS holds the Giggy text-to-speech settings.
 type GiggyTTS struct {
 	DefaultVoice string // Giggy voice UUID; non-secret
+	Mode         string // "fast" | "streaming"
 }
 
 // OpenAI holds the OpenAI ChatGPT settings used by the alternative Dialogue adapter.
@@ -250,6 +251,7 @@ var (
 	// providers stay on the Dialogue port only.
 	dialogueProviders = []string{"mistral", "stub", "openai", "deepseek"}
 	mistralTTSModes   = []string{"realtime", "offline"}
+	giggyTTSModes     = []string{"fast", "streaming"}
 	storageProviders  = []string{"local", "postgres"}
 	authModes         = []string{"off", "cookie"}
 	paymentProviders  = []string{"stub", "stripe"}
@@ -640,6 +642,9 @@ func (c Config) validateGiggy() error {
 	if err := checkNonEmptyTrim("giggy.tts.voice", c.Giggy.TTS.DefaultVoice); err != nil {
 		return err
 	}
+	if err := checkEnum("giggy.tts.mode", c.Giggy.TTS.Mode, giggyTTSModes); err != nil {
+		return err
+	}
 	if (c.TTS.Provider == "giggy" || c.STT.Provider == "giggy") && strings.TrimSpace(c.Giggy.APIKey) == "" {
 		return fmt.Errorf("config: giggy.api_key: required when a giggy provider is selected")
 	}
@@ -785,6 +790,7 @@ func (c Config) Summary() map[string]any {
 		"mistral.dialogue.model":                c.Mistral.Dialogue.Model,
 		"giggy.api_base_url":                    c.Giggy.BaseURL,
 		"giggy.tts.voice":                       c.Giggy.TTS.DefaultVoice,
+		"giggy.tts.mode":                        c.Giggy.TTS.Mode,
 		"giggy.api_key":                         redacted(c.Giggy.APIKey),
 	}
 }

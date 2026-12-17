@@ -18,12 +18,14 @@ import (
 const (
 	maxBatchInputBytes    = 64 << 20 // 64 MiB ≈ 34 minutes of canonical PCM
 	maxBatchResponseBytes = 16 << 20 // 16 MiB JSON response
-	batchMode             = "batch"
-	initialPollDelay      = 500 * time.Millisecond
-	maxPollDelay          = 5 * time.Second
+	// Fast and Batch share the 202 -> poll -> signed result.url -> keyless text fetch flow,
+	// confirmed against the OpenAPI; Fast is faster and lower-latency.
+	batchMode        = "fast"
+	initialPollDelay = 500 * time.Millisecond
+	maxPollDelay     = 5 * time.Second
 )
 
-// batchAccepted is the 202 response from POST ?mode=batch.
+// batchAccepted is the 202 response from POST ?mode=fast.
 type batchAccepted struct {
 	Generation struct {
 		GenerationUUID string `json:"generation_uuid"`

@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +43,13 @@ type giggyTTSConn struct {
 	body          map[string]any
 }
 
+type giggyTTSGet struct {
+	method        string
+	xiKey         string
+	authorization string
+	path          string
+}
+
 type giggySTTConn struct {
 	xiKey         string
 	authorization string
@@ -56,17 +64,24 @@ type giggySTTConn struct {
 type giggyFake struct {
 	t   *testing.T
 	srv *httptest.Server
+	mp3 []byte
 
-	mu  sync.Mutex
-	tts []*giggyTTSConn
-	stt []*giggySTTConn
+	mu      sync.Mutex
+	tts     []*giggyTTSConn
+	ttsGets []*giggyTTSGet
+	stt     []*giggySTTConn
 }
 
 func newGiggyFake(t *testing.T) *giggyFake {
 	t.Helper()
-	f := &giggyFake{t: t}
+	mp3, err := os.ReadFile("../adapters/tts/giggy/testdata/fast_mono_24k.mp3")
+	if err != nil {
+		t.Fatalf("read fast TTS fixture: %v", err)
+	}
+	f := &giggyFake{t: t, mp3: mp3}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/text-to-speech", f.serveTTS)
+	mux.HandleFunc("/fast.mp3", f.serveFastArtifact)
 	mux.HandleFunc("/v1/audio/transcriptions", f.serveSTT)
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -88,18 +103,38 @@ func (f *giggyFake) serveTTS(w http.ResponseWriter, r *http.Request) {
 	f.tts = append(f.tts, c)
 	f.mu.Unlock()
 
-	w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
-	w.WriteHeader(http.StatusOK)
-	audio := sineInt16(480, 440)
-	half := len(audio) / 2
-	_, _ = w.Write(int16SamplesBytes(audio[:half]))
-	if fl, ok := w.(http.Flusher); ok {
-		fl.Flush()
+	if mode, _ := body["mode"].(string); mode == "streaming" {
+		w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
+		w.WriteHeader(http.StatusOK)
+		audio := sineInt16(480, 440)
+		half := len(audio) / 2
+		_, _ = w.Write(int16SamplesBytes(audio[:half]))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		_, _ = w.Write(int16SamplesBytes(audio[half:]))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		return
 	}
-	_, _ = w.Write(int16SamplesBytes(audio[half:]))
-	if fl, ok := w.(http.Flusher); ok {
-		fl.Flush()
+
+	w.Header().Set("Location", f.srv.URL+"/fast.mp3")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+func (f *giggyFake) serveFastArtifact(w http.ResponseWriter, r *http.Request) {
+	g := &giggyTTSGet{
+		method:        r.Method,
+		xiKey:         r.Header.Get("xi-api-key"),
+		authorization: r.Header.Get("Authorization"),
+		path:          r.URL.Path,
 	}
+	f.mu.Lock()
+	f.ttsGets = append(f.ttsGets, g)
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "audio/mpeg")
+	_, _ = w.Write(f.mp3)
 }
 
 func (f *giggyFake) serveSTT(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +248,16 @@ func (f *giggyFake) ttsConns() []giggyTTSConn {
 			cp.body[k] = v
 		}
 		out[i] = cp
+	}
+	return out
+}
+
+func (f *giggyFake) ttsGetConns() []giggyTTSGet {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]giggyTTSGet, len(f.ttsGets))
+	for i, g := range f.ttsGets {
+		out[i] = *g
 	}
 	return out
 }
@@ -381,6 +426,11 @@ type giggyHarness struct {
 // runner with the m0 fake telephony/order fixture and a hand-rolled booked dialogue.
 func newGiggyHarness(t *testing.T) *giggyHarness {
 	t.Helper()
+	return newGiggyHarnessWithMode(t, "")
+}
+
+func newGiggyHarnessWithMode(t *testing.T, ttsMode string) *giggyHarness {
+	t.Helper()
 	fake := newGiggyFake(t)
 	dialogue := &giggyFakeDialogue{}
 	logs := &bytes.Buffer{}
@@ -395,7 +445,8 @@ func newGiggyHarness(t *testing.T) *giggyHarness {
 	}
 	tts, err := ttsgiggy.New(ttsgiggy.Config{
 		APIKey: integrationGiggyAPIKey, BaseURL: fake.srv.URL,
-		DefaultVoice: integrationGiggyVoice, HTTPClient: &http.Client{}, Logger: logger,
+		DefaultVoice: integrationGiggyVoice, Mode: ttsMode,
+		HTTPClient: &http.Client{}, Logger: logger,
 	})
 	if err != nil {
 		t.Fatalf("tts New: %v", err)
@@ -489,8 +540,9 @@ func TestGiggySwapabilityFullChain(t *testing.T) {
 		t.Errorf("dialogue user turns = %q, want the Giggy STT final %q", userTurns, "Guten Tag.")
 	}
 
-	// TTS: four REST synthesis requests (disclosure, purpose, two replies), each a POST to
-	// /v1/text-to-speech with xi-api-key (never Authorization) and the pinned streaming body.
+	// TTS: four fast-mode synthesis requests (disclosure, purpose, two replies), each a POST
+	// to /v1/text-to-speech with xi-api-key (never Authorization), then a keyless GET of the
+	// signed artifact.
 	tts := h.fake.ttsConns()
 	if len(tts) != 4 {
 		t.Fatalf("TTS requests = %d, want 4 (disclosure, purpose, reply 1, reply 2)", len(tts))
@@ -519,8 +571,8 @@ func TestGiggySwapabilityFullChain(t *testing.T) {
 		wantBody := map[string]any{
 			"text":          text,
 			"voice_id":      integrationGiggyVoice,
-			"mode":          "streaming",
-			"output_format": "pcm_24000",
+			"mode":          "fast",
+			"output_format": "mp3_24000_160",
 		}
 		for k, want := range wantBody {
 			if conn.body[k] != want {
@@ -531,6 +583,24 @@ func TestGiggySwapabilityFullChain(t *testing.T) {
 			t.Errorf("TTS[%d] body = %v, want exactly %v", i, conn.body, wantBody)
 		}
 		wantTexts = append(wantTexts, text)
+	}
+	ttsGets := h.fake.ttsGetConns()
+	if len(ttsGets) != len(tts) {
+		t.Fatalf("TTS artifact GETs = %d, want one per synthesis (%d)", len(ttsGets), len(tts))
+	}
+	for i, get := range ttsGets {
+		if get.method != http.MethodGet {
+			t.Errorf("TTS artifact[%d] method = %q, want GET", i, get.method)
+		}
+		if get.path != "/fast.mp3" {
+			t.Errorf("TTS artifact[%d] path = %q, want /fast.mp3", i, get.path)
+		}
+		if get.xiKey != "" {
+			t.Errorf("TTS artifact[%d] leaked xi-api-key = %q", i, get.xiKey)
+		}
+		if get.authorization != "" {
+			t.Errorf("TTS artifact[%d] Authorization = %q, want none", i, get.authorization)
+		}
 	}
 	if !strings.Contains(wantTexts[0], "KI-Assistent") {
 		t.Errorf("AI disclosure was not spoken: %q", wantTexts[0])
@@ -635,5 +705,54 @@ func TestGiggySwapabilityFullChain(t *testing.T) {
 	// Hygiene: the fake Giggy key never appears in the captured logs.
 	if strings.Contains(h.logs.String(), integrationGiggyAPIKey) {
 		t.Error("fake Giggy API key leaked into logs")
+	}
+}
+
+func TestGiggySwapabilityStreamingVariant(t *testing.T) {
+	h := newGiggyHarnessWithMode(t, "streaming")
+	final, err := h.run(t)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if final.Status != domain.OrderFinished {
+		t.Fatalf("status = %q, want finished", final.Status)
+	}
+
+	tts := h.fake.ttsConns()
+	if len(tts) != 4 {
+		t.Fatalf("TTS requests = %d, want 4", len(tts))
+	}
+	for i, conn := range tts {
+		if conn.body["mode"] != "streaming" {
+			t.Errorf("TTS[%d] body[mode] = %v, want streaming", i, conn.body["mode"])
+		}
+		if conn.body["output_format"] != "pcm_24000" {
+			t.Errorf("TTS[%d] body[output_format] = %v, want pcm_24000", i, conn.body["output_format"])
+		}
+	}
+	if gets := h.fake.ttsGetConns(); len(gets) != 0 {
+		t.Errorf("streaming TTS artifact GETs = %d, want none", len(gets))
+	}
+
+	h.session.mu.Lock()
+	sent := append([][]byte(nil), h.session.sentAudio...)
+	h.session.mu.Unlock()
+	if len(sent) == 0 {
+		t.Fatal("no outbound canonical audio")
+	}
+	nonZeroOut := false
+	for _, frame := range sent {
+		if len(frame) != domain.FrameBytes {
+			t.Fatalf("outbound frame length = %d", len(frame))
+		}
+		for _, b := range frame {
+			if b != 0 {
+				nonZeroOut = true
+				break
+			}
+		}
+	}
+	if !nonZeroOut {
+		t.Error("outbound audio was silent")
 	}
 }

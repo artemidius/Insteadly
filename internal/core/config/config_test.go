@@ -198,7 +198,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"mistral.api_base_url", "mistral.stt.realtime_model", "mistral.stt.batch_model",
 		"mistral.stt.streaming_delay_ms", "mistral.tts.model", "mistral.tts.voice",
 		"mistral.tts.mode", "mistral.dialogue.model",
-		"giggy.api_base_url", "giggy.tts.voice", "giggy.api_key",
+		"giggy.api_base_url", "giggy.tts.voice", "giggy.tts.mode", "giggy.api_key",
 		"postgres.dsn", "scheduler.enabled", "scheduler.tick", "scheduler.max_attempts",
 		"scheduler.max_concurrent", "scheduler.lease", "scheduler.busy_backoff",
 		"scheduler.no_answer_backoff", "scheduler.error_backoff", "scheduler.windows",
@@ -839,6 +839,9 @@ func TestGiggyDefaults(t *testing.T) {
 	if g.TTS.DefaultVoice != "912cc55b-d819-5eda-9d89-df2ec59bb565" {
 		t.Errorf("tts voice = %q", g.TTS.DefaultVoice)
 	}
+	if g.TTS.Mode != "fast" {
+		t.Errorf("tts mode = %q, want fast", g.TTS.Mode)
+	}
 	if g.APIKey != "" {
 		t.Error("api key must default empty")
 	}
@@ -849,6 +852,7 @@ func TestGiggyEnvOverrides(t *testing.T) {
 		"INSTEADLY_GIGGY_API_KEY=test-key",
 		"INSTEADLY_GIGGY_API_BASE_URL=https://api.example.test/",
 		"INSTEADLY_GIGGY_TTS_VOICE=voice_999",
+		"INSTEADLY_GIGGY_TTS_MODE=streaming",
 	})
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -862,6 +866,9 @@ func TestGiggyEnvOverrides(t *testing.T) {
 	}
 	if g.TTS.DefaultVoice != "voice_999" {
 		t.Errorf("tts voice = %q", g.TTS.DefaultVoice)
+	}
+	if g.TTS.Mode != "streaming" {
+		t.Errorf("tts mode = %q, want streaming", g.TTS.Mode)
 	}
 }
 
@@ -983,6 +990,20 @@ func TestGiggyVoiceValidation(t *testing.T) {
 	}
 }
 
+func TestGiggyTTSModeValidation(t *testing.T) {
+	for _, mode := range []string{"fast", "streaming"} {
+		if _, err := load("", []string{"INSTEADLY_GIGGY_TTS_MODE=" + mode}); err != nil {
+			t.Fatalf("load(mode=%q) rejected: %v", mode, err)
+		}
+	}
+	for _, mode := range []string{"batch", "FAST", " streaming "} {
+		if _, err := load("", []string{"INSTEADLY_GIGGY_TTS_MODE=" + mode}); err == nil ||
+			!strings.Contains(err.Error(), "giggy.tts.mode") {
+			t.Fatalf("load(mode=%q) err = %v, want giggy.tts.mode error", mode, err)
+		}
+	}
+}
+
 func TestGiggySummaryRedactsKeyAndExposesVoice(t *testing.T) {
 	cfg, err := load("", []string{
 		"INSTEADLY_TTS_PROVIDER=giggy",
@@ -999,6 +1020,9 @@ func TestGiggySummaryRedactsKeyAndExposesVoice(t *testing.T) {
 	}
 	if summary["giggy.tts.voice"] != "voice_123" {
 		t.Errorf("giggy.tts.voice = %v, want voice_123", summary["giggy.tts.voice"])
+	}
+	if summary["giggy.tts.mode"] != "fast" {
+		t.Errorf("giggy.tts.mode = %v, want fast", summary["giggy.tts.mode"])
 	}
 	if summary["giggy.api_base_url"] != "https://api.giggy.ai" {
 		t.Errorf("giggy.api_base_url = %v", summary["giggy.api_base_url"])
