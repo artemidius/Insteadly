@@ -123,8 +123,8 @@ are written in the interface doc comments and must be honored by every adapter.
   composite `ports.Storage`). The Postgres adapter runs embedded migrations at startup.
 - `Telephony`: `stub`, `twilio` in `voice-api` mode (C1), or `telnyx` (C7). Twilio
   `sip-trunk` still returns `ports.ErrNotImplemented`.
-- `STT`/`TTS`: `stub` or `mistral` (C2). `Dialogue`: `stub`, `mistral` (C2), or `openai`
-  (C7).
+- `STT`/`TTS`: `stub`, `mistral` (C2), or `giggy` (Giggy stages 1–3). `Dialogue`: `stub`,
+  `mistral` (C2), or `openai` (C7).
 - `Payments` is `stub` (default) or `stripe`; `Auth` is one `core/auth.Service` built from
   the storage `AuthStore` + the bcrypt `PasswordHasher`.
 - `Notify` (C7) is `nil` when `notify.provider=off` (the default); otherwise it is a
@@ -462,6 +462,21 @@ never cross a port boundary.
 
 See [mistral.md](mistral.md) for the exact protocols, config surface, tool/outcome contract,
 and live-test recipe.
+
+## Giggy speech adapters
+
+`internal/adapters/tts/giggy` and `internal/adapters/stt/giggy` implement the **unchanged**
+`ports.TextToSpeech` / `ports.SpeechStream` and `ports.SpeechToText` /
+`ports.TranscriptionStream` contracts, selected with `INSTEADLY_TTS_PROVIDER=giggy` and
+`INSTEADLY_STT_PROVIDER=giggy` (Stage 1 TTS, Stage 2 STT). Giggy's stream-input WebSocket TTS
+returns int16 LE 24 kHz PCM that the adapter converts to the canonical 640-byte 16 kHz frames;
+live STT is a WebSocket with headerless LINEAR16 frames and a cumulative partial → final state
+machine; `TranscribeFile` uses the raw-WAV `mode=batch` POST → poll → signed `result.url` flow.
+No port or domain type changed and no Giggy wire concept crosses a boundary. The adapters are
+covered by fake-server suites; `internal/app/giggy_integration_test.go` (Stage 3) drives both
+real adapters through the real agent/runner against loopback fake Giggy servers, and the gated
+`make live-test-giggy` smoke is the only real-provider path (not part of `make verify`). See
+[giggy.md](giggy.md) for the exact protocols, limits, costs, and live-test recipe.
 
 ## Telnyx telephony adapter (C7)
 
