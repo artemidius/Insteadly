@@ -28,7 +28,7 @@ type Config struct {
 	API       API
 	Recording Policy
 	Mistral   Mistral // shared by STT/TTS/Dialogue when their provider == "mistral"
-	Giggy     Giggy   // speech provider (stage 1: TTS only)
+	Giggy     Giggy   // speech provider (TTS and STT)
 	OpenAI    OpenAI  // Dialogue alternative provider (C7)
 	Auth      Auth
 	Payments  Payments
@@ -76,7 +76,7 @@ type Twilio struct {
 }
 
 // STT selects the speech-to-text adapter.
-type STT struct{ Provider string } // "mistral" | "stub"
+type STT struct{ Provider string } // "mistral" | "stub" | "giggy"
 
 // TTS selects the text-to-speech adapter.
 type TTS struct{ Provider string } // "mistral" | "stub"
@@ -168,7 +168,7 @@ type MistralDialogue struct {
 }
 
 // Giggy holds the Giggy speech settings. APIKey is a secret; the base URL and default
-// voice are non-secret. Stage 1 selects it only for TTS.
+// voice are non-secret. It is shared by the TTS and STT adapters.
 type Giggy struct {
 	APIKey  string // secret; required only when a giggy provider is selected
 	BaseURL string // https origin, no path
@@ -235,9 +235,9 @@ type Log struct {
 var (
 	telephonyProviders = []string{"twilio", "stub", "telnyx"}
 	twilioModes        = []string{"voice-api", "sip-trunk"}
-	aiProviders        = []string{"mistral", "stub"}
+	aiProviders        = []string{"mistral", "stub", "giggy"}
 	ttsProviders       = []string{"mistral", "stub", "giggy"}
-	// dialogueProviders is deliberately wider than aiProviders: C7 proves the swap
+	// dialogueProviders is deliberately separate from aiProviders: C7 proves the swap
 	// promise with one alternative AI provider (OpenAI) on the Dialogue port only.
 	dialogueProviders = []string{"mistral", "stub", "openai"}
 	mistralTTSModes   = []string{"realtime", "offline"}
@@ -589,7 +589,7 @@ func validateMistralBaseURL(raw string) error {
 
 // validateGiggy checks the Giggy settings. Voice/base-URL validation is unconditional
 // (invalid explicit settings fail even when every provider is stub); only the API key is
-// conditional on the giggy TTS provider being selected.
+// conditional on a giggy TTS or STT provider being selected.
 func (c Config) validateGiggy() error {
 	if err := validateGiggyBaseURL(c.Giggy.BaseURL); err != nil {
 		return err
@@ -597,8 +597,8 @@ func (c Config) validateGiggy() error {
 	if err := checkNonEmptyTrim("giggy.tts.voice", c.Giggy.TTS.DefaultVoice); err != nil {
 		return err
 	}
-	if c.TTS.Provider == "giggy" && strings.TrimSpace(c.Giggy.APIKey) == "" {
-		return fmt.Errorf("config: giggy.api_key: required when tts.provider is giggy")
+	if (c.TTS.Provider == "giggy" || c.STT.Provider == "giggy") && strings.TrimSpace(c.Giggy.APIKey) == "" {
+		return fmt.Errorf("config: giggy.api_key: required when a giggy provider is selected")
 	}
 	return nil
 }

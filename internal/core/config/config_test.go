@@ -862,7 +862,7 @@ func TestGiggyEnvOverrides(t *testing.T) {
 	}
 }
 
-func TestGiggyTTSProviderSelectableButSTTNot(t *testing.T) {
+func TestGiggyProviderSelectableForTTSAndSTT(t *testing.T) {
 	cfg, err := load("", []string{
 		"INSTEADLY_TTS_PROVIDER=giggy",
 		"INSTEADLY_GIGGY_API_KEY=test-key",
@@ -873,22 +873,35 @@ func TestGiggyTTSProviderSelectableButSTTNot(t *testing.T) {
 	if cfg.TTS.Provider != "giggy" {
 		t.Errorf("tts.provider = %q, want giggy", cfg.TTS.Provider)
 	}
-	_, err = load("", []string{"INSTEADLY_STT_PROVIDER=giggy"})
-	if err == nil || !strings.Contains(err.Error(), "stt.provider") {
-		t.Fatalf("stt.provider=giggy err = %v, want stt.provider error", err)
+	cfg, err = load("", []string{
+		"INSTEADLY_STT_PROVIDER=giggy",
+		"INSTEADLY_GIGGY_API_KEY=test-key",
+	})
+	if err != nil {
+		t.Fatalf("stt.provider=giggy rejected: %v", err)
+	}
+	if cfg.STT.Provider != "giggy" {
+		t.Errorf("stt.provider = %q, want giggy", cfg.STT.Provider)
 	}
 }
 
-func TestGiggyAPIKeyRequiredOnlyForGiggyTTS(t *testing.T) {
-	if _, err := load("", []string{"INSTEADLY_TTS_PROVIDER=giggy"}); err == nil ||
-		!strings.Contains(err.Error(), "giggy.api_key") {
-		t.Fatalf("err = %v, want giggy.api_key error", err)
-	}
-	if _, err := load("", []string{
+func TestGiggyAPIKeyRequiredForGiggyProviders(t *testing.T) {
+	for _, kv := range []string{
 		"INSTEADLY_TTS_PROVIDER=giggy",
-		"INSTEADLY_GIGGY_API_KEY=test-key",
-	}); err != nil {
-		t.Fatalf("giggy tts with key rejected: %v", err)
+		"INSTEADLY_STT_PROVIDER=giggy",
+	} {
+		if _, err := load("", []string{kv}); err == nil ||
+			!strings.Contains(err.Error(), "giggy.api_key") {
+			t.Fatalf("load(%q) err = %v, want giggy.api_key error", kv, err)
+		}
+	}
+	for _, kv := range []string{
+		"INSTEADLY_TTS_PROVIDER=giggy",
+		"INSTEADLY_STT_PROVIDER=giggy",
+	} {
+		if _, err := load("", []string{kv, "INSTEADLY_GIGGY_API_KEY=test-key"}); err != nil {
+			t.Fatalf("load(%q, key) rejected: %v", kv, err)
+		}
 	}
 	if _, err := load("", nil); err != nil {
 		t.Fatalf("all-stub without giggy key rejected: %v", err)
@@ -899,20 +912,28 @@ func TestGiggyAPIKeyRequiredOnlyForGiggyTTS(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("mistral tts without giggy key rejected: %v", err)
 	}
+	if _, err := load("", []string{
+		"INSTEADLY_STT_PROVIDER=mistral",
+		"INSTEADLY_MISTRAL_API_KEY=test-key",
+	}); err != nil {
+		t.Fatalf("mistral stt without giggy key rejected: %v", err)
+	}
 }
 
 func TestUnprefixedGiggyKeyIgnored(t *testing.T) {
-	cfg, err := load("", []string{
-		"GIGGY_API_KEY=unprefixed",
+	for _, kv := range []string{
 		"INSTEADLY_TTS_PROVIDER=giggy",
-	})
-	if err == nil {
-		t.Fatal("expected missing-key error: unprefixed key must not satisfy app config")
-	} else if !strings.Contains(err.Error(), "giggy.api_key") {
-		t.Fatalf("err = %v, want giggy.api_key error", err)
-	}
-	if cfg.Giggy.APIKey != "" {
-		t.Error("unprefixed GIGGY_API_KEY must not be read into app config")
+		"INSTEADLY_STT_PROVIDER=giggy",
+	} {
+		cfg, err := load("", []string{"GIGGY_API_KEY=unprefixed", kv})
+		if err == nil {
+			t.Fatalf("load(%q): expected missing-key error: unprefixed key must not satisfy app config", kv)
+		} else if !strings.Contains(err.Error(), "giggy.api_key") {
+			t.Fatalf("load(%q) err = %v, want giggy.api_key error", kv, err)
+		}
+		if cfg.Giggy.APIKey != "" {
+			t.Errorf("load(%q): unprefixed GIGGY_API_KEY must not be read into app config", kv)
+		}
 	}
 }
 
@@ -962,6 +983,7 @@ func TestGiggyVoiceValidation(t *testing.T) {
 func TestGiggySummaryRedactsKeyAndExposesVoice(t *testing.T) {
 	cfg, err := load("", []string{
 		"INSTEADLY_TTS_PROVIDER=giggy",
+		"INSTEADLY_STT_PROVIDER=giggy",
 		"INSTEADLY_GIGGY_API_KEY=super-secret-giggy",
 		"INSTEADLY_GIGGY_TTS_VOICE=voice_123",
 	})
@@ -977,6 +999,9 @@ func TestGiggySummaryRedactsKeyAndExposesVoice(t *testing.T) {
 	}
 	if summary["giggy.api_base_url"] != "https://api.giggy.ai" {
 		t.Errorf("giggy.api_base_url = %v", summary["giggy.api_base_url"])
+	}
+	if summary["stt.provider"] != "giggy" {
+		t.Errorf("stt.provider = %v, want giggy", summary["stt.provider"])
 	}
 	for k, v := range summary {
 		if s, ok := v.(string); ok && strings.Contains(s, "super-secret-giggy") {

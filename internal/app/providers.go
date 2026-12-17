@@ -18,6 +18,7 @@ import (
 	paymentsstub "github.com/artemidius/insteadly/internal/adapters/payments/stub"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/adapters/storage/postgres"
+	sttgiggy "github.com/artemidius/insteadly/internal/adapters/stt/giggy"
 	sttmistral "github.com/artemidius/insteadly/internal/adapters/stt/mistral"
 	"github.com/artemidius/insteadly/internal/adapters/stub"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/telnyx"
@@ -118,7 +119,7 @@ func buildTelephony(c config.Telephony, publicURL string, log *slog.Logger) (por
 	}
 }
 
-func buildSTT(c config.STT, mistral config.Mistral, log *slog.Logger) (ports.SpeechToText, error) {
+func buildSTT(c config.STT, mistral config.Mistral, giggy config.Giggy, log *slog.Logger) (ports.SpeechToText, error) {
 	switch c.Provider {
 	case "stub":
 		return stub.NewSTT(), nil
@@ -130,6 +131,16 @@ func buildSTT(c config.STT, mistral config.Mistral, log *slog.Logger) (ports.Spe
 			BatchModel:       mistral.STT.BatchModel,
 			StreamingDelayMS: mistral.STT.StreamingDelayMS,
 			Logger:           log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return adapter, nil
+	case "giggy":
+		adapter, err := sttgiggy.New(sttgiggy.Config{
+			APIKey:  giggy.APIKey,
+			BaseURL: giggy.BaseURL,
+			Logger:  log,
 		})
 		if err != nil {
 			return nil, err
