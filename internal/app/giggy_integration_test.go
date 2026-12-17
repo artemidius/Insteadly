@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -35,12 +34,12 @@ const (
 // --- fake Giggy server ----------------------------------------------------------
 
 type giggyTTSConn struct {
+	method        string
 	xiKey         string
 	authorization string
 	path          string
-	outputFormat  string
-	inactivity    string
-	messages      []map[string]any
+	contentType   string
+	body          map[string]any
 }
 
 type giggySTTConn struct {
@@ -52,7 +51,7 @@ type giggySTTConn struct {
 	stops         int
 }
 
-// giggyFake is one loopback server implementing the pinned Giggy TTS stream-input and
+// giggyFake is one loopback server implementing the pinned Giggy REST streaming TTS and
 // live STT WebSocket protocols. It never contacts Giggy and records what each adapter sent.
 type giggyFake struct {
 	t   *testing.T
@@ -67,7 +66,7 @@ func newGiggyFake(t *testing.T) *giggyFake {
 	t.Helper()
 	f := &giggyFake{t: t}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/text-to-speech/", f.serveTTS)
+	mux.HandleFunc("/v1/text-to-speech", f.serveTTS)
 	mux.HandleFunc("/v1/audio/transcriptions", f.serveSTT)
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -75,48 +74,32 @@ func newGiggyFake(t *testing.T) *giggyFake {
 }
 
 func (f *giggyFake) serveTTS(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
 	c := &giggyTTSConn{
+		method:        r.Method,
 		xiKey:         r.Header.Get("xi-api-key"),
 		authorization: r.Header.Get("Authorization"),
 		path:          r.URL.Path,
-		outputFormat:  r.URL.Query().Get("output_format"),
-		inactivity:    r.URL.Query().Get("inactivity_timeout"),
+		contentType:   r.Header.Get("Content-Type"),
+		body:          body,
 	}
 	f.mu.Lock()
 	f.tts = append(f.tts, c)
 	f.mu.Unlock()
 
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		f.t.Errorf("giggy tts accept: %v", err)
-		return
-	}
-	defer func() { _ = conn.CloseNow() }()
-
-	for {
-		msg := wsReadJSON(f.t, conn)
-		f.mu.Lock()
-		c.messages = append(c.messages, msg)
-		f.mu.Unlock()
-		if msg == nil {
-			return
-		}
-		if text, ok := msg["text"].(string); ok && text == "" {
-			break
-		}
-	}
-
+	w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
+	w.WriteHeader(http.StatusOK)
 	audio := sineInt16(480, 440)
 	half := len(audio) / 2
-	_ = writeWSBestEffort(conn, map[string]any{
-		"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(audio[:half])),
-		"segment": 0,
-	})
-	_ = writeWSBestEffort(conn, map[string]any{
-		"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(audio[half:])),
-		"segment": 0,
-	})
-	_ = writeWSBestEffort(conn, map[string]any{"isFinal": true})
+	_, _ = w.Write(int16SamplesBytes(audio[:half]))
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
+	_, _ = w.Write(int16SamplesBytes(audio[half:]))
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
 }
 
 func (f *giggyFake) serveSTT(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +128,16 @@ func (f *giggyFake) serveSTT(w http.ResponseWriter, r *http.Request) {
 	}
 	wsWriteJSON(f.t, conn, map[string]any{
 		"type":            "generation_created",
+		"generation_uuid": giggyFakeGeneration,
+	})
+	wsWriteJSON(f.t, conn, map[string]any{
+		"type":            "generation_updated",
+		"status":          "queued",
+		"generation_uuid": giggyFakeGeneration,
+	})
+	wsWriteJSON(f.t, conn, map[string]any{
+		"type":            "generation_updated",
+		"status":          "processing",
 		"generation_uuid": giggyFakeGeneration,
 	})
 	wsWriteJSON(f.t, conn, map[string]any{
@@ -215,7 +208,10 @@ func (f *giggyFake) ttsConns() []giggyTTSConn {
 	out := make([]giggyTTSConn, len(f.tts))
 	for i, c := range f.tts {
 		cp := *c
-		cp.messages = append([]map[string]any(nil), c.messages...)
+		cp.body = make(map[string]any, len(c.body))
+		for k, v := range c.body {
+			cp.body[k] = v
+		}
 		out[i] = cp
 	}
 	return out
@@ -493,50 +489,46 @@ func TestGiggySwapabilityFullChain(t *testing.T) {
 		t.Errorf("dialogue user turns = %q, want the Giggy STT final %q", userTurns, "Guten Tag.")
 	}
 
-	// TTS: four real stream-input sessions (disclosure, purpose, two replies), each with
-	// xi-api-key (never Authorization), the pinned query, settings only on the first text
-	// frame, and a terminal empty-text frame.
+	// TTS: four REST synthesis requests (disclosure, purpose, two replies), each a POST to
+	// /v1/text-to-speech with xi-api-key (never Authorization) and the pinned streaming body.
 	tts := h.fake.ttsConns()
 	if len(tts) != 4 {
-		t.Fatalf("TTS connections = %d, want 4 (disclosure, purpose, reply 1, reply 2)", len(tts))
+		t.Fatalf("TTS requests = %d, want 4 (disclosure, purpose, reply 1, reply 2)", len(tts))
 	}
 	wantTexts := make([]string, 0, len(tts))
 	for i, conn := range tts {
+		if conn.method != http.MethodPost {
+			t.Errorf("TTS[%d] method = %q, want POST", i, conn.method)
+		}
 		if conn.xiKey != integrationGiggyAPIKey {
 			t.Errorf("TTS[%d] xi-api-key = %q, want the API key", i, conn.xiKey)
 		}
 		if conn.authorization != "" {
 			t.Errorf("TTS[%d] Authorization = %q, must not use Authorization", i, conn.authorization)
 		}
-		if conn.path != "/v1/text-to-speech/"+integrationGiggyVoice+"/stream-input" {
-			t.Errorf("TTS[%d] path = %q, want the configured voice stream-input", i, conn.path)
+		if conn.path != "/v1/text-to-speech" {
+			t.Errorf("TTS[%d] path = %q, want /v1/text-to-speech", i, conn.path)
 		}
-		if conn.outputFormat != "pcm_24000" {
-			t.Errorf("TTS[%d] output_format = %q, want pcm_24000", i, conn.outputFormat)
+		if conn.contentType != "application/json" {
+			t.Errorf("TTS[%d] Content-Type = %q, want application/json", i, conn.contentType)
 		}
-		if conn.inactivity != "180" {
-			t.Errorf("TTS[%d] inactivity_timeout = %q, want 180", i, conn.inactivity)
-		}
-		if len(conn.messages) != 2 {
-			t.Fatalf("TTS[%d] client messages = %d, want text + terminal", i, len(conn.messages))
-		}
-		first := conn.messages[0]
-		text, _ := first["text"].(string)
+		text, _ := conn.body["text"].(string)
 		if text == "" {
-			t.Errorf("TTS[%d] first frame text is empty", i)
+			t.Errorf("TTS[%d] body text is empty", i)
 		}
-		settings, ok := first["voice_settings"].(map[string]any)
-		if !ok {
-			t.Errorf("TTS[%d] first frame is missing merged voice_settings", i)
-		} else if settings["speed"] != float64(1) {
-			t.Errorf("TTS[%d] voice_settings.speed = %v, want 1", i, settings["speed"])
+		wantBody := map[string]any{
+			"text":          text,
+			"voice_id":      integrationGiggyVoice,
+			"mode":          "streaming",
+			"output_format": "pcm_24000",
 		}
-		terminal := conn.messages[1]
-		if terminalText, ok := terminal["text"].(string); !ok || terminalText != "" {
-			t.Errorf("TTS[%d] terminal frame = %v, want an empty text", i, terminal)
+		for k, want := range wantBody {
+			if conn.body[k] != want {
+				t.Errorf("TTS[%d] body[%q] = %v, want %v", i, k, conn.body[k], want)
+			}
 		}
-		if _, ok := terminal["voice_settings"]; ok {
-			t.Errorf("TTS[%d] terminal frame must not repeat voice_settings", i)
+		if len(conn.body) != len(wantBody) {
+			t.Errorf("TTS[%d] body = %v, want exactly %v", i, conn.body, wantBody)
 		}
 		wantTexts = append(wantTexts, text)
 	}

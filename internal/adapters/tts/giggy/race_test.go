@@ -3,19 +3,17 @@ package giggy
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
-
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
 // TestFeedTextCloseRaceNoLostText feeds text concurrently with Close and asserts every
-// FeedText that returned nil reached the provider before the terminal frame.
+// FeedText that returned nil reached the provider in the request body.
 func TestFeedTextCloseRaceNoLostText(t *testing.T) {
 	const n = 16
 	for iter := 0; iter < 10; iter++ {
@@ -56,37 +54,20 @@ func TestFeedTextCloseRaceNoLostText(t *testing.T) {
 		feedWG.Wait()
 		closeWG.Wait()
 
-		delivered := 0
-		for _, m := range c.clientMessages() {
-			if text, _ := m["text"].(string); text != "" {
-				delivered++
-			}
+		bodies := c.bodiesJSON()
+		if len(bodies) != 1 {
+			t.Fatalf("iteration %d: requests = %d, want 1", iter, len(bodies))
 		}
-		if int64(delivered) != accepted.Load() {
-			t.Fatalf("iteration %d: delivered %d texts, accepted %d (text lost or duplicated)", iter, delivered, accepted.Load())
+		text, _ := bodies[0]["text"].(string)
+		if got := int64(strings.Count(text, "word")); got != accepted.Load() {
+			t.Fatalf("iteration %d: delivered %d texts, accepted %d (text lost or duplicated)", iter, got, accepted.Load())
 		}
 	}
 }
 
 func TestAbortCloseFeedRace(t *testing.T) {
 	for iter := 0; iter < 10; iter++ {
-		// Abort closes the socket under the server, so the terminal reply may fail.
-		tolerant := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-			for {
-				m, err := readMap(conn)
-				if err != nil {
-					return
-				}
-				c.recordMessage(m)
-				if text, ok := m["text"].(string); ok && text == "" {
-					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-					_ = wsjson.Write(ctx, conn, map[string]any{"isFinal": true})
-					cancel()
-					return
-				}
-			}
-		}
-		a, _ := newRealtimeServer(t, tolerant)
+		a, _ := newRealtimeServer(t, defaultScript)
 		stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 		if err != nil {
 			t.Fatalf("Speak: %v", err)
@@ -121,12 +102,10 @@ func TestAbortCloseFeedRace(t *testing.T) {
 		close(start)
 		wg.Wait()
 
-		for name, ch := range map[string]chan struct{}{"writer": rs.writerDone, "reader": rs.readerDone} {
-			select {
-			case <-ch:
-			case <-time.After(3 * time.Second):
-				t.Fatalf("iteration %d: %s goroutine did not exit", iter, name)
-			}
+		select {
+		case <-rs.readerDone:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("iteration %d: reader goroutine did not exit", iter)
 		}
 	}
 }

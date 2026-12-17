@@ -833,7 +833,7 @@ func TestGiggyDefaults(t *testing.T) {
 	if g.BaseURL != "https://api.giggy.ai" {
 		t.Errorf("base_url = %q", g.BaseURL)
 	}
-	if g.TTS.DefaultVoice != "93d2b122-9dc4-53a6-8ad9-44ebd14e229d" {
+	if g.TTS.DefaultVoice != "912cc55b-d819-5eda-9d89-df2ec59bb565" {
 		t.Errorf("tts voice = %q", g.TTS.DefaultVoice)
 	}
 	if g.APIKey != "" {

@@ -1,19 +1,19 @@
 package giggy
 
 import (
+	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
-
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -21,45 +21,33 @@ import (
 
 const (
 	audioBufferSize = 100 // canonical frames of backpressure
-	textQueueSize   = 64  // text deltas
 	maxTextDelta    = 64 << 10
 	maxTotalText    = 8000 // Giggy's documented text buffer
 	finalDrainLimit = 30 * time.Second
+	audioReadChunk  = 8 << 10
+	ttsMode         = "streaming"
+	ttsOutputFormat = "pcm_24000"
 )
 
-// wsEvent is the generic shape of a Giggy text-input WebSocket message.
-type wsEvent struct {
-	Audio   string          `json:"audio"`
-	IsFinal bool            `json:"isFinal"`
-	Error   *wsErrorPayload `json:"error"`
-	Type    string          `json:"type"`
+// synthesizeRequest is the REST body of one streaming synthesis.
+type synthesizeRequest struct {
+	Text         string `json:"text"`
+	VoiceID      string `json:"voice_id"`
+	Mode         string `json:"mode"`
+	OutputFormat string `json:"output_format"`
 }
 
-type wsErrorPayload struct {
-	Code json.RawMessage `json:"code"`
-}
-
-// clientMessage is one text-input frame. Settings are sent only with the first message.
-type clientMessage struct {
-	Text          string         `json:"text"`
-	VoiceSettings *voiceSettings `json:"voice_settings,omitempty"`
-}
-
-type voiceSettings struct {
-	Speed float64 `json:"speed"`
-}
-
-// realtimeStream implements ports.SpeechStream for one streaming generation.
+// realtimeStream implements ports.SpeechStream for one synthesis. Text accumulates in
+// memory; Close POSTs the accumulated text to the REST endpoint and streams the PCM
+// response, which is converted to canonical frames by the reader goroutine.
 type realtimeStream struct {
 	adapter *Adapter
-	conn    *websocket.Conn
+	voice   string
 	log     *slog.Logger
 
 	audio chan domain.AudioChunk
-	textQ chan string
 
 	endCh      chan struct{}
-	writerDone chan struct{}
 	readerDone chan struct{}
 
 	ctx    context.Context
@@ -68,15 +56,13 @@ type realtimeStream struct {
 	res *resampler
 	fr  *framer
 
-	// firstSent is writer-goroutine state: settings are merged into the first frame.
-	firstSent bool
-
 	mu         sync.Mutex
 	feedClosed bool
 	totalText  int
+	text       strings.Builder
 
-	// errMu guards closeErr separately from mu so fail() (called from the reader/writer)
-	// never contends with a FeedText holding mu during a blocking enqueue.
+	// errMu guards closeErr separately from mu so fail() (called from the reader) never
+	// contends with a FeedText holding mu.
 	errMu    sync.Mutex
 	closeErr error
 
@@ -89,114 +75,30 @@ type realtimeStream struct {
 
 var _ ports.SpeechStream = (*realtimeStream)(nil)
 
-func (a *Adapter) speakRealtime(ctx context.Context, voice string) (ports.SpeechStream, error) {
-	dctx, dcancel := context.WithTimeout(ctx, handshakeTimeout)
-	defer dcancel()
+// synthesizeURL is the streaming TTS REST endpoint. The voice travels in the JSON body,
+// never in the URL.
+func (a *Adapter) synthesizeURL() string { return a.baseURL + "/v1/text-to-speech" }
 
-	conn, resp, err := websocket.Dial(dctx, a.streamInputURL(voice), &websocket.DialOptions{
-		HTTPClient: a.httpClient,
-		HTTPHeader: a.authHeader(),
-	})
-	if err != nil {
-		if resp != nil && resp.StatusCode >= 400 {
-			return nil, decodeAPIError(resp)
-		}
-		return nil, fmt.Errorf("giggy tts: dial: %w", err)
-	}
-	conn.SetReadLimit(maxTTSWebSocketMsg)
-
+func (a *Adapter) speakRealtime(voice string) ports.SpeechStream {
 	sessCtx, cancel := context.WithCancel(context.Background())
 	s := &realtimeStream{
 		adapter:    a,
-		conn:       conn,
+		voice:      voice,
 		log:        a.log,
 		audio:      make(chan domain.AudioChunk, audioBufferSize),
-		textQ:      make(chan string, textQueueSize),
 		endCh:      make(chan struct{}),
-		writerDone: make(chan struct{}),
 		readerDone: make(chan struct{}),
 		ctx:        sessCtx,
 		cancel:     cancel,
 		res:        newResampler(),
 		fr:         &framer{},
 	}
-	go s.writer()
 	go s.reader()
-	return s, nil
+	return s
 }
 
-func readWS(ctx context.Context, conn *websocket.Conn, v any) error {
-	return wsjson.Read(ctx, conn, v)
-}
-
-func writeWS(ctx context.Context, conn *websocket.Conn, v any) error {
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	return wsjson.Write(wctx, conn, v)
-}
-
-// writer sends text frames in order; on endCh it drains then sends the terminal frame.
-func (s *realtimeStream) writer() {
-	defer close(s.writerDone)
-	for {
-		select {
-		case <-s.endCh:
-			if s.aborted.Load() {
-				return
-			}
-			s.drainAndEnd()
-			return
-		case text := <-s.textQ:
-			if !s.sendText(text) {
-				return
-			}
-		case <-s.ctx.Done():
-			return
-		}
-	}
-}
-
-func (s *realtimeStream) drainAndEnd() {
-	for {
-		select {
-		case text := <-s.textQ:
-			if !s.sendText(text) {
-				return
-			}
-		default:
-			s.finishInput()
-			return
-		}
-	}
-}
-
-// finishInput sends Giggy's end-of-input frame. With no text ever sent, the same frame is
-// the first and final message and must carry the settings.
-func (s *realtimeStream) finishInput() {
-	msg := clientMessage{}
-	if !s.firstSent {
-		msg.VoiceSettings = &voiceSettings{Speed: 1}
-	}
-	if err := writeWS(s.ctx, s.conn, msg); err != nil {
-		s.fail(fmt.Errorf("giggy tts: write end of input: %w", err))
-	}
-}
-
-func (s *realtimeStream) sendText(text string) bool {
-	msg := clientMessage{Text: text}
-	if !s.firstSent {
-		msg.VoiceSettings = &voiceSettings{Speed: 1}
-	}
-	if err := writeWS(s.ctx, s.conn, msg); err != nil {
-		s.fail(fmt.Errorf("giggy tts: write text: %w", err))
-		return false
-	}
-	s.firstSent = true
-	return true
-}
-
-// reader converts audio deltas to canonical frames and is the only goroutine that closes
-// Audio().
+// reader waits for Close, POSTs the accumulated text, then streams and converts the
+// response body. It is the only goroutine that closes Audio().
 func (s *realtimeStream) reader() {
 	defer func() {
 		if !s.aborted.Load() {
@@ -206,50 +108,100 @@ func (s *realtimeStream) reader() {
 		close(s.readerDone)
 	}()
 
-	for {
-		var ev wsEvent
-		err := readWS(s.ctx, s.conn, &ev)
-		if err != nil {
-			if s.ctx.Err() != nil {
-				return
-			}
-			s.fail(&ProtocolError{Code: fmt.Sprintf("websocket closed (%d)", websocket.CloseStatus(err))})
-			return
-		}
-
-		if ev.Audio != "" {
-			raw, err := base64.StdEncoding.DecodeString(ev.Audio)
-			if err != nil {
-				s.fail(&ProtocolError{Code: "malformed audio delta"})
-				_ = s.conn.CloseNow()
-				return
-			}
-			samples, err := decodeInt16LE(raw)
-			if err != nil {
-				s.fail(&ProtocolError{Code: "malformed audio delta"})
-				_ = s.conn.CloseNow()
-				return
-			}
-			out := s.res.feed(samples)
-			s.emitFrames(s.fr.push(int16LE(out)))
-		}
-		if ev.IsFinal {
-			// isFinal is terminal: close our side immediately and let the deferred flush
-			// finish the resampler tail. No server close frame is required.
-			_ = s.conn.CloseNow()
-			return
-		}
-		if ev.Error != nil {
-			code := normalizeCode(ev.Error.Code)
-			if code == "" {
-				code = "provider_error"
-			}
-			s.fail(&ProtocolError{Code: code})
-			_ = s.conn.CloseNow()
-			return
-		}
-		s.log.Debug("giggy tts: unknown event", "type", ev.Type)
+	select {
+	case <-s.endCh:
+	case <-s.ctx.Done():
+		return
 	}
+	if s.aborted.Load() {
+		return
+	}
+
+	body, err := json.Marshal(synthesizeRequest{
+		Text:         s.textSnapshot(),
+		VoiceID:      s.voice,
+		Mode:         ttsMode,
+		OutputFormat: ttsOutputFormat,
+	})
+	if err != nil {
+		s.fail(fmt.Errorf("giggy tts: encode request: %w", err))
+		return
+	}
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, s.adapter.synthesizeURL(), bytes.NewReader(body))
+	if err != nil {
+		s.fail(fmt.Errorf("giggy tts: build request: %w", err))
+		return
+	}
+	req.Header = s.adapter.authHeader()
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.adapter.httpClient.Do(req)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.fail(fmt.Errorf("giggy tts: synthesize: %w", err))
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		s.fail(decodeAPIError(resp))
+		return
+	}
+	if err := s.streamBody(resp.Body); err != nil {
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.fail(err)
+		return
+	}
+}
+
+// streamBody decodes the raw little-endian int16 PCM body progressively. The body length
+// is unknown (chunked), so reads continue to io.EOF. A trailing odd byte is carried across
+// reads so a network chunk boundary never splits a sample; an odd total body is a protocol
+// error.
+func (s *realtimeStream) streamBody(body io.Reader) error {
+	buf := make([]byte, audioReadChunk)
+	var carry []byte
+	for {
+		n, rerr := body.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if len(carry) > 0 {
+				chunk = append(carry, chunk...)
+				carry = nil
+			}
+			if len(chunk)%2 != 0 {
+				carry = []byte{chunk[len(chunk)-1]}
+				chunk = chunk[:len(chunk)-1]
+			}
+			if len(chunk) > 0 {
+				samples, err := decodeInt16LE(chunk)
+				if err != nil {
+					return &ProtocolError{Code: "malformed audio"}
+				}
+				out := s.res.feed(samples)
+				s.emitFrames(s.fr.push(int16LE(out)))
+			}
+		}
+		switch {
+		case rerr == io.EOF:
+			if len(carry) > 0 {
+				return &ProtocolError{Code: "malformed audio"}
+			}
+			return nil
+		case rerr != nil:
+			return fmt.Errorf("giggy tts: read audio: %w", rerr)
+		}
+	}
+}
+
+func (s *realtimeStream) textSnapshot() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.text.String()
 }
 
 // finalFlush finishes the resampler tail and emits a single padded residual frame if any.
@@ -289,11 +241,11 @@ func (s *realtimeStream) readCloseErr() error {
 	return s.closeErr
 }
 
-// FeedText enqueues one verbatim text delta (including surrounding spaces). It rejects
-// invalid UTF-8 and enforces per-delta and per-session caps. The accept-and-enqueue decision
-// is atomic with Close: a FeedText racing Close either enqueues before the end-of-input
-// frame is sent or returns ErrStreamClosed (never enqueues-after-end), and after a terminal
-// failure it returns the stored error.
+// FeedText appends one verbatim text delta (including surrounding spaces). It rejects
+// invalid UTF-8 and enforces per-delta and per-session caps. The accept-and-append decision
+// is atomic with Close: a FeedText racing Close either appends before the request body is
+// built or returns ErrStreamClosed, and after a terminal failure it returns the stored
+// error.
 func (s *realtimeStream) FeedText(ctx context.Context, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -320,27 +272,16 @@ func (s *realtimeStream) FeedText(ctx context.Context, text string) error {
 		return errors.New("giggy tts: total text exceeds 8000 characters")
 	}
 	s.totalText += len(text)
-
-	// Blocking enqueue (backpressure), interruptible by caller ctx or terminal failure.
-	select {
-	case s.textQ <- text:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.ctx.Done():
-		if err := s.readCloseErr(); err != nil {
-			return err
-		}
-		return ErrStreamClosed
-	}
+	s.text.WriteString(text)
+	return nil
 }
 
 // Audio returns the canonical PCM16 chunk channel, closed by the reader goroutine.
 func (s *realtimeStream) Audio() <-chan domain.AudioChunk { return s.audio }
 
-// Abort cancels the generation without flushing queued text, closes the WebSocket, and
-// waits (bounded by ctx) for Audio to close. It is safe before, during, or after Close and
-// never blocks the caller past ctx.
+// Abort cancels the synthesis without flushing, aborts any in-flight request and waits
+// (bounded by ctx) for Audio to close. It is safe before, during, or after Close and never
+// blocks the caller past ctx.
 func (s *realtimeStream) Abort(ctx context.Context) error {
 	s.abortOnce.Do(func() {
 		s.aborted.Store(true)
@@ -348,7 +289,6 @@ func (s *realtimeStream) Abort(ctx context.Context) error {
 		s.feedClosed = true
 		s.mu.Unlock()
 		s.cancel()
-		_ = s.conn.CloseNow()
 	})
 	select {
 	case <-s.readerDone:
@@ -357,8 +297,8 @@ func (s *realtimeStream) Abort(ctx context.Context) error {
 	return nil
 }
 
-// Close ends input and drains audio through the terminal isFinal message. Idempotent;
-// concurrent callers share one close operation.
+// Close ends input, POSTs the accumulated text, and drains audio through EOF. It is
+// idempotent; concurrent callers share one close operation and its result.
 func (s *realtimeStream) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
@@ -366,37 +306,20 @@ func (s *realtimeStream) Close(ctx context.Context) error {
 		s.mu.Unlock()
 		close(s.endCh)
 
-		select {
-		case <-s.writerDone:
-		case <-ctx.Done():
-			_ = s.conn.CloseNow()
-		}
-
 		var err error
-		if cerr := s.readCloseErr(); cerr != nil {
-			err = cerr // early write/provider failure
-		}
-
-		if err == nil {
-			timer := time.NewTimer(finalDrainLimit)
-			defer timer.Stop()
-			select {
-			case <-s.readerDone:
-			case <-ctx.Done():
-				err = ctx.Err()
-				s.cancel()
-				_ = s.conn.CloseNow()
-			case <-timer.C:
-				err = context.DeadlineExceeded
-				s.cancel()
-				_ = s.conn.CloseNow()
-			}
-		} else {
+		timer := time.NewTimer(finalDrainLimit)
+		defer timer.Stop()
+		select {
+		case <-s.readerDone:
+		case <-ctx.Done():
+			err = ctx.Err()
 			s.cancel()
-			_ = s.conn.CloseNow()
+			<-s.readerDone
+		case <-timer.C:
+			err = context.DeadlineExceeded
+			s.cancel()
+			<-s.readerDone
 		}
-
-		<-s.readerDone
 		s.cancel()
 
 		if err == nil {

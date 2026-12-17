@@ -158,6 +158,16 @@ func defaultScript(t *testing.T, conn *websocket.Conn, c *realtimeCapture) {
 		"generation_uuid": testGenerationUUID,
 	})
 	wsWrite(t, conn, map[string]any{
+		"type":            "generation_updated",
+		"status":          "queued",
+		"generation_uuid": testGenerationUUID,
+	})
+	wsWrite(t, conn, map[string]any{
+		"type":            "generation_updated",
+		"status":          "processing",
+		"generation_uuid": testGenerationUUID,
+	})
+	wsWrite(t, conn, map[string]any{
 		"type":            "ready",
 		"generation_uuid": testGenerationUUID,
 		"attempt":         1,
@@ -397,6 +407,11 @@ func TestRealtimeHandshakeOrdering(t *testing.T) {
 			created,
 			map[string]any{"type": "transcription", "transcript": "x"},
 		},
+		"generation_updated uuid mismatch": {
+			created,
+			map[string]any{"type": "generation_updated", "generation_uuid": "other", "status": "queued"},
+			ready,
+		},
 		"missing generation uuid": {
 			map[string]any{"type": "generation_created"},
 			ready,
@@ -425,6 +440,71 @@ func TestRealtimeHandshakeOrdering(t *testing.T) {
 				t.Fatal("expected handshake error")
 			}
 		})
+	}
+}
+
+func TestRealtimeHandshakeToleratesGenerationUpdated(t *testing.T) {
+	events := []map[string]any{
+		{"type": "generation_created", "generation_uuid": testGenerationUUID},
+		{"type": "generation_updated", "status": "queued", "generation_uuid": testGenerationUUID},
+		{"type": "generation_updated", "status": "processing", "generation": map[string]any{
+			"generation_uuid": testGenerationUUID,
+		}},
+		{"type": "ready", "generation_uuid": testGenerationUUID, "attempt": 1, "sampleRateHz": 16000},
+	}
+	a, _ := newRealtimeServer(t, func(t *testing.T, conn *websocket.Conn, c *realtimeCapture) {
+		if readStart(t, conn, c) == nil {
+			return
+		}
+		for _, ev := range events {
+			wsWrite(t, conn, ev)
+		}
+		for {
+			typ, data, err := wsReadMessage(conn)
+			if err != nil {
+				return
+			}
+			if typ != websocket.MessageText {
+				continue
+			}
+			var m map[string]any
+			if json.Unmarshal(data, &m) != nil {
+				return
+			}
+			if m["type"] == "stop" {
+				wsWrite(t, conn, map[string]any{
+					"type":            "input_complete",
+					"generation_uuid": testGenerationUUID,
+					"sequence":        0,
+				})
+				wsWrite(t, conn, map[string]any{
+					"type":            "transcription",
+					"generation_uuid": testGenerationUUID,
+					"attempt":         1,
+					"sequence":        0,
+					"is_final":        true,
+					"replace":         true,
+					"alternatives":    []map[string]any{{"transcript": "Guten Tag."}},
+				})
+				return
+			}
+		}
+	})
+	stream, err := a.TranscribeStream(context.Background(), ports.StreamOptions{})
+	if err != nil {
+		t.Fatalf("TranscribeStream: %v", err)
+	}
+	results := drainResults(stream)
+	if err := stream.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	eventsOut := <-results
+	if len(eventsOut) == 0 {
+		t.Fatal("no transcript events")
+	}
+	last := eventsOut[len(eventsOut)-1]
+	if !last.Final || last.Text != "Guten Tag." {
+		t.Fatalf("last event = %+v, want final %q", last, "Guten Tag.")
 	}
 }
 

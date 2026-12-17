@@ -194,7 +194,7 @@ ignored.
 | `INSTEADLY_MISTRAL_DIALOGUE_MODEL` | `mistral-small-2603` | |
 | `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required when `tts.provider=giggy` or `stt.provider=giggy` |
 | `INSTEADLY_GIGGY_API_BASE_URL` | `https://api.giggy.ai` | absolute **https** origin |
-| `INSTEADLY_GIGGY_TTS_VOICE` | `93d2b122-9dc4-53a6-8ad9-44ebd14e229d` | Giggy voice UUID |
+| `INSTEADLY_GIGGY_TTS_VOICE` | `912cc55b-d819-5eda-9d89-df2ec59bb565` | Giggy voice UUID (`Adler B.`) |
 | `INSTEADLY_NOTIFY_PROVIDER` | `off` | `off` (no notifier/worker), `log`, `webhook` |
 | `INSTEADLY_NOTIFY_WEBHOOK_URL` | — | **secret**; required when provider is `webhook` |
 | `INSTEADLY_NOTIFY_WEBHOOK_CHANNEL` | `email` | `email`, `sms` |
@@ -214,8 +214,8 @@ Configuring a provider whose adapter does not exist yet fails fast with a clear
 
 Mistral setup, the exact protocols, the 24→16 kHz audio conversion, the tool/outcome
 contract, and the live-test recipe are described in [docs/mistral.md](docs/mistral.md).
-Giggy TTS and STT setup, their WebSocket/batch protocols, and the TTS int16 24→16 kHz
-conversion are described in [docs/giggy.md](docs/giggy.md).
+Giggy TTS and STT setup, their REST streaming TTS / live-WebSocket STT / batch protocols, and
+the TTS int16 24→16 kHz conversion are described in [docs/giggy.md](docs/giggy.md).
 
 ## Development
 

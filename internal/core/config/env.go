@@ -238,7 +238,7 @@ func defaults() Config {
 		},
 		Giggy: Giggy{
 			BaseURL: "https://api.giggy.ai",
-			TTS:     GiggyTTS{DefaultVoice: "93d2b122-9dc4-53a6-8ad9-44ebd14e229d"},
+			TTS:     GiggyTTS{DefaultVoice: "912cc55b-d819-5eda-9d89-df2ec59bb565"},
 		},
 		Mistral: Mistral{
 			BaseURL: "https://api.mistral.ai",

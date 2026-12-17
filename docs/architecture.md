@@ -468,10 +468,11 @@ and live-test recipe.
 `internal/adapters/tts/giggy` and `internal/adapters/stt/giggy` implement the **unchanged**
 `ports.TextToSpeech` / `ports.SpeechStream` and `ports.SpeechToText` /
 `ports.TranscriptionStream` contracts, selected with `INSTEADLY_TTS_PROVIDER=giggy` and
-`INSTEADLY_STT_PROVIDER=giggy` (Stage 1 TTS, Stage 2 STT). Giggy's stream-input WebSocket TTS
-returns int16 LE 24 kHz PCM that the adapter converts to the canonical 640-byte 16 kHz frames;
-live STT is a WebSocket with headerless LINEAR16 frames and a cumulative partial → final state
-machine; `TranscribeFile` uses the raw-WAV `mode=batch` POST → poll → signed `result.url` flow.
+`INSTEADLY_STT_PROVIDER=giggy` (Stage 1 TTS, Stage 2 STT). Giggy's REST streaming TTS
+(`POST /v1/text-to-speech`, `mode=streaming`) returns int16 LE 24 kHz PCM that the adapter
+converts to the canonical 640-byte 16 kHz frames; live STT is a WebSocket with headerless
+LINEAR16 frames and a cumulative partial → final state machine; `TranscribeFile` uses the
+raw-WAV `mode=batch` POST → poll → signed `result.url` flow.
 No port or domain type changed and no Giggy wire concept crosses a boundary. The adapters are
 covered by fake-server suites; `internal/app/giggy_integration_test.go` (Stage 3) drives both
 real adapters through the real agent/runner against loopback fake Giggy servers, and the gated

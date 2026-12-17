@@ -180,7 +180,9 @@ func (a *Adapter) transcribeStream(ctx context.Context, opts ports.StreamOptions
 	return s, nil
 }
 
-// handshake sends start, then requires generation_created followed by ready.
+// handshake sends start, requires generation_created, then reads until ready. Benign frames
+// such as generation_updated(status:"queued"/"processing") are tolerated in between; any
+// frame that carries a generation UUID must match the admitted one.
 func (a *Adapter) handshake(ctx context.Context, conn *websocket.Conn, lang string) (string, int, error) {
 	start := startMessage{
 		Type:           "start",
@@ -207,19 +209,28 @@ func (a *Adapter) handshake(ctx context.Context, conn *websocket.Conn, lang stri
 		return "", 0, &ProtocolError{Code: "missing generation uuid"}
 	}
 
-	if err := readWS(ctx, conn, &ev); err != nil {
-		return "", 0, fmt.Errorf("giggy stt: handshake: %w", err)
+	for {
+		if err := readWS(ctx, conn, &ev); err != nil {
+			return "", 0, fmt.Errorf("giggy stt: handshake: %w", err)
+		}
+		switch ev.Type {
+		case "ready":
+			if ev.GenerationUUID != "" && ev.GenerationUUID != id {
+				return "", 0, &ProtocolError{Code: "generation uuid mismatch"}
+			}
+			if ev.SampleRateHz != 0 && ev.SampleRateHz != 16000 {
+				return "", 0, &ProtocolError{Code: "unexpected sample rate"}
+			}
+			return id, ev.Attempt, nil
+		case "transcription", "final", "error", "credits_low", "credits_exhausted":
+			return "", 0, &ProtocolError{Code: "expected ready"}
+		default:
+			if gid := ev.generationID(); gid != "" && gid != id {
+				return "", 0, &ProtocolError{Code: "generation uuid mismatch"}
+			}
+			a.log.Debug("giggy stt: skipping handshake event", "event_type", ev.Type)
+		}
 	}
-	if ev.Type != "ready" {
-		return "", 0, &ProtocolError{Code: "expected ready"}
-	}
-	if ev.GenerationUUID != "" && ev.GenerationUUID != id {
-		return "", 0, &ProtocolError{Code: "generation uuid mismatch"}
-	}
-	if ev.SampleRateHz != 0 && ev.SampleRateHz != 16000 {
-		return "", 0, &ProtocolError{Code: "unexpected sample rate"}
-	}
-	return id, ev.Attempt, nil
 }
 
 func readWS(ctx context.Context, conn *websocket.Conn, v any) error {

@@ -1,5 +1,5 @@
-// Package giggy implements ports.TextToSpeech with Giggy's streaming text-input WebSocket.
-// Giggy's int16 little-endian mono 24 kHz output is converted to canonical PCM16 mono 16 kHz
+// Package giggy implements ports.TextToSpeech with Giggy's REST streaming synthesis. Giggy's
+// int16 little-endian mono 24 kHz PCM response is converted to canonical PCM16 mono 16 kHz
 // inside this package; no Giggy format crosses the port.
 package giggy
 
@@ -51,7 +51,7 @@ func (e *APIError) Temporary() bool {
 // RetryDelay returns the parsed Retry-After, or 0.
 func (e *APIError) RetryDelay() time.Duration { return e.RetryAfter }
 
-// ProtocolError is a WebSocket-level protocol failure carrying only a stable code.
+// ProtocolError is a protocol-level failure carrying only a stable code.
 type ProtocolError struct {
 	Code string
 }
