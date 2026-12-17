@@ -27,9 +27,10 @@ type Config struct {
 	Scheduler Scheduler
 	API       API
 	Recording Policy
-	Mistral   Mistral // shared by STT/TTS/Dialogue when their provider == "mistral"
-	Giggy     Giggy   // speech provider (TTS and STT)
-	OpenAI    OpenAI  // Dialogue alternative provider (C7)
+	Mistral   Mistral  // shared by STT/TTS/Dialogue when their provider == "mistral"
+	Giggy     Giggy    // speech provider (TTS and STT)
+	OpenAI    OpenAI   // Dialogue alternative provider (C7)
+	DeepSeek  DeepSeek // Dialogue alternative provider
 	Auth      Auth
 	Payments  Payments
 	Notify    Notify
@@ -188,6 +189,14 @@ type OpenAI struct {
 	DialogueModel string
 }
 
+// DeepSeek holds the DeepSeek chat settings used by the alternative Dialogue adapter.
+// APIKey is a secret; the base URL and model are non-secret protocol settings.
+type DeepSeek struct {
+	APIKey        string // secret
+	BaseURL       string // https origin, no path/query/userinfo/fragment
+	DialogueModel string
+}
+
 // Notify selects the notification adapter and holds its settings. Provider "off" is
 // the default: no notifier is built and no worker starts.
 type Notify struct {
@@ -237,9 +246,9 @@ var (
 	twilioModes        = []string{"voice-api", "sip-trunk"}
 	aiProviders        = []string{"mistral", "stub", "giggy"}
 	ttsProviders       = []string{"mistral", "stub", "giggy"}
-	// dialogueProviders is deliberately separate from aiProviders: C7 proves the swap
-	// promise with one alternative AI provider (OpenAI) on the Dialogue port only.
-	dialogueProviders = []string{"mistral", "stub", "openai"}
+	// dialogueProviders is deliberately separate from aiProviders: alternative dialogue
+	// providers stay on the Dialogue port only.
+	dialogueProviders = []string{"mistral", "stub", "openai", "deepseek"}
 	mistralTTSModes   = []string{"realtime", "offline"}
 	storageProviders  = []string{"local", "postgres"}
 	authModes         = []string{"off", "cookie"}
@@ -317,6 +326,9 @@ func (c Config) Validate() error {
 	if err := c.validateOpenAI(); err != nil {
 		return err
 	}
+	if err := c.validateDeepSeek(); err != nil {
+		return err
+	}
 	if err := c.validateScheduler(); err != nil {
 		return err
 	}
@@ -383,6 +395,37 @@ func validateOpenAIBaseURL(raw string) error {
 	}
 	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("config: openai.base_url: must be an https URL like https://api.openai.com/v1")
+	}
+	return nil
+}
+
+// validateDeepSeek checks the alternative Dialogue provider selection. The base URL and
+// model are validated unconditionally (an explicit bad setting fails even while the
+// provider is stub); only the API key is conditional on the provider being selected.
+func (c Config) validateDeepSeek() error {
+	if err := validateDeepSeekBaseURL(c.DeepSeek.BaseURL); err != nil {
+		return err
+	}
+	if err := checkNonEmptyTrim("deepseek.dialogue_model", c.DeepSeek.DialogueModel); err != nil {
+		return err
+	}
+	if c.Dialogue.Provider == "deepseek" && strings.TrimSpace(c.DeepSeek.APIKey) == "" {
+		return fmt.Errorf("config: deepseek.api_key: required when dialogue.provider is deepseek")
+	}
+	return nil
+}
+
+// validateDeepSeekBaseURL accepts only an absolute https origin with no path, query,
+// credentials, or fragment. It is never empty (defaults supply it); trailing slashes are
+// trimmed by load.
+func validateDeepSeekBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("config: deepseek.base_url: invalid URL: %w", err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("config: deepseek.base_url: must be an https origin like https://api.deepseek.com")
 	}
 	return nil
 }
@@ -700,6 +743,9 @@ func (c Config) Summary() map[string]any {
 		"openai.base_url":                       c.OpenAI.BaseURL,
 		"openai.dialogue_model":                 c.OpenAI.DialogueModel,
 		"openai.api_key":                        redacted(c.OpenAI.APIKey),
+		"deepseek.base_url":                     c.DeepSeek.BaseURL,
+		"deepseek.dialogue_model":               c.DeepSeek.DialogueModel,
+		"deepseek.api_key":                      redacted(c.DeepSeek.APIKey),
 		"notify.provider":                       c.Notify.Provider,
 		"notify.webhook.channel":                c.Notify.Webhook.Channel,
 		"notify.webhook.url":                    redacted(c.Notify.Webhook.URL),

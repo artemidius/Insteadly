@@ -165,6 +165,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		stripeWebhook = "whsec_super_secret_webhook"
 		telnyxKey     = "KEY_super_secret_telnyx"
 		openAIKey     = "sk-super-secret-openai"
+		deepSeekKey   = "sk-super-secret-deepseek"
 		notifyURL     = "https://hooks.example.test/super-secret-path"
 		giggyKey      = "giggy_super_secret_key"
 	)
@@ -178,6 +179,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"INSTEADLY_STRIPE_WEBHOOK_SECRET=" + stripeWebhook,
 		"INSTEADLY_TELNYX_API_KEY=" + telnyxKey,
 		"INSTEADLY_OPENAI_API_KEY=" + openAIKey,
+		"INSTEADLY_DEEPSEEK_API_KEY=" + deepSeekKey,
 		"INSTEADLY_NOTIFY_PROVIDER=webhook",
 		"INSTEADLY_NOTIFY_WEBHOOK_URL=" + notifyURL,
 		"INSTEADLY_GIGGY_API_KEY=" + giggyKey,
@@ -206,6 +208,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"telephony.telnyx.connection_id", "telephony.telnyx.from_number",
 		"telephony.telnyx.ring_timeout_seconds", "telnyx.api_key",
 		"openai.base_url", "openai.dialogue_model", "openai.api_key",
+		"deepseek.base_url", "deepseek.dialogue_model", "deepseek.api_key",
 		"notify.provider", "notify.webhook.channel", "notify.webhook.url",
 	}
 	for _, k := range wantKeys {
@@ -226,14 +229,14 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 				t.Errorf("summary key %q looks secret but is not redacted: %v", k, v)
 			}
 		}
-		for _, secret := range []string{sid, token, key, dsn, apiKey, stripeKey, stripeWebhook, telnyxKey, openAIKey, notifyURL, giggyKey, "super-secret-dsn-password"} {
+		for _, secret := range []string{sid, token, key, dsn, apiKey, stripeKey, stripeWebhook, telnyxKey, openAIKey, deepSeekKey, notifyURL, giggyKey, "super-secret-dsn-password"} {
 			if strings.Contains(str, secret) {
 				t.Errorf("summary key %q leaks a secret value", k)
 			}
 		}
 	}
 
-	for _, key := range []string{"postgres.dsn", "stripe.secret_key", "stripe.webhook_secret", "telnyx.api_key", "openai.api_key", "notify.webhook.url", "giggy.api_key"} {
+	for _, key := range []string{"postgres.dsn", "stripe.secret_key", "stripe.webhook_secret", "telnyx.api_key", "openai.api_key", "deepseek.api_key", "notify.webhook.url", "giggy.api_key"} {
 		if got := summary[key]; got != "<redacted>" {
 			t.Errorf("%s = %v, want <redacted>", key, got)
 		}

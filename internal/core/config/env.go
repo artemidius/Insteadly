@@ -123,6 +123,16 @@ var registry = map[string]setter{
 	"INSTEADLY_OPENAI_DIALOGUE_MODEL": {
 		apply: strSetter(func(c *Config, v string) { c.OpenAI.DialogueModel = v }),
 	},
+	"INSTEADLY_DEEPSEEK_API_KEY": {
+		apply:  strSetter(func(c *Config, v string) { c.DeepSeek.APIKey = v }),
+		secret: true,
+	},
+	"INSTEADLY_DEEPSEEK_API_BASE_URL": {
+		apply: strSetter(func(c *Config, v string) { c.DeepSeek.BaseURL = v }),
+	},
+	"INSTEADLY_DEEPSEEK_DIALOGUE_MODEL": {
+		apply: strSetter(func(c *Config, v string) { c.DeepSeek.DialogueModel = v }),
+	},
 	"INSTEADLY_NOTIFY_PROVIDER": {
 		apply: strSetter(func(c *Config, v string) { c.Notify.Provider = v }),
 	},
@@ -236,6 +246,10 @@ func defaults() Config {
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
 		},
+		DeepSeek: DeepSeek{
+			BaseURL:       "https://api.deepseek.com",
+			DialogueModel: "deepseek-flash",
+		},
 		Giggy: Giggy{
 			BaseURL: "https://api.giggy.ai",
 			TTS:     GiggyTTS{DefaultVoice: "912cc55b-d819-5eda-9d89-df2ec59bb565"},
@@ -281,6 +295,7 @@ func load(path string, environ []string) (Config, error) {
 	c.Mistral.BaseURL = strings.TrimRight(strings.TrimSpace(c.Mistral.BaseURL), "/")
 	c.Giggy.BaseURL = strings.TrimRight(strings.TrimSpace(c.Giggy.BaseURL), "/")
 	c.OpenAI.BaseURL = strings.TrimRight(strings.TrimSpace(c.OpenAI.BaseURL), "/")
+	c.DeepSeek.BaseURL = strings.TrimRight(strings.TrimSpace(c.DeepSeek.BaseURL), "/")
 	// Secret-safe normalization: trim every new C6/C7 string before validation. Values
 	// are never logged or echoed in errors.
 	c.Auth.Mode = strings.TrimSpace(c.Auth.Mode)
@@ -294,6 +309,7 @@ func load(path string, environ []string) (Config, error) {
 	c.Telephony.Telnyx.FromNumber = strings.TrimSpace(c.Telephony.Telnyx.FromNumber)
 	c.Telephony.Telnyx.WebhookPublicKey = strings.TrimSpace(c.Telephony.Telnyx.WebhookPublicKey)
 	c.OpenAI.APIKey = strings.TrimSpace(c.OpenAI.APIKey)
+	c.DeepSeek.APIKey = strings.TrimSpace(c.DeepSeek.APIKey)
 	// The model is compared verbatim to a provider id; trim would hide a copy/paste
 	// error, so it is validated with checkNonEmptyTrim instead of normalized here.
 	c.Notify.Provider = strings.TrimSpace(c.Notify.Provider)

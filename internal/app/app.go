@@ -91,7 +91,7 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tts: %w", err)
 	}
-	dialogue, err := buildDialogue(cfg.Dialogue, cfg.Mistral, cfg.OpenAI, log)
+	dialogue, err := buildDialogue(cfg.Dialogue, cfg.Mistral, cfg.OpenAI, cfg.DeepSeek, log)
 	if err != nil {
 		return nil, fmt.Errorf("dialogue: %w", err)
 	}
