@@ -38,36 +38,37 @@
   (`mode=streaming`, `pcm_24000`) at `Close`; the STT handshake tolerates
   `generation_updated` before `ready`; default voice is `Adler B.`
   (`912cc55b-d819-5eda-9d89-df2ec59bb565`). Stages 1–4 merged (PR #19–#22).
-- **Provider switch (Giggy speech + DeepSeek dialogue):** Stage 5 (DeepSeek dialogue) merged
-  as PR #23; Stage 6 (Giggy TTS modes + STT fast) merged as PR #24 (`INSTEADLY_GIGGY_TTS_MODE`
-  defaults to `fast` via 303 → keyless signed-MP3 GET → pure-Go `go-mp3` decode, `streaming`
-  stays progressive 24 kHz PCM; `TranscribeFile` uses `mode=fast`; dep
-  `github.com/hajimehoshi/go-mp3` v0.3.4). Stage 7 retires Mistral and switches the active
-  stack to **Giggy STT/TTS + DeepSeek dialogue**
-  (`INSTEADLY_STT_PROVIDER=giggy`, `INSTEADLY_TTS_PROVIDER=giggy`,
-  `INSTEADLY_DIALOGUE_PROVIDER=deepseek`): Mistral config/env/wiring, adapter packages, live
-  harnesses, Makefile target and docs are removed (git history keeps them); M0/M1 integration
-  fakes use loopback Giggy + DeepSeek servers; the phone harnesses gate on
-  `LIVE_GIGGY`/`LIVE_DEEPSEEK` + `GIGGY_API_KEY`/`DEEPSEEK_API_KEY`; a gated
-  `TestLiveDeepSeek` replaces the lost real-dialogue smoke. Implemented on
-  `feat/provider-switch` (PR pending); `make verify` green; no live provider call in this
-  stage.
-- **Current chunk:** Stage 7 is implemented and awaiting merge; the Orchestrator runs the
-  gated live harnesses after merge. C0–C7 remains code complete. The remaining work is the
-  standing external blockers (Twilio account upgrade for real-phone M0/M1, Q5 deployment
-  target) and the documented C8 hardening seams.
-- **First action of the next session:** nothing is required for the roadmap. If real-provider
-  evidence is wanted, run the gated harnesses after merge (explicit approval):
-  `LIVE_GIGGY=1 LIVE_DEEPSEEK=1 ... make live-test-m0`/`live-test-m1` and
-  `LIVE_DEEPSEEK=1 ... make live-test-deepseek`. The provider switch is done: Mistral is
-  retired and the M0/M1 phone harnesses now target Giggy STT/TTS + DeepSeek dialogue; a
-  real-phone call still needs an upgraded Twilio account for Media Streams. Alternatively pick
-  a C8 hardening seam (durable notification outbox, Postgres/S3 blobs, River, per-clinic
-  windows, CSRF/reset/rate-limit). The Giggy live smoke passed after the Stage 4 merge (see
-  above).
-- **Blockers:** DESIGN's real-phone M0/M1 exits remain blocked by the Twilio trial stripping
-  `<Stream>` and the unproven outbound-DTMF path — need an upgraded account, a controlled
-  IVR/hold destination, and explicit approval before the end-to-end phone walk. C6
+- **Provider switch (Giggy speech + DeepSeek dialogue): COMPLETE and live-verified.** Stage 5
+  (DeepSeek dialogue) merged as PR #23; Stage 6 (Giggy TTS modes + STT fast) merged as PR #24
+  (`INSTEADLY_GIGGY_TTS_MODE` defaults to `fast` via 303 → keyless signed-MP3 GET → pure-Go
+  `go-mp3` decode; `streaming` stays progressive 24 kHz PCM; `TranscribeFile` uses
+  `mode=fast`; dep `github.com/hajimehoshi/go-mp3` v0.3.4); Stage 7 retired Mistral and
+  switched the active stack to **Giggy STT/TTS + DeepSeek dialogue** (PR #25: Mistral
+  config/env/wiring, adapter packages, live harnesses, Makefile target and docs removed —
+  git history keeps them; M0/M1 integration fakes use loopback Giggy + DeepSeek servers;
+  phone harnesses gate on `LIVE_GIGGY`/`LIVE_DEEPSEEK` + `GIGGY_API_KEY`/`DEEPSEEK_API_KEY`;
+  gated `TestLiveDeepSeek` added). Stage 8 (PR #26) raised `audioFeedBuffer` 64→512 so the
+  Giggy 10 s STT handshake cannot overflow, paced the M0 live feed, and strengthened the
+  DeepSeek smoke script. PR #27 makes the M0 live harness wait for both greeting marks before
+  the caller speaks. `make verify` green.
+  **Live gates (real keys) after these merges:** `TestLiveGiggy` PASS (both TTS modes +
+  batch STT fast; fast 219 frames, streaming 214); `TestLiveDeepSeek` PASS (`capture_info` →
+  `finish_call` aborted); `TestLiveM0NoPhone` PASS (`outcome=aborted attempts=1 outbound=536
+  hangups=1`); `TestLiveM1NoPhone` PASS (`outcome=aborted attempts=1 clears=1
+  outbound_frames=203`).
+- **Current chunk:** none. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). The
+  remaining work is the real-phone M0/M1 exits and the documented C8 hardening seams.
+- **First action of the next session:** run the real-phone gates with the operator ready —
+  `LIVE_M0_PHONE=1 LIVE_TWILIO=1 LIVE_GIGGY=1 LIVE_DEEPSEEK=1 … make live-test-m0-phone`,
+  then `live-test-m1-phone` — using a current `cloudflared` tunnel and the account's owned
+  Twilio number (the `.env` `TWILIO_PHONE_NUMBER` was stale; the account has one owned
+  number ending 5147). Alternatively pick a C8 hardening seam (durable notification outbox,
+  Postgres/S3 blobs, River, per-clinic windows, CSRF/reset/rate-limit).
+- **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
+  now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
+  phone walk still needs: operator availability, a current public tunnel, the account's
+  owned Twilio caller ID (the `.env` `TWILIO_PHONE_NUMBER` is stale), and (for M1) a
+  controlled IVR/hold destination. C6
   deployment blockers (not code-complete blockers): no real Stripe charge/test-mode run
   (the stub provider and a fake httptest Stripe server are the C6 evidence); local-storage
   sessions are in memory; Q5 (deployment target) is still open. C7 is deliberately
