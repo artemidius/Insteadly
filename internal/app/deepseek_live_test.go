@@ -47,7 +47,7 @@ func TestLiveDeepSeek(t *testing.T) {
 		t.Fatalf("dialogue NewSession: %v", err)
 	}
 
-	turn, err := sess.SendUserTurn(ctx, "Bitte erfassen Sie den Grund des Anrufs. Der Grund lautet Kontrolle.")
+	turn, err := sess.SendUserTurn(ctx, "Bitte erfassen Sie den Grund des Anrufs. Der Grund lautet Kontrolle. Beenden Sie danach den Anruf mit dem Ergebnis abgebrochen, denn dies ist ein automatischer Test.")
 	if err != nil {
 		t.Fatalf("dialogue SendUserTurn: %v", err)
 	}
@@ -91,6 +91,9 @@ func TestLiveDeepSeek(t *testing.T) {
 	}
 	if res.Outcome == nil {
 		t.Fatalf("dialogue returned %d tool call(s) but no finish_call outcome", len(res.ToolCalls))
+	}
+	if res.Outcome.Kind != domain.OutcomeAborted {
+		t.Fatalf("dialogue outcome = %q, want aborted", res.Outcome.Kind)
 	}
 }
 

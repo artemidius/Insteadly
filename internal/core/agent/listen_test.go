@@ -260,7 +260,7 @@ func TestListenerDelayedHandshakeDrainsEveryAcceptedFrame(t *testing.T) {
 	l.setMode(modeListening)
 
 	// 57 frames are accepted (15 pre-roll + 7 remaining speech + 35 hangover), below the
-	// bounded 64-frame worker queue, so the delayed handshake must drain all of them.
+	// bounded worker queue, so the delayed handshake must drain all of them.
 	inbound := flatten(frames(15, silenceFrame()), speechFrames(10), frames(35, silenceFrame()))
 	call.push(inbound...)
 	// The VAD has ended the utterance and closed the worker's input before the handshake
@@ -275,6 +275,53 @@ func TestListenerDelayedHandshakeDrainsEveryAcceptedFrame(t *testing.T) {
 	defer stt.mu.Unlock()
 	if len(stt.feeds) < 35 {
 		t.Fatalf("feeds = %d, want the hangover frames at minimum", len(stt.feeds))
+	}
+	// All accepted audio must be one contiguous ordered window ending at the final frame.
+	want := inbound[len(inbound)-1]
+	if hex.EncodeToString(stt.feeds[len(stt.feeds)-1]) != hex.EncodeToString(want) {
+		t.Fatal("the final accepted frame was dropped before STT Close")
+	}
+	start := -1
+	for i := 0; i+len(stt.feeds) <= len(inbound); i++ {
+		match := true
+		for j := range stt.feeds {
+			if hex.EncodeToString(stt.feeds[j]) != hex.EncodeToString(inbound[i+j]) {
+				match = false
+				break
+			}
+		}
+		if match {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatal("fed audio is not a contiguous ordered inbound window")
+	}
+}
+
+func TestListenerSlowHandshakeDoesNotOverflow(t *testing.T) {
+	gate := make(chan struct{})
+	stt := &fakeSTT{openGate: gate, script: fakeSTTScript{finals: []string{"spaet"}}}
+	l, call := startTestListener(t, stt)
+	l.setMode(modeListening)
+
+	// 127 frames are accepted (15 pre-roll + 77 remaining speech + 35 hangover), more than
+	// the old 64-frame worker queue: a blocked Giggy-style handshake must drain them all.
+	inbound := flatten(frames(15, silenceFrame()), speechFrames(80), frames(35, silenceFrame()))
+	call.push(inbound...)
+	// The VAD closes the worker's input while the handshake is still blocked; release it
+	// only after the listener had time to enqueue everything.
+	time.Sleep(30 * time.Millisecond)
+	close(gate)
+	res := waitResult(t, l)
+	if res.text != "spaet" {
+		t.Fatalf("text = %q", res.text)
+	}
+	stt.mu.Lock()
+	defer stt.mu.Unlock()
+	if want := len(inbound) - 3; len(stt.feeds) != want {
+		t.Fatalf("feeds = %d, want %d accepted frames", len(stt.feeds), want)
 	}
 	// All accepted audio must be one contiguous ordered window ending at the final frame.
 	want := inbound[len(inbound)-1]
