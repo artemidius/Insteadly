@@ -231,6 +231,7 @@ conversion are described in [docs/giggy.md](docs/giggy.md).
 | `make cover` | tests with coverage + one-line total |
 | `make live-test` | **opt-in** real Twilio call (`-tags live`); needs a public tunnel, credentials and credit |
 | `make live-test-mistral` | **opt-in** real Mistral smoke (`-tags live`); needs `LIVE_MISTRAL=1` and `MISTRAL_API_KEY` |
+| `make live-test-giggy` | **opt-in** real Giggy smoke (`-tags live`); needs `LIVE_GIGGY=1` and `GIGGY_API_KEY` |
 | `make live-test-m0` | **opt-in** real-Mistral, no-phone full-chain M0 loop (`-tags live`); needs `LIVE_MISTRAL=1` and `MISTRAL_API_KEY` |
 | `make live-test-m0-phone` | **deferred** real-phone M0 (`-tags live`); needs `LIVE_M0_PHONE=1`, `LIVE_TWILIO=1`, `LIVE_MISTRAL=1`, `TEST_PHONE`, Twilio config, a tunnel and an **upgraded** Twilio account; rings a real phone |
 | `make verify` | `lint` + `test` + `check-deps` + `build-go` (Go-only, no Node/Docker/credentials) |

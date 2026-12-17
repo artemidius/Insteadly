@@ -1,4 +1,4 @@
-# Giggy adapters — TTS (stage 1) and STT (stage 2)
+# Giggy adapters — TTS (stage 1), STT (stage 2), and integration (stage 3)
 
 Stage 1 adds a text-to-speech adapter for Giggy's streaming text-input WebSocket. It
 implements the unchanged `ports.TextToSpeech` / `ports.SpeechStream` ports and produces the
@@ -14,7 +14,8 @@ Stage 2 adds the matching speech-to-text adapter behind the unchanged
 `ports.SpeechToText` / `ports.TranscriptionStream` ports. It is selected with
 `INSTEADLY_STT_PROVIDER=giggy`; no STT-specific env var is required. Giggy's REST
 `mode=streaming` and batch/fast synthesis paths are deliberately out of scope for TTS because
-no port operation maps to them.
+no port operation maps to them. Stage 3 proves swapability with fake-server integration tests
+and adds the gated live smoke below.
 
 ## Configuration
 
@@ -200,8 +201,49 @@ failure (no fallback), raw-WAV batch requests with 202 → poll → `result.url`
 artifact fetch, failed/backoff polling, malformed-input rejection, the language allowlist, and
 the 44-byte WAV header.
 
-## Live smoke (later stage)
+## Integration & swapability test
 
-No live Giggy smoke is part of Stage 1 or Stage 2. The gated live smoke, including
-confirmation of the TTS settings/`isFinal` behaviour and the STT event names, batch flow, and
-`input_complete`/final ordering, is Stage 3 and requires explicit approval.
+`internal/app/giggy_integration_test.go` runs the real `ttsgiggy` + `sttgiggy` adapters through
+the real `agent` + `runner` core against in-repo loopback fake Giggy WebSocket servers, with
+fake telephony and a hand-rolled booked dialogue. It proves the full chain caller canonical
+audio → Giggy live STT final → dialogue → Giggy stream-input TTS → canonical outbound audio →
+booked/finished, and asserts both adapters' `xi-api-key` auth (never `Authorization`), the TTS
+path/query, settings merged into the first text frame and the terminal `{"text":""}` frame,
+headerless binary STT frames with exactly one `stop`, the partial → `input_complete` → final
+ordering with the `attempt`/`sequence`/`replace` fences, 640-byte non-silent outbound frames,
+one hangup, and that the key never appears in the logs. No real Giggy traffic is generated.
+
+## Live smoke (gated)
+
+`make live-test-giggy` runs `TestLiveGiggy` (`//go:build live`): real Giggy streaming TTS (a
+4+ word German sentence) → canonical frames → real Giggy live STT final, then a batch
+`TranscribeFile` over the same PCM. It is the explicit confirmation run for the protocol
+details pinned by the fake servers above.
+
+```bash
+LIVE_GIGGY=1 GIGGY_API_KEY=… make live-test-giggy
+```
+
+Both gates are required; without them the test SKIPs. The key, transcripts, and raw audio are
+never logged. The live smoke requires explicit approval and is not part of `make verify`.
+
+## Limits & costs
+
+- TTS text buffer: 8,000 characters per session; each `FeedText` delta is capped at 64 KiB.
+  `inactivity_timeout=180` is fixed.
+- Live STT is the paid streaming tier: 8,000 credits per audio-hour, and it holds five-minute
+  credit blocks.
+- Batch STT is 2,000 credits per audio-hour at the lowest queue priority. `TranscribeFile` is
+  bounded by its context and never auto-resubmits.
+## Known protocol caveats
+
+- `voice_settings` is merged into the first text frame; later and terminal frames must omit it.
+- STT emits `input_complete` before the final `transcription`; a final before it is rejected.
+- Giggy has no segments, word timestamps, speaker labels, or confidence; those port fields stay
+  empty.
+- Auth is `xi-api-key`, never `Authorization: Bearer`, on the speech endpoints. The signed
+  batch `result.url` is fetched without the key.
+- The default voice is the docs' public example UUID; confirm it against the live account with
+  the gated smoke.
+- Unknown server frames are ignored; there is no automatic reconnect, retry, or resubmit.
+- A TTS request needs at least 4 words; shorter text can clip, rush, or fail.

@@ -86,6 +86,24 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
+### 2026-12-17 — Giggy Stage 3 session (Europe/Vienna)
+
+- **Stage 3 merged (PR #21)** on `feat/giggy-integration`: `TestGiggySwapabilityFullChain`
+  drives the real `ttsgiggy` + `sttgiggy` adapters through the real `agent` + `runner` against
+  in-repo fake Giggy WebSocket servers (fake telephony + hand-rolled booked dialogue) — caller
+  canonical audio → live STT final → dialogue → stream-input TTS → canonical outbound audio →
+  booked/finished. Giggy STT/TTS swapability is proven with fake servers, zero real traffic.
+- **Gated live smoke ready but not yet run:** `make live-test-giggy` (`TestLiveGiggy`,
+  `//go:build live`) needs `LIVE_GIGGY=1` + `GIGGY_API_KEY` and explicit approval, then confirms
+  the fake-pinned TTS settings/`isFinal`, STT `generation_created`/`ready`/`input_complete`/
+  final ordering, and the batch flow against production. Not part of `make verify`.
+- Docs finalized: `docs/giggy.md` (integration test, gated smoke, limits & costs, protocol
+  caveats), `README.md` `live-test-giggy` row, `docs/architecture.md` provider list + Giggy
+  section. No port/domain change, no new Go deps, and no telephony/Twilio, dialogue,
+  runner/agent, scheduler, web UI, or Mistral adapter edits.
+- **Real-phone M0/M1 still need live runs** — Twilio works now but Mistral credit is blocked;
+  this run covers Giggy for STT/TTS only.
+
 ### 2026-11-17 — C7 conductor session (Europe/Vienna)
 
 - Ran the final multi-agent flow (no Kimi — exhausted): Architect
