@@ -151,6 +151,7 @@ func TestLiveM0NoPhone(t *testing.T) {
 		final, runErr = run.Run(ctx, created.ID)
 	}()
 	session.sendProgress()
+	awaitGreetingMarks(t, session, runDone)
 	feedPacedWhileRunning(t, session, inboundFrames, runDone)
 	select {
 	case <-runDone:
@@ -207,4 +208,27 @@ func TestLiveM0NoPhone(t *testing.T) {
 			t.Error("API key leaked into logs")
 		}
 	}
+}
+
+// awaitGreetingMarks waits until both fixed greeting segments were confirmed before the
+// scripted caller speaks. Otherwise the utterance barges the still-synthesizing greeting,
+// and the model ends the call without speaking. The bound only guards a broken runner; it
+// is generous because the live greeting needs a real TTS round trip.
+func awaitGreetingMarks(t *testing.T, session *integrationSession, runDone <-chan struct{}) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		session.mu.Lock()
+		marks, ended := session.marksAcked, session.ended
+		session.mu.Unlock()
+		if marks >= 2 || ended {
+			return
+		}
+		select {
+		case <-runDone:
+			return
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+	t.Fatal("greeting never confirmed")
 }
