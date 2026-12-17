@@ -38,6 +38,13 @@
   (`mode=streaming`, `pcm_24000`) at `Close`; the STT handshake tolerates
   `generation_updated` before `ready`; default voice is `Adler B.`
   (`912cc55b-d819-5eda-9d89-df2ec59bb565`). Stages 1–4 merged (PR #19–#22).
+- **Provider switch (Giggy speech + DeepSeek dialogue):** Stage 5 (DeepSeek dialogue) merged
+  as PR #23. Stage 6 (Giggy TTS modes + STT fast) is implemented on
+  `feat/giggy-tts-modes` (PR pending): `INSTEADLY_GIGGY_TTS_MODE` defaults to `fast`
+  (303 → keyless signed-MP3 GET → pure-Go `go-mp3` decode → existing 24→16 kHz resampler),
+  `streaming` remains the progressive 24 kHz PCM path; `TranscribeFile` now uses
+  `mode=fast`. Fake tests cover both modes; the gated live smoke was extended to both modes
+  but not run in this stage. One new dep: `github.com/hajimehoshi/go-mp3` v0.3.4.
 - **Current chunk:** none — C7 (M4 swapability + hardening) is done. The remaining work is
   the standing external blockers (Twilio account upgrade for real-phone M0/M1, Q5 deployment
   target) and the documented C8 hardening seams.
@@ -95,6 +102,43 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-17 — Giggy TTS modes + STT fast (Stage 6) session (Europe/Vienna)
+
+- Implemented `docs/plans/giggy-tts-modes.md` on `feat/giggy-tts-modes` from `main`
+  (`1c5128b`). The plan file is committed with the PR.
+- Config: `GiggyTTS.Mode`, default `fast`, `INSTEADLY_GIGGY_TTS_MODE` (verbatim enum), enum
+  validation, `Summary()` exposes `giggy.tts.mode`, and `buildTTS` passes the mode.
+- TTS adapter: `Config.Mode` (`""` → `fast`, invalid rejected); mode-derived output format
+  (`fast` → `mp3_24000_160`, `streaming` → `pcm_24000`). Fast flow is 303 → stop redirects →
+  fresh keyless `GET Location` → bounded (8 MiB) pure-Go MP3 decode (stereo 16-bit LE,
+  left channel, 24 kHz check) → existing resampler/framer/emit. Streaming PCM path and
+  `audio.go` are unchanged; `Abort`/`Close`/caps/lifecycle are shared.
+- STT: `TranscribeFile` uses `mode=fast` (fixed constant; no new config knob).
+- Tests: config default/override/invalid/Summary; fast fake suite (body, keyless artifact
+  GET, 200/missing-Location/artifact-non-2xx/oversize/wrong-rate/malformed mapping, abort
+  during GET, mode validation); streaming suite pinned to `Mode:"streaming"`; fixture decode
+  test (24 kHz, stereo `L==R`, duration ±10%); app integration default fast 303+MP3 and a
+  streaming variant; gated live smoke loops both TTS modes (edited only).
+- Dep: `github.com/hajimehoshi/go-mp3` v0.3.4. Committed fixture
+  `internal/adapters/tts/giggy/testdata/fast_mono_24k.mp3` (0.504 s mono 24 kHz 160 kbps
+  sine, generated once with ffmpeg/libmp3lame; exact command in `testdata/README.md`).
+- Docs: `docs/giggy.md`, `README.md` env table/provider notes/deps; plan amendment for the
+  fixture generator; `docs/plans/README.md` Stage-6 row intentionally left `pending`.
+- Commands run:
+  - `go test ./internal/core/config/ -run Giggy -count=1` → ok.
+  - `go test ./internal/adapters/tts/giggy/ -race -count=1` → ok.
+  - `go test ./internal/adapters/stt/giggy/ -race -count=1` → ok.
+  - `go test ./internal/app/ -run Giggy -count=1 -race` → ok.
+  - `go vet -tags live ./internal/app` → ok.
+  - `CGO_ENABLED=0 go build ./...` → ok.
+  - `make verify` (working `/Library/Developer/CommandLineTools/usr/bin/make`; `/usr/bin/make`
+    is broken by the Xcode 16.2/macOS 26 issue) → green: lint (go vet; golangci-lint absent),
+    race test all packages, `check-deps`, `build-go`.
+  - No-env boot smoke (clean env, temp dir, `bin/insteadly`): `/healthz` → status ok, all
+    providers `stub`; shutdown clean.
+- Remaining: open the PR against `main`; no real provider traffic or live smoke was run.
+  `internal/app/data/` remains untracked and was not committed.
 
 ### 2026-12-17 — Giggy live smoke pass (Orchestrator, Europe/Vienna)
 

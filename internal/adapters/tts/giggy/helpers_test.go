@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 )
@@ -26,6 +27,7 @@ func newTestAdapter(t *testing.T, baseURL string) *Adapter {
 		APIKey:       testAPIKey,
 		BaseURL:      baseURL,
 		DefaultVoice: testDefaultVoice,
+		Mode:         "streaming",
 		HTTPClient:   &http.Client{},
 		Logger:       testLogger(),
 	})
@@ -95,6 +97,97 @@ func newRealtimeServer(t *testing.T, script func(t *testing.T, w http.ResponseWr
 	}))
 	t.Cleanup(ts.Close)
 	return newTestAdapter(t, ts.URL), c
+}
+
+// fastCapture extends the TTS capture with the artifact GET's headers. The fast flow must
+// never forward xi-api-key or Authorization to the signed artifact host.
+type fastCapture struct {
+	ttsCapture
+	getMu    sync.Mutex
+	getKeys  []string
+	getAuths []string
+	getPaths []string
+}
+
+func (c *fastCapture) recordGet(r *http.Request) {
+	c.getMu.Lock()
+	defer c.getMu.Unlock()
+	c.getKeys = append(c.getKeys, r.Header.Get("xi-api-key"))
+	c.getAuths = append(c.getAuths, r.Header.Get("Authorization"))
+	c.getPaths = append(c.getPaths, r.URL.Path)
+}
+
+func (c *fastCapture) getRequests() (keys, auths, paths []string) {
+	c.getMu.Lock()
+	defer c.getMu.Unlock()
+	return append([]string(nil), c.getKeys...),
+		append([]string(nil), c.getAuths...),
+		append([]string(nil), c.getPaths...)
+}
+
+// fixtureMP3 loads the committed fast-mode fixture. Tests never generate audio.
+func fixtureMP3(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/fast_mono_24k.mp3")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	return data
+}
+
+// fastRedirect answers a fast-mode POST with the 303 that points at the loopback artifact.
+func fastRedirect(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Location", "http://"+r.Host+"/fast.mp3")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// newFastServer serves the fast TTS protocol: POST /v1/text-to-speech is recorded and
+// handed to script (fastRedirect when nil), and GET /fast.mp3 records its headers and
+// returns the committed MP3 fixture.
+func newFastServer(t *testing.T, script func(t *testing.T, w http.ResponseWriter, r *http.Request, c *fastCapture)) (*Adapter, *fastCapture) {
+	t.Helper()
+	c := &fastCapture{}
+	mp3 := fixtureMP3(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/text-to-speech", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		c.record(r, body)
+		if script == nil {
+			fastRedirect(w, r)
+			return
+		}
+		script(t, w, r, c)
+	})
+	mux.HandleFunc("/fast.mp3", func(w http.ResponseWriter, r *http.Request) {
+		c.recordGet(r)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(mp3)
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	a, err := New(Config{
+		APIKey:       testAPIKey,
+		BaseURL:      ts.URL,
+		DefaultVoice: testDefaultVoice,
+		Mode:         modeFast,
+		HTTPClient:   &http.Client{},
+		Logger:       testLogger(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return a, c
+}
+
+// artifactServer serves raw bytes as the signed fast-mode artifact.
+func artifactServer(t *testing.T, body []byte) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
 }
 
 // writeAudio writes one progressive chunk and flushes it.

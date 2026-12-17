@@ -29,8 +29,8 @@ Call Control + Media Streams adapter (see [docs/telnyx.md](docs/telnyx.md)); sel
 and the selected dialogue provider (see [docs/mistral.md](docs/mistral.md),
 [docs/openai.md](docs/openai.md), and [docs/deepseek.md](docs/deepseek.md)). Selecting
 `INSTEADLY_TTS_PROVIDER=giggy` or
-`INSTEADLY_STT_PROVIDER=giggy` activates the Giggy streaming TTS or live/batch STT adapter
-(see [docs/giggy.md](docs/giggy.md)).
+`INSTEADLY_STT_PROVIDER=giggy` activates the Giggy TTS (fast default / streaming) or
+live/batch (mode=fast) STT adapter (see [docs/giggy.md](docs/giggy.md)).
 
 C4's conversation engine is proven credential-free against loopback fake Mistral servers and
 scripted fake telephony, and the full C4 unit/race suite is green, plus a real-Mistral
@@ -199,6 +199,7 @@ ignored.
 | `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required when `tts.provider=giggy` or `stt.provider=giggy` |
 | `INSTEADLY_GIGGY_API_BASE_URL` | `https://api.giggy.ai` | absolute **https** origin |
 | `INSTEADLY_GIGGY_TTS_VOICE` | `912cc55b-d819-5eda-9d89-df2ec59bb565` | Giggy voice UUID (`Adler B.`) |
+| `INSTEADLY_GIGGY_TTS_MODE` | `fast` | `fast` (signed MP3, cheaper default) or `streaming` (progressive PCM) |
 | `INSTEADLY_NOTIFY_PROVIDER` | `off` | `off` (no notifier/worker), `log`, `webhook` |
 | `INSTEADLY_NOTIFY_WEBHOOK_URL` | — | **secret**; required when provider is `webhook` |
 | `INSTEADLY_NOTIFY_WEBHOOK_CHANNEL` | `email` | `email`, `sms` |
@@ -218,8 +219,8 @@ Configuring a provider whose adapter does not exist yet fails fast with a clear
 
 Mistral setup, the exact protocols, the 24→16 kHz audio conversion, the tool/outcome
 contract, and the live-test recipe are described in [docs/mistral.md](docs/mistral.md).
-Giggy TTS and STT setup, their REST streaming TTS / live-WebSocket STT / batch protocols, and
-the TTS int16 24→16 kHz conversion are described in [docs/giggy.md](docs/giggy.md).
+Giggy TTS and STT setup, their REST fast/streaming TTS / live-WebSocket STT / batch (mode=fast)
+protocols, and the TTS 24→16 kHz conversion are described in [docs/giggy.md](docs/giggy.md).
 DeepSeek dialogue setup, its OpenAI-compatible protocol with DeepSeek's request deltas, and
 the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deepseek.md).
 
@@ -251,7 +252,9 @@ Mistral realtime WebSockets), `github.com/jackc/pgx/v5` v5.13.0 (Postgres driver
 and `github.com/stripe/stripe-go/v87` v87.1.0 (Checkout + signed webhooks, C6). C6 also
 promotes `golang.org/x/crypto` v0.58.0 to a direct dependency for bcrypt. **C7 adds no
 module dependency** (Telnyx/OpenAI/recorder/notifier use only stdlib + the existing
-`coder/websocket`).
+`coder/websocket`). Stage 6 adds `github.com/hajimehoshi/go-mp3` v0.3.4 (pure Go, no cgo) to
+decode the fast TTS MP3 artifact; MP3 test fixtures are committed and never generated at
+test/runtime.
 `github.com/testcontainers/testcontainers-go` v0.45.0 and its Postgres module are
 **test-only** and build-tagged `postgres`. No ORM and no second SQL driver. Frontend
 dependencies are pinned in `web/package-lock.json` (React 19, Vite 8, TypeScript 7, Vitest
