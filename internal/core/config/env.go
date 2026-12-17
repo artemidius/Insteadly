@@ -143,31 +143,6 @@ var registry = map[string]setter{
 	"INSTEADLY_NOTIFY_WEBHOOK_CHANNEL": {
 		apply: strSetter(func(c *Config, v string) { c.Notify.Webhook.Channel = v }),
 	},
-	"INSTEADLY_MISTRAL_API_KEY": {apply: strSetter(func(c *Config, v string) { c.Mistral.APIKey = v }), secret: true},
-	"INSTEADLY_MISTRAL_API_BASE_URL": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.BaseURL = v }),
-	},
-	"INSTEADLY_MISTRAL_STT_REALTIME_MODEL": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.STT.RealtimeModel = v }),
-	},
-	"INSTEADLY_MISTRAL_STT_BATCH_MODEL": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.STT.BatchModel = v }),
-	},
-	"INSTEADLY_MISTRAL_STT_STREAMING_DELAY_MS": {
-		apply: intSetter(func(c *Config, v int) { c.Mistral.STT.StreamingDelayMS = v }),
-	},
-	"INSTEADLY_MISTRAL_TTS_MODEL": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.TTS.Model = v }),
-	},
-	"INSTEADLY_MISTRAL_TTS_VOICE": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.TTS.DefaultVoice = v }),
-	},
-	"INSTEADLY_MISTRAL_TTS_MODE": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.TTS.Mode = v }),
-	},
-	"INSTEADLY_MISTRAL_DIALOGUE_MODEL": {
-		apply: strSetter(func(c *Config, v string) { c.Mistral.Dialogue.Model = v }),
-	},
 	"INSTEADLY_GIGGY_API_KEY": {apply: strSetter(func(c *Config, v string) { c.Giggy.APIKey = v }), secret: true},
 	"INSTEADLY_GIGGY_API_BASE_URL": {
 		apply: strSetter(func(c *Config, v string) { c.Giggy.BaseURL = v }),
@@ -257,20 +232,6 @@ func defaults() Config {
 			BaseURL: "https://api.giggy.ai",
 			TTS:     GiggyTTS{DefaultVoice: "912cc55b-d819-5eda-9d89-df2ec59bb565", Mode: "fast"},
 		},
-		Mistral: Mistral{
-			BaseURL: "https://api.mistral.ai",
-			STT: MistralSTT{
-				RealtimeModel:    "voxtral-mini-transcribe-realtime-3",
-				BatchModel:       "voxtral-mini-transcribe-3",
-				StreamingDelayMS: 480,
-			},
-			TTS: MistralTTS{
-				Model:        "voxtral-mini-tts-3-0",
-				DefaultVoice: "voice_447",
-				Mode:         "realtime",
-			},
-			Dialogue: MistralDialogue{Model: "mistral-small-2603"},
-		},
 		Log: Log{Level: "info", Format: "text"},
 	}
 }
@@ -295,7 +256,6 @@ func load(path string, environ []string) (Config, error) {
 	// A trailing slash is a common copy/paste artifact from tunnel tools and would turn
 	// webhook URLs into "https://host//webhooks/...". Normalize once, before validation.
 	c.HTTP.PublicURL = strings.TrimRight(c.HTTP.PublicURL, "/")
-	c.Mistral.BaseURL = strings.TrimRight(strings.TrimSpace(c.Mistral.BaseURL), "/")
 	c.Giggy.BaseURL = strings.TrimRight(strings.TrimSpace(c.Giggy.BaseURL), "/")
 	c.OpenAI.BaseURL = strings.TrimRight(strings.TrimSpace(c.OpenAI.BaseURL), "/")
 	c.DeepSeek.BaseURL = strings.TrimRight(strings.TrimSpace(c.DeepSeek.BaseURL), "/")

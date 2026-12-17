@@ -2,7 +2,8 @@
 //
 // The config mirrors DESIGN.md §2.3: providers are swappable by name, and only the
 // composition root (internal/app) resolves those names into concrete adapters. Secrets
-// (Twilio, Mistral) live in this struct but must never reach logs — see Summary.
+// (telephony, speech, dialogue providers) live in this struct but must never reach logs —
+// see Summary.
 package config
 
 import (
@@ -27,7 +28,6 @@ type Config struct {
 	Scheduler Scheduler
 	API       API
 	Recording Policy
-	Mistral   Mistral  // shared by STT/TTS/Dialogue when their provider == "mistral"
 	Giggy     Giggy    // speech provider (TTS and STT)
 	OpenAI    OpenAI   // Dialogue alternative provider (C7)
 	DeepSeek  DeepSeek // Dialogue alternative provider
@@ -77,13 +77,13 @@ type Twilio struct {
 }
 
 // STT selects the speech-to-text adapter.
-type STT struct{ Provider string } // "mistral" | "stub" | "giggy"
+type STT struct{ Provider string } // "stub" | "giggy"
 
 // TTS selects the text-to-speech adapter.
-type TTS struct{ Provider string } // "mistral" | "stub"
+type TTS struct{ Provider string } // "stub" | "giggy"
 
 // Dialogue selects the dialogue (LLM) adapter.
-type Dialogue struct{ Provider string } // "mistral" | "stub"
+type Dialogue struct{ Provider string } // "stub" | "openai" | "deepseek"
 
 // Storage selects the persistence adapter.
 type Storage struct {
@@ -137,35 +137,6 @@ type Policy struct {
 	RecordingEnabled  bool
 	TranscriptEnabled bool
 	AudioEnabled      bool
-}
-
-// Mistral holds the shared Mistral API settings. APIKey is a secret; the other
-// fields are non-secret protocol/model settings that never cross a port boundary.
-type Mistral struct {
-	APIKey   string // secret; required only when a mistral provider is selected
-	BaseURL  string
-	STT      MistralSTT
-	TTS      MistralTTS
-	Dialogue MistralDialogue
-}
-
-// MistralSTT holds the Mistral speech-to-text settings.
-type MistralSTT struct {
-	RealtimeModel    string
-	BatchModel       string
-	StreamingDelayMS int
-}
-
-// MistralTTS holds the Mistral text-to-speech settings.
-type MistralTTS struct {
-	Model        string
-	DefaultVoice string
-	Mode         string // "realtime" | "offline"
-}
-
-// MistralDialogue holds the Mistral dialogue (LLM) settings.
-type MistralDialogue struct {
-	Model string
 }
 
 // Giggy holds the Giggy speech settings. APIKey is a secret; the base URL and default
@@ -245,12 +216,11 @@ type Log struct {
 var (
 	telephonyProviders = []string{"twilio", "stub", "telnyx"}
 	twilioModes        = []string{"voice-api", "sip-trunk"}
-	aiProviders        = []string{"mistral", "stub", "giggy"}
-	ttsProviders       = []string{"mistral", "stub", "giggy"}
+	aiProviders        = []string{"stub", "giggy"}
+	ttsProviders       = []string{"stub", "giggy"}
 	// dialogueProviders is deliberately separate from aiProviders: alternative dialogue
 	// providers stay on the Dialogue port only.
-	dialogueProviders = []string{"mistral", "stub", "openai", "deepseek"}
-	mistralTTSModes   = []string{"realtime", "offline"}
+	dialogueProviders = []string{"stub", "openai", "deepseek"}
 	giggyTTSModes     = []string{"fast", "streaming"}
 	storageProviders  = []string{"local", "postgres"}
 	authModes         = []string{"off", "cookie"}
@@ -346,9 +316,6 @@ func (c Config) Validate() error {
 	if err := c.validateNotify(); err != nil {
 		return err
 	}
-	if err := c.validateMistral(); err != nil {
-		return err
-	}
 	return c.validateGiggy()
 }
 
@@ -387,7 +354,7 @@ func (c Config) validateOpenAI() error {
 }
 
 // validateOpenAIBaseURL accepts only an absolute https URL with no query, credentials,
-// or fragment. Unlike the Mistral origin, a path is allowed because the OpenAI API base
+// or fragment. Unlike the DeepSeek origin, a path is allowed because the OpenAI API base
 // itself ends in /v1 (`POST {base}/chat/completions`); loopback http is permitted by the
 // adapter for tests, never here, so a real key never travels over plaintext.
 func validateOpenAIBaseURL(raw string) error {
@@ -581,57 +548,6 @@ func parseClockSetting(raw string) (int, error) {
 	return hour*60 + minute, nil
 }
 
-// validateMistral checks the shared Mistral settings. Model/voice/base-URL/delay/mode
-// validation is unconditional (invalid explicit settings fail even when every provider is
-// stub); only the API key is conditional on a mistral provider being selected.
-func (c Config) validateMistral() error {
-	if err := validateMistralBaseURL(c.Mistral.BaseURL); err != nil {
-		return err
-	}
-	if err := checkNonEmptyTrim("mistral.stt.realtime_model", c.Mistral.STT.RealtimeModel); err != nil {
-		return err
-	}
-	if err := checkNonEmptyTrim("mistral.stt.batch_model", c.Mistral.STT.BatchModel); err != nil {
-		return err
-	}
-	d := c.Mistral.STT.StreamingDelayMS
-	if (d < 80 || d > 1200) && d != 2400 {
-		return fmt.Errorf("config: mistral.stt.streaming_delay_ms: must be between 80 and 1200, or exactly 2400")
-	}
-	if err := checkNonEmptyTrim("mistral.tts.model", c.Mistral.TTS.Model); err != nil {
-		return err
-	}
-	if err := checkNonEmptyTrim("mistral.tts.voice", c.Mistral.TTS.DefaultVoice); err != nil {
-		return err
-	}
-	if err := checkEnum("mistral.tts.mode", c.Mistral.TTS.Mode, mistralTTSModes); err != nil {
-		return err
-	}
-	if err := checkNonEmptyTrim("mistral.dialogue.model", c.Mistral.Dialogue.Model); err != nil {
-		return err
-	}
-	if (c.STT.Provider == "mistral" || c.TTS.Provider == "mistral" || c.Dialogue.Provider == "mistral") &&
-		strings.TrimSpace(c.Mistral.APIKey) == "" {
-		return fmt.Errorf("config: mistral.api_key: required when a mistral provider is selected")
-	}
-	return nil
-}
-
-// validateMistralBaseURL accepts only an absolute https origin with no path, query,
-// credentials, or fragment. It is never empty (defaults supply it); trailing slashes are
-// trimmed by load.
-func validateMistralBaseURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("config: mistral.api_base_url: invalid URL: %w", err)
-	}
-	if u.Scheme != "https" || u.Host == "" || u.User != nil ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("config: mistral.api_base_url: must be an https origin like https://api.mistral.ai")
-	}
-	return nil
-}
-
 // validateGiggy checks the Giggy settings. Voice/base-URL validation is unconditional
 // (invalid explicit settings fail even when every provider is stub); only the API key is
 // conditional on a giggy TTS or STT provider being selected.
@@ -780,14 +696,6 @@ func (c Config) Summary() map[string]any {
 		"audio.enabled":                         c.Recording.AudioEnabled,
 		"log.level":                             c.Log.Level,
 		"log.format":                            c.Log.Format,
-		"mistral.api_base_url":                  c.Mistral.BaseURL,
-		"mistral.stt.realtime_model":            c.Mistral.STT.RealtimeModel,
-		"mistral.stt.batch_model":               c.Mistral.STT.BatchModel,
-		"mistral.stt.streaming_delay_ms":        c.Mistral.STT.StreamingDelayMS,
-		"mistral.tts.model":                     c.Mistral.TTS.Model,
-		"mistral.tts.voice":                     c.Mistral.TTS.DefaultVoice,
-		"mistral.tts.mode":                      c.Mistral.TTS.Mode,
-		"mistral.dialogue.model":                c.Mistral.Dialogue.Model,
 		"giggy.api_base_url":                    c.Giggy.BaseURL,
 		"giggy.tts.voice":                       c.Giggy.TTS.DefaultVoice,
 		"giggy.tts.mode":                        c.Giggy.TTS.Mode,

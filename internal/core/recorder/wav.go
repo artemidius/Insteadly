@@ -7,7 +7,7 @@ import (
 )
 
 // wavHeaderSize is the canonical 44-byte RIFF/WAVE header for PCM16 with no extra
-// chunks. It matches stt/mistral/wav.go, re-implemented here because the core must not
+// chunks. It re-implements the speech adapters' WAV helper here because the core must not
 // import an adapter.
 const wavHeaderSize = 44
 

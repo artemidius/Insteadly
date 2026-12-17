@@ -219,7 +219,7 @@ func TestVADBargeFiresOnSteadyLoudVoicedFramesWithoutFlux(t *testing.T) {
 }
 
 func TestVADBargeFiresOnMeasuredSpeechProfile(t *testing.T) {
-	// RMS profile measured from real Mistral TTS "Guten Tag. …": four loud frames, a
+	// RMS profile measured from real TTS "Guten Tag. …": four loud frames, a
 	// consonant/phoneme dip, then four loud frames. Only three consecutive barge frames are
 	// required, so the first run must open the interruption.
 	profile := []float64{0.0046, 0.0373, 0.0946, 0.0897, 0.0366, 0.0035, 0.0014, 0.0054, 0.1160, 0.1388, 0.1509, 0.1167}

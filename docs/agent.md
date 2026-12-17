@@ -297,13 +297,20 @@ go test -race -count=10 ./internal/app -run 'TestM1Integration'
 # Compile the live harnesses and confirm they SKIP without gates
 go test -tags live -run 'TestLiveM1(NoPhone|Phone)$' ./internal/app
 
-# Real Mistral, no phone: LIVE_MISTRAL=1 + MISTRAL_API_KEY; excluded from verify/CI
-LIVE_MISTRAL=1 MISTRAL_API_KEY=... make live-test-m1
+# Real Giggy+DeepSeek, no phone: LIVE_GIGGY=1 LIVE_DEEPSEEK=1 + GIGGY_API_KEY +
+# DEEPSEEK_API_KEY; excluded from verify/CI
+LIVE_GIGGY=1 LIVE_DEEPSEEK=1 GIGGY_API_KEY=... DEEPSEEK_API_KEY=... make live-test-m1
 
-# Deferred real-phone M1: LIVE_M1_PHONE=1 LIVE_TWILIO=1 LIVE_MISTRAL=1,
-# MISTRAL_API_KEY, TEST_PHONE, full INSTEADLY_TWILIO_* + public tunnel, upgraded account,
-# controlled destination. Rings/costs a real phone; never run without explicit approval.
-LIVE_M1_PHONE=1 LIVE_TWILIO=1 LIVE_MISTRAL=1 ... make live-test-m1-phone
+# Real DeepSeek-only smoke: LIVE_DEEPSEEK=1 + DEEPSEEK_API_KEY
+LIVE_DEEPSEEK=1 DEEPSEEK_API_KEY=... make live-test-deepseek
+
+# Deferred real-phone M1: LIVE_M1_PHONE=1 LIVE_TWILIO=1 LIVE_GIGGY=1 LIVE_DEEPSEEK=1,
+# GIGGY_API_KEY, DEEPSEEK_API_KEY, TEST_PHONE, full INSTEADLY_TWILIO_* +
+# INSTEADLY_STT_PROVIDER=giggy INSTEADLY_TTS_PROVIDER=giggy
+# INSTEADLY_DIALOGUE_PROVIDER=deepseek INSTEADLY_GIGGY_API_KEY INSTEADLY_DEEPSEEK_API_KEY
+# + public tunnel, upgraded account, controlled destination. Rings/costs a real phone;
+# never run without explicit approval.
+LIVE_M1_PHONE=1 LIVE_TWILIO=1 LIVE_GIGGY=1 LIVE_DEEPSEEK=1 ... make live-test-m1-phone
 ```
 
 The no-phone harness reads its unprefixed gates directly and never reads `.env` or Twilio

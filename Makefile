@@ -1,7 +1,7 @@
 BIN      := bin/insteadly
 VERSION  ?= dev
 
-.PHONY: build build-go web web-build run test test-postgres live-test live-test-mistral live-test-giggy live-test-m0 live-test-m0-phone live-test-m1 live-test-m1-phone lint fmt check-deps verify cover clean clean-data
+.PHONY: build build-go web web-build run test test-postgres live-test live-test-giggy live-test-deepseek live-test-m0 live-test-m0-phone live-test-m1 live-test-m1-phone lint fmt check-deps verify cover clean clean-data
 
 # Release build: the real SPA is embedded. Requires Node/npm.
 build: web-build
@@ -31,11 +31,11 @@ test-postgres:
 live-test:
 	go test -tags live -count=1 -run TestLiveCall -v ./internal/app
 
-live-test-mistral:
-	go test -tags live -count=1 -run '^TestLiveMistral$$' -v ./internal/app
-
 live-test-giggy:
 	go test -tags live -count=1 -run '^TestLiveGiggy$$' -v ./internal/app
+
+live-test-deepseek:
+	go test -tags live -count=1 -run '^TestLiveDeepSeek$$' -v ./internal/app
 
 live-test-m0:
 	go test -tags live -count=1 -run '^TestLiveM0NoPhone$$' -v ./internal/app

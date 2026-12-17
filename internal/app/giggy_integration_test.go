@@ -70,6 +70,12 @@ type giggyFake struct {
 	tts     []*giggyTTSConn
 	ttsGets []*giggyTTSGet
 	stt     []*giggySTTConn
+
+	// sttFinals overrides the per-connection final transcript by stream index (the last
+	// entry repeats); ttsDelay delays a streaming TTS response by request text.
+	sttFinals  []string
+	sttStreams int
+	ttsDelay   map[string]time.Duration
 }
 
 func newGiggyFake(t *testing.T) *giggyFake {
@@ -78,7 +84,7 @@ func newGiggyFake(t *testing.T) *giggyFake {
 	if err != nil {
 		t.Fatalf("read fast TTS fixture: %v", err)
 	}
-	f := &giggyFake{t: t, mp3: mp3}
+	f := &giggyFake{t: t, mp3: mp3, ttsDelay: map[string]time.Duration{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/text-to-speech", f.serveTTS)
 	mux.HandleFunc("/fast.mp3", f.serveFastArtifact)
@@ -104,6 +110,15 @@ func (f *giggyFake) serveTTS(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 
 	if mode, _ := body["mode"].(string); mode == "streaming" {
+		f.mu.Lock()
+		delay := time.Duration(0)
+		if text, _ := body["text"].(string); text != "" {
+			delay = f.ttsDelay[text]
+		}
+		f.mu.Unlock()
+		if delay > 0 {
+			time.Sleep(delay)
+		}
 		w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
 		w.WriteHeader(http.StatusOK)
 		audio := sineInt16(480, 440)
@@ -144,7 +159,9 @@ func (f *giggyFake) serveSTT(w http.ResponseWriter, r *http.Request) {
 		path:          r.URL.Path,
 	}
 	f.mu.Lock()
+	streamIndex := len(f.stt)
 	f.stt = append(f.stt, c)
+	f.sttStreams++
 	f.mu.Unlock()
 
 	conn, err := websocket.Accept(w, r, nil)
@@ -196,6 +213,10 @@ func (f *giggyFake) serveSTT(w http.ResponseWriter, r *http.Request) {
 			if msg["type"] == "stop" {
 				f.mu.Lock()
 				c.stops++
+				final := "Guten Tag."
+				if streamIndex < len(f.sttFinals) {
+					final = f.sttFinals[streamIndex]
+				}
 				f.mu.Unlock()
 				wsWriteJSON(f.t, conn, map[string]any{
 					"type":            "transcription",
@@ -218,7 +239,7 @@ func (f *giggyFake) serveSTT(w http.ResponseWriter, r *http.Request) {
 					"sequence":        1,
 					"is_final":        true,
 					"replace":         true,
-					"alternatives":    []map[string]any{{"transcript": "Guten Tag."}},
+					"alternatives":    []map[string]any{{"transcript": final}},
 				})
 				return
 			}
@@ -303,7 +324,7 @@ const (
 )
 
 // giggyFakeDialogue replays the deterministic booked script while keeping the subject on
-// the two Giggy speech adapters (no Mistral/OpenAI coupling). It records the user turn so
+// the two Giggy speech adapters (no dialogue-provider coupling). It records the user turn so
 // the test can prove the Giggy STT final reached the dialogue boundary verbatim.
 type giggyFakeDialogue struct {
 	mu        sync.Mutex

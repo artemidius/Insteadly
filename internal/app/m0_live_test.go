@@ -10,33 +10,40 @@ import (
 	"testing"
 	"time"
 
-	dialoguemistral "github.com/artemidius/insteadly/internal/adapters/dialogue/mistral"
+	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
-	sttmistral "github.com/artemidius/insteadly/internal/adapters/stt/mistral"
-	ttsmistral "github.com/artemidius/insteadly/internal/adapters/tts/mistral"
+	sttgiggy "github.com/artemidius/insteadly/internal/adapters/stt/giggy"
+	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/runner"
 )
 
-// TestLiveM0NoPhone proves the real Mistral STT → dialogue → tool continuation →
-// finish_call → TTS → canonical outbound chain with fake telephony. It deliberately
+// TestLiveM0NoPhone proves the real Giggy STT → DeepSeek dialogue → tool continuation →
+// finish_call → Giggy TTS → canonical outbound chain with fake telephony. It deliberately
 // makes no phone call and reads no Twilio configuration.
 //
-//	LIVE_MISTRAL=1 MISTRAL_API_KEY=... make live-test-m0
+//	LIVE_GIGGY=1 LIVE_DEEPSEEK=1 GIGGY_API_KEY=... DEEPSEEK_API_KEY=... make live-test-m0
 //
 // The scripted receptionist authorizes the capture and ends the automated test; the test
 // asserts the resulting capture/tool round, not model prose quality. A wrong or missing
 // tool/outcome fails for investigation — there is no retry. No key, prompt, transcript,
 // patient value, or audio is logged.
 func TestLiveM0NoPhone(t *testing.T) {
-	if os.Getenv("LIVE_MISTRAL") != "1" {
-		t.Skip("set LIVE_MISTRAL=1 to run the live M0 no-phone test")
+	if os.Getenv("LIVE_GIGGY") != "1" {
+		t.Skip("set LIVE_GIGGY=1 to allow real Giggy calls")
 	}
-	key := os.Getenv("MISTRAL_API_KEY")
-	if key == "" {
-		t.Skip("MISTRAL_API_KEY is not set")
+	if os.Getenv("LIVE_DEEPSEEK") != "1" {
+		t.Skip("set LIVE_DEEPSEEK=1 to allow real DeepSeek calls")
+	}
+	giggyKey := os.Getenv("GIGGY_API_KEY")
+	if giggyKey == "" {
+		t.Skip("GIGGY_API_KEY is not set")
+	}
+	deepSeekKey := os.Getenv("DEEPSEEK_API_KEY")
+	if deepSeekKey == "" {
+		t.Skip("DEEPSEEK_API_KEY is not set")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -45,15 +52,15 @@ func TestLiveM0NoPhone(t *testing.T) {
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	tts, err := ttsmistral.New(ttsmistral.Config{APIKey: key, Logger: logger})
+	tts, err := ttsgiggy.New(ttsgiggy.Config{APIKey: giggyKey, Logger: logger})
 	if err != nil {
 		t.Fatalf("tts New: %v", err)
 	}
-	stt, err := sttmistral.New(sttmistral.Config{APIKey: key, Logger: logger})
+	stt, err := sttgiggy.New(sttgiggy.Config{APIKey: giggyKey, Logger: logger})
 	if err != nil {
 		t.Fatalf("stt New: %v", err)
 	}
-	dialogue, err := dialoguemistral.New(dialoguemistral.Config{APIKey: key, Logger: logger})
+	dialogue, err := dialoguedeepseek.New(dialoguedeepseek.Config{APIKey: deepSeekKey, Logger: logger})
 	if err != nil {
 		t.Fatalf("dialogue New: %v", err)
 	}
@@ -186,7 +193,9 @@ func TestLiveM0NoPhone(t *testing.T) {
 	}
 	t.Logf("live no-phone: outbound frames=%d hangups=%d", len(sent), hangups)
 
-	if bytes.Contains(logs.Bytes(), []byte(key)) {
-		t.Error("API key leaked into logs")
+	for _, key := range []string{giggyKey, deepSeekKey} {
+		if bytes.Contains(logs.Bytes(), []byte(key)) {
+			t.Error("API key leaked into logs")
+		}
 	}
 }

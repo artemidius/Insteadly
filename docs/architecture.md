@@ -123,8 +123,8 @@ are written in the interface doc comments and must be honored by every adapter.
   composite `ports.Storage`). The Postgres adapter runs embedded migrations at startup.
 - `Telephony`: `stub`, `twilio` in `voice-api` mode (C1), or `telnyx` (C7). Twilio
   `sip-trunk` still returns `ports.ErrNotImplemented`.
-- `STT`/`TTS`: `stub`, `mistral` (C2), or `giggy` (Giggy stages 1–3). `Dialogue`: `stub`,
-  `mistral` (C2), or `openai` (C7).
+- `STT`/`TTS`: `stub` or `giggy`; `Dialogue`: `stub`, `openai`, or `deepseek`. The original
+  C2 `mistral` adapters are retired; git history keeps them.
 - `Payments` is `stub` (default) or `stripe`; `Auth` is one `core/auth.Service` built from
   the storage `AuthStore` + the bcrypt `PasswordHasher`.
 - `Notify` (C7) is `nil` when `notify.provider=off` (the default); otherwise it is a
@@ -439,29 +439,16 @@ unique payment-reference index. `orders.user_id` references `users(id)`; pre-C6 
 `NULL`. The migration runner applies `0001` then `0002` idempotently under the same advisory
 lock.
 
-## Mistral adapters (C2)
+## Speech and dialogue adapters
 
-`internal/adapters/{stt,tts,dialogue}/mistral` implement `ports.SpeechToText`,
-`ports.TextToSpeech`, and `ports.Dialogue` against Mistral's raw HTTP/SSE/WebSocket APIs
-(no Go SDK). Provider concepts (model names, base64 audio, SSE frames, 24 kHz float32 PCM)
-never cross a port boundary.
-
-- **STT** (`stt/mistral`): realtime `TranscriptionStream` over WebSocket (canonical PCM16
-  16 kHz input → cumulative partials → one final on `input_audio.end`), plus batch
-  `TranscribeFile` (raw PCM → in-memory WAV → multipart POST → `domain.Transcript`).
-- **TTS** (`tts/mistral`): realtime `SpeechStream` (incremental text → float32 24 kHz audio
-  → 15-tap anti-alias + 3:2 polyphase resampling → canonical PCM16 16 kHz, 640-byte frames)
-  and an `offline` mode that POSTs `/v1/audio/speech` (`stream=true`) on `Close`. C4 adds a
-  non-flushing `Abort` for barge-in: realtime cancels the WebSocket generation, offline
-  cancels an in-flight request or prevents one before `Close`; normal `Close` still flushes.
-- **Dialogue** (`dialogue/mistral`): Chat Completions SSE with local history, fragmented
-  tool-call assembly, exact tool-result continuation, and the reserved `finish_call` outcome
-  (strict `domain.Outcome` decode + validation). C4 adds `Interrupt(confirmedText)` for
-  history rollback/reopen and `SendControl(instruction)` as a system-role control turn,
-  retaining the failed/stalled candidate without inventing user speech.
-
-See [mistral.md](mistral.md) for the exact protocols, config surface, tool/outcome contract,
-and live-test recipe.
+The active speech adapters are `internal/adapters/stt/giggy` and
+`internal/adapters/tts/giggy`; the active dialogue adapters are
+`internal/adapters/dialogue/openai` and `internal/adapters/dialogue/deepseek`. They implement
+the unchanged `ports.SpeechToText`, `ports.TextToSpeech`, and `ports.Dialogue` contracts, so
+no provider concept crosses a port boundary. The original C2
+`internal/adapters/{stt,tts,dialogue}/mistral` adapters were retired in Stage 7; their
+protocols and tests remain in git history. See [giggy.md](giggy.md), [deepseek.md](deepseek.md),
+and [openai.md](openai.md).
 
 ## Giggy speech adapters
 
@@ -513,13 +500,14 @@ All tests use in-repo fake REST/WebSocket servers — no account or live call. S
 ## OpenAI dialogue adapter (C7)
 
 `internal/adapters/dialogue/openai` is the second `ports.Dialogue` adapter and the C7
-"alternative AI provider". It is structurally parallel to `dialogue/mistral`: Chat
+"alternative AI provider". It is structurally parallel to `dialogue/deepseek`: Chat
 Completions SSE over stdlib `net/http` + `bufio`, local history, fragmented tool-call
 assembly, and the reserved `finish_call` outcome with strict `domain.Outcome` validation.
 The OpenAI-specific differences are the base URL (`https://api.openai.com/v1`), the model
 (`gpt-4o-mini` default), and the `max_completion_tokens` request field (a test pins it).
 
-STT/TTS stay on Mistral in C7; one alternative AI port is enough to prove the swap promise.
+STT/TTS stayed on Mistral in C7; that adapter is now retired and the active speech stack is
+Giggy (Stage 7). One alternative AI port was enough to prove the swap promise.
 All tests use a single `httptest` SSE server — no key, no network. See
 [openai.md](openai.md).
 
@@ -539,9 +527,9 @@ worker over the existing `events.Hub`: `finished` + non-nil `Outcome`, deduped b
 | Chunk | Change |
 |---|---|
 | C1 | ✅ (code) `internal/adapters/telephony/twilio` + `buildTelephony` case + `App.Webhooks`; live audio awaits a Twilio account upgrade |
-| C2 | ✅ (code) `internal/adapters/{stt,tts,dialogue}/mistral` + three `build*` cases; live Mistral smoke passed |
-| C3 | ✅ code complete (real-Mistral no-phone gate passed) `internal/core/agent` + `internal/core/runner`; no new API route |
-| C4 | 🔵 code complete pending the live no-phone gate: streaming VAD/turn-taking, barge-in, Twilio clear/mark, Mistral interrupt/control, TTS abort, IVR, hold, recovery; no new module/env/API surface |
+| C2 | ✅ historical: `internal/adapters/{stt,tts,dialogue}/mistral` + three `build*` cases; live Mistral smoke passed; adapters retired in Stage 7 (git history) |
+| C3 | ✅ code complete (historical real-Mistral no-phone gate passed; active stack now Giggy + DeepSeek) `internal/core/agent` + `internal/core/runner`; no new API route |
+| C4 | ✅ code complete (historical real-Mistral no-phone gate passed; Mistral adapters retired, active stack now Giggy + DeepSeek): streaming VAD/turn-taking, barge-in, Twilio clear/mark, interrupt/control, TTS abort, IVR, hold, recovery; no new module/env/API surface |
 | C5 | 🔵 code complete pending conductor verification: `internal/adapters/storage/postgres`, `internal/core/{scheduler,events}`, place-call + SSE in `httpapi`, Postgres-gated testcontainers suites |
 | C6 | 🔵 code complete pending conductor verification: users/sessions + cookie auth, Stripe Checkout + signed webhook + stub, ownership scoping, React+TS SPA embedded behind `webembed` |
 | C7 | 🔵 code complete pending conductor verification: `telephony/telnyx`, `dialogue/openai`, `core/recorder` + `runner.Config.Recorder`, `core/notify` + `notify/{log,webhook}`, config/env wiring; **no port/domain change**; no new module dep. Still later: durable outbox, CSRF/reset/rate limiting, Postgres blobs, deployment (Q5) |

@@ -9,7 +9,10 @@ medical appointments in Vienna, Austria. The backend is a Go service built as a
 interfaces; telephony, speech, dialogue, storage, payments, and notifications are
 swappable adapters.
 
-**Status:** C2 (Mistral STT/TTS/dialogue adapters) is ✅. C3 (call runner + agent engine v0)
+**Status:** the active AI stack is **Giggy STT/TTS + DeepSeek dialogue** —
+`INSTEADLY_STT_PROVIDER=giggy`, `INSTEADLY_TTS_PROVIDER=giggy`,
+`INSTEADLY_DIALOGUE_PROVIDER=deepseek` (Mistral adapters are retired; git history keeps them).
+C2 (historical Mistral STT/TTS/dialogue adapters) is ✅. C3 (call runner + agent engine v0)
 is **✅ code complete** after its real-Mistral no-phone live gate. C4 (conversation:
 streaming VAD/turn-taking, barge-in, playback marks/clear, deterministic IVR, hold detection,
 bounded structured-outcome repair) is **✅ code complete** after its real-Mistral no-phone
@@ -24,17 +27,17 @@ providers default to deterministic stubs; `auth.mode=off` and `payments.provider
 the defaults). Selecting `INSTEADLY_TELEPHONY_PROVIDER=twilio` activates the real Twilio
 Voice + Media Streams adapter; `INSTEADLY_TELEPHONY_PROVIDER=telnyx` selects the C7 Telnyx
 Call Control + Media Streams adapter (see [docs/telnyx.md](docs/telnyx.md)); selecting
-`INSTEADLY_{STT,TTS}_PROVIDER=mistral` and
-`INSTEADLY_DIALOGUE_PROVIDER={mistral,openai,deepseek}` activates the real Mistral speech adapters
-and the selected dialogue provider (see [docs/mistral.md](docs/mistral.md),
-[docs/openai.md](docs/openai.md), and [docs/deepseek.md](docs/deepseek.md)). Selecting
-`INSTEADLY_TTS_PROVIDER=giggy` or
-`INSTEADLY_STT_PROVIDER=giggy` activates the Giggy TTS (fast default / streaming) or
-live/batch (mode=fast) STT adapter (see [docs/giggy.md](docs/giggy.md)).
+`INSTEADLY_STT_PROVIDER=giggy` and `INSTEADLY_TTS_PROVIDER=giggy` activates the Giggy
+live/batch (mode=fast) STT and fast-default/streaming TTS adapters (see
+[docs/giggy.md](docs/giggy.md)); `INSTEADLY_DIALOGUE_PROVIDER={openai,deepseek}` activates
+the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
+[docs/deepseek.md](docs/deepseek.md)). The original Mistral C2 stack is retired; its adapters
+and protocol doc were removed and remain in git history.
 
-C4's conversation engine is proven credential-free against loopback fake Mistral servers and
-scripted fake telephony, and the full C4 unit/race suite is green, plus a real-Mistral
-no-phone loopback (barge-in with clear, deterministic IVR, hold, outcome repair). C5 adds
+C4's conversation engine is proven credential-free against loopback fake Giggy speech and
+DeepSeek chat servers plus scripted fake telephony, and the full C4 unit/race suite is green,
+plus the historical real-Mistral no-phone live gate (barge-in with clear, deterministic IVR,
+hold, outcome repair) that passed before Mistral was retired. C5 adds
 the durable orchestration layer: a Postgres `OrderStore` + lease-claiming `SchedulerStore`
 (`FOR UPDATE SKIP LOCKED`), an in-process scheduler with opening windows (Europe/Vienna),
 bounded concurrency, retry backoff, history-preserving callback requeue, an order-status SSE
@@ -153,9 +156,9 @@ ignored.
 | `INSTEADLY_TELNYX_FROM_NUMBER` | — | caller ID, E.164; required when `telnyx` |
 | `INSTEADLY_TELNYX_RING_TIMEOUT_SECONDS` | `0` | `timeout_secs` (0 = Telnyx default 30 s, else 5..600) |
 | `INSTEADLY_TELNYX_WEBHOOK_PUBLIC_KEY` | — | optional Ed25519 public key (base64 or PEM) for webhook/WebSocket signature checks; signed requests fail closed without it |
-| `INSTEADLY_STT_PROVIDER` | `stub` | `stub`, `mistral`, `giggy` |
-| `INSTEADLY_TTS_PROVIDER` | `stub` | `stub`, `mistral`, `giggy` |
-| `INSTEADLY_DIALOGUE_PROVIDER` | `stub` | `stub`, `mistral`, `openai`, `deepseek` |
+| `INSTEADLY_STT_PROVIDER` | `stub` | `stub`, `giggy` |
+| `INSTEADLY_TTS_PROVIDER` | `stub` | `stub`, `giggy` |
+| `INSTEADLY_DIALOGUE_PROVIDER` | `stub` | `stub`, `openai`, `deepseek` |
 | `INSTEADLY_OPENAI_API_KEY` | — | **secret**; required only when `dialogue.provider=openai` |
 | `INSTEADLY_OPENAI_BASE_URL` | `https://api.openai.com/v1` | absolute **https** URL (a path is allowed; no query/userinfo) |
 | `INSTEADLY_OPENAI_DIALOGUE_MODEL` | `gpt-4o-mini` | |
@@ -187,15 +190,6 @@ ignored.
 | `INSTEADLY_RECORDING_ENABLED` | `false` | master recording gate (DESIGN.md §3.4); C7 makes it effective |
 | `INSTEADLY_TRANSCRIPT_ENABLED` | `false` | persist a post-call transcript (requires the master gate) |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist WAV audio (requires the master gate); see [docs/recording.md](docs/recording.md) |
-| `INSTEADLY_MISTRAL_API_KEY` | — | **secret**; required only when a Mistral provider is selected |
-| `INSTEADLY_MISTRAL_API_BASE_URL` | `https://api.mistral.ai` | absolute **https** origin |
-| `INSTEADLY_MISTRAL_STT_REALTIME_MODEL` | `voxtral-mini-transcribe-realtime-3` | |
-| `INSTEADLY_MISTRAL_STT_BATCH_MODEL` | `voxtral-mini-transcribe-3` | |
-| `INSTEADLY_MISTRAL_STT_STREAMING_DELAY_MS` | `480` | 80..1200, or exactly 2400 |
-| `INSTEADLY_MISTRAL_TTS_MODEL` | `voxtral-mini-tts-3-0` | |
-| `INSTEADLY_MISTRAL_TTS_VOICE` | `voice_447` | |
-| `INSTEADLY_MISTRAL_TTS_MODE` | `realtime` | `realtime`, `offline` |
-| `INSTEADLY_MISTRAL_DIALOGUE_MODEL` | `mistral-small-2603` | |
 | `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required when `tts.provider=giggy` or `stt.provider=giggy` |
 | `INSTEADLY_GIGGY_API_BASE_URL` | `https://api.giggy.ai` | absolute **https** origin |
 | `INSTEADLY_GIGGY_TTS_VOICE` | `912cc55b-d819-5eda-9d89-df2ec59bb565` | Giggy voice UUID (`Adler B.`) |
@@ -217,8 +211,6 @@ in [docs/twilio.md](docs/twilio.md).
 Configuring a provider whose adapter does not exist yet fails fast with a clear
 `not implemented (lands in chunk Cx)` error instead of a half-wired process.
 
-Mistral setup, the exact protocols, the 24→16 kHz audio conversion, the tool/outcome
-contract, and the live-test recipe are described in [docs/mistral.md](docs/mistral.md).
 Giggy TTS and STT setup, their REST fast/streaming TTS / live-WebSocket STT / batch (mode=fast)
 protocols, and the TTS 24→16 kHz conversion are described in [docs/giggy.md](docs/giggy.md).
 DeepSeek dialogue setup, its OpenAI-compatible protocol with DeepSeek's request deltas, and
@@ -237,10 +229,12 @@ the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deep
 | `make test-postgres` | `go test -tags postgres -count=1 ./...`; **requires Docker** (testcontainers `postgres:16-alpine`), not part of `verify` |
 | `make cover` | tests with coverage + one-line total |
 | `make live-test` | **opt-in** real Twilio call (`-tags live`); needs a public tunnel, credentials and credit |
-| `make live-test-mistral` | **opt-in** real Mistral smoke (`-tags live`); needs `LIVE_MISTRAL=1` and `MISTRAL_API_KEY` |
 | `make live-test-giggy` | **opt-in** real Giggy smoke (`-tags live`); needs `LIVE_GIGGY=1` and `GIGGY_API_KEY` |
-| `make live-test-m0` | **opt-in** real-Mistral, no-phone full-chain M0 loop (`-tags live`); needs `LIVE_MISTRAL=1` and `MISTRAL_API_KEY` |
-| `make live-test-m0-phone` | **deferred** real-phone M0 (`-tags live`); needs `LIVE_M0_PHONE=1`, `LIVE_TWILIO=1`, `LIVE_MISTRAL=1`, `TEST_PHONE`, Twilio config, a tunnel and an **upgraded** Twilio account; rings a real phone |
+| `make live-test-deepseek` | **opt-in** real DeepSeek smoke (`-tags live`); needs `LIVE_DEEPSEEK=1` and `DEEPSEEK_API_KEY` |
+| `make live-test-m0` | **opt-in** real Giggy+DeepSeek, no-phone full-chain M0 loop (`-tags live`); needs `LIVE_GIGGY=1`, `LIVE_DEEPSEEK=1`, `GIGGY_API_KEY`, `DEEPSEEK_API_KEY` |
+| `make live-test-m1` | **opt-in** real Giggy+DeepSeek, no-phone M1 loop (`-tags live`); same gates as `live-test-m0` |
+| `make live-test-m0-phone` | **deferred** real-phone M0 (`-tags live`); needs `LIVE_M0_PHONE=1`, `LIVE_TWILIO=1`, `LIVE_GIGGY=1`, `LIVE_DEEPSEEK=1`, `GIGGY_API_KEY`, `DEEPSEEK_API_KEY`, `TEST_PHONE`, Twilio config, a tunnel and an **upgraded** Twilio account; rings a real phone |
+| `make live-test-m1-phone` | **deferred** real-phone M1 (`-tags live`); same gates as `live-test-m0-phone` (plus `LIVE_M1_PHONE=1` and optionally `LIVE_M1_IVR=1` + `TEST_IVR_PHONE`); rings a real phone |
 | `make verify` | `lint` + `test` + `check-deps` + `build-go` (Go-only, no Node/Docker/credentials) |
 | `make lint` | gofmt check + `go vet` (+ `golangci-lint` when installed) |
 | `make check-deps` | fails if `internal/core` imports an adapter (hexagon guard) |
@@ -248,7 +242,7 @@ the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deep
 | `make clean` / `make clean-data` | remove `bin/` / `data/` |
 
 Dependencies (Go): `github.com/coder/websocket` v1.8.15 (Twilio and Telnyx Media Streams and
-Mistral realtime WebSockets), `github.com/jackc/pgx/v5` v5.13.0 (Postgres driver/pool, C5),
+Giggy live STT WebSocket), `github.com/jackc/pgx/v5` v5.13.0 (Postgres driver/pool, C5),
 and `github.com/stripe/stripe-go/v87` v87.1.0 (Checkout + signed webhooks, C6). C6 also
 promotes `golang.org/x/crypto` v0.58.0 to a direct dependency for bcrypt. **C7 adds no
 module dependency** (Telnyx/OpenAI/recorder/notifier use only stdlib + the existing
@@ -277,8 +271,8 @@ internal/core/notify/     terminal-outcome → notification worker with dedupe (
 internal/core/auth/       register/login/logout, opaque sessions, sha256-at-rest
 internal/core/config/     env loader, validation, secret-safe summary
 internal/adapters/        implementations: storage/local, storage/postgres, stub,
-                          telephony/{twilio,telnyx}, stt/mistral, tts/mistral,
-                          dialogue/{mistral,openai}, notify/{log,webhook},
+                          telephony/{twilio,telnyx}, stt/giggy, tts/giggy,
+                          dialogue/{openai,deepseek}, notify/{log,webhook},
                           password/bcrypt, payments/{stub,stripe}
 internal/app/             composition root (the only core+adapters importer)
 internal/httpapi/         JSON API, auth/checkout/webhook routes, middleware, error envelope
