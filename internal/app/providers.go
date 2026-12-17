@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	dialoguemistral "github.com/artemidius/insteadly/internal/adapters/dialogue/mistral"
 	dialogueopenai "github.com/artemidius/insteadly/internal/adapters/dialogue/openai"
 	notifylog "github.com/artemidius/insteadly/internal/adapters/notify/log"
@@ -184,7 +185,7 @@ func buildTTS(c config.TTS, mistral config.Mistral, giggy config.Giggy, log *slo
 	}
 }
 
-func buildDialogue(c config.Dialogue, mistral config.Mistral, openai config.OpenAI, log *slog.Logger) (ports.Dialogue, error) {
+func buildDialogue(c config.Dialogue, mistral config.Mistral, openai config.OpenAI, deepseek config.DeepSeek, log *slog.Logger) (ports.Dialogue, error) {
 	switch c.Provider {
 	case "stub":
 		return stub.NewDialogue(), nil
@@ -204,6 +205,17 @@ func buildDialogue(c config.Dialogue, mistral config.Mistral, openai config.Open
 			APIKey:  openai.APIKey,
 			BaseURL: openai.BaseURL,
 			Model:   openai.DialogueModel,
+			Logger:  log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return adapter, nil
+	case "deepseek":
+		adapter, err := dialoguedeepseek.New(dialoguedeepseek.Config{
+			APIKey:  deepseek.APIKey,
+			BaseURL: deepseek.BaseURL,
+			Model:   deepseek.DialogueModel,
 			Logger:  log,
 		})
 		if err != nil {

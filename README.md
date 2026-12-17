@@ -25,9 +25,10 @@ the defaults). Selecting `INSTEADLY_TELEPHONY_PROVIDER=twilio` activates the rea
 Voice + Media Streams adapter; `INSTEADLY_TELEPHONY_PROVIDER=telnyx` selects the C7 Telnyx
 Call Control + Media Streams adapter (see [docs/telnyx.md](docs/telnyx.md)); selecting
 `INSTEADLY_{STT,TTS}_PROVIDER=mistral` and
-`INSTEADLY_DIALOGUE_PROVIDER={mistral,openai}` activates the real Mistral speech adapters
-and the selected dialogue provider (see [docs/mistral.md](docs/mistral.md) and
-[docs/openai.md](docs/openai.md)). Selecting `INSTEADLY_TTS_PROVIDER=giggy` or
+`INSTEADLY_DIALOGUE_PROVIDER={mistral,openai,deepseek}` activates the real Mistral speech adapters
+and the selected dialogue provider (see [docs/mistral.md](docs/mistral.md),
+[docs/openai.md](docs/openai.md), and [docs/deepseek.md](docs/deepseek.md)). Selecting
+`INSTEADLY_TTS_PROVIDER=giggy` or
 `INSTEADLY_STT_PROVIDER=giggy` activates the Giggy streaming TTS or live/batch STT adapter
 (see [docs/giggy.md](docs/giggy.md)).
 
@@ -154,10 +155,13 @@ ignored.
 | `INSTEADLY_TELNYX_WEBHOOK_PUBLIC_KEY` | — | optional Ed25519 public key (base64 or PEM) for webhook/WebSocket signature checks; signed requests fail closed without it |
 | `INSTEADLY_STT_PROVIDER` | `stub` | `stub`, `mistral`, `giggy` |
 | `INSTEADLY_TTS_PROVIDER` | `stub` | `stub`, `mistral`, `giggy` |
-| `INSTEADLY_DIALOGUE_PROVIDER` | `stub` | `stub`, `mistral`, `openai` |
+| `INSTEADLY_DIALOGUE_PROVIDER` | `stub` | `stub`, `mistral`, `openai`, `deepseek` |
 | `INSTEADLY_OPENAI_API_KEY` | — | **secret**; required only when `dialogue.provider=openai` |
 | `INSTEADLY_OPENAI_BASE_URL` | `https://api.openai.com/v1` | absolute **https** URL (a path is allowed; no query/userinfo) |
 | `INSTEADLY_OPENAI_DIALOGUE_MODEL` | `gpt-4o-mini` | |
+| `INSTEADLY_DEEPSEEK_API_KEY` | — | **secret**; required only when `dialogue.provider=deepseek` |
+| `INSTEADLY_DEEPSEEK_API_BASE_URL` | `https://api.deepseek.com` | absolute **https** origin (no path) |
+| `INSTEADLY_DEEPSEEK_DIALOGUE_MODEL` | `deepseek-flash` | `deepseek-flash`, `deepseek-v4-pro` |
 | `INSTEADLY_STORAGE_PROVIDER` | `local` | `local`, `postgres` |
 | `INSTEADLY_STORAGE_LOCAL_DIR` | `./data` | storage root; also hosts blobs in postgres mode |
 | `INSTEADLY_POSTGRES_DSN` | — | **secret**; full libpq/URL DSN, required when provider is `postgres` |
@@ -216,6 +220,8 @@ Mistral setup, the exact protocols, the 24→16 kHz audio conversion, the tool/o
 contract, and the live-test recipe are described in [docs/mistral.md](docs/mistral.md).
 Giggy TTS and STT setup, their REST streaming TTS / live-WebSocket STT / batch protocols, and
 the TTS int16 24→16 kHz conversion are described in [docs/giggy.md](docs/giggy.md).
+DeepSeek dialogue setup, its OpenAI-compatible protocol with DeepSeek's request deltas, and
+the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deepseek.md).
 
 ## Development
 

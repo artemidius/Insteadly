@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	sttgiggy "github.com/artemidius/insteadly/internal/adapters/stt/giggy"
 	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	"github.com/artemidius/insteadly/internal/core/config"
@@ -515,6 +516,34 @@ func TestNewWiresTelnyxOpenAIAndNotify(t *testing.T) {
 	a.Start(ctx)
 	if err := a.Close(ctx); err != nil {
 		t.Errorf("Close: %v", err)
+	}
+}
+
+func TestNewWiresDeepSeek(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Dialogue = config.Dialogue{Provider: "deepseek"}
+	cfg.DeepSeek = config.DeepSeek{
+		APIKey:        "sk-test-deepseek",
+		BaseURL:       "https://api.deepseek.com",
+		DialogueModel: "deepseek-flash",
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.Close(ctx)
+		_ = a.CloseStorage()
+	})
+	if _, ok := a.Dialogue.(*dialoguedeepseek.Adapter); !ok {
+		t.Fatalf("Dialogue = %T, want *dialoguedeepseek.Adapter", a.Dialogue)
+	}
+
+	cfg.DeepSeek.APIKey = ""
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "deepseek dialogue") {
+		t.Fatalf("New without deepseek key = %v, want adapter error", err)
 	}
 }
 
