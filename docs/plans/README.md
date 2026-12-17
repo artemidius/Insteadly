@@ -34,5 +34,5 @@ MP3 decoder required for the Giggy Fast TTS mode.
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
 | 5 | DeepSeek dialogue adapter (`internal/adapters/dialogue/deepseek`) + config/wiring — OpenAI-compatible SSE, tool calls, non-thinking low-latency, model `deepseek-flash` | `feat/deepseek-dialogue` | `docs/plans/deepseek-dialogue.md` | ✅ merged PR #23 (26b7e7d) |
-| 6 | Giggy TTS mode switch + batch STT fast — `INSTEADLY_GIGGY_TTS_MODE` fast(default)/streaming; fast via MP3 (pure-Go decode), streaming via PCM; STT `TranscribeFile` mode=fast | `feat/giggy-tts-modes` | `docs/plans/giggy-tts-modes.md` | pending |
+| 6 | Giggy TTS mode switch + batch STT fast — `INSTEADLY_GIGGY_TTS_MODE` fast(default)/streaming; fast via MP3 (pure-Go decode), streaming via PCM; STT `TranscribeFile` mode=fast | `feat/giggy-tts-modes` | `docs/plans/giggy-tts-modes.md` | ✅ merged PR #24 (2dd31ec) |
 | 7 | Retire Mistral + provider switch — remove Mistral adapters/env/config/live tests/targets/docs; add `deepseek` dialogue provider; phone/no-phone live harnesses → Giggy+DeepSeek gates; docs + PROGRESS | `feat/provider-switch` | `docs/plans/provider-switch.md` | pending |
