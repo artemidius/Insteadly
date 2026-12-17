@@ -28,6 +28,7 @@ type Config struct {
 	API       API
 	Recording Policy
 	Mistral   Mistral // shared by STT/TTS/Dialogue when their provider == "mistral"
+	Giggy     Giggy   // speech provider (stage 1: TTS only)
 	OpenAI    OpenAI  // Dialogue alternative provider (C7)
 	Auth      Auth
 	Payments  Payments
@@ -166,6 +167,19 @@ type MistralDialogue struct {
 	Model string
 }
 
+// Giggy holds the Giggy speech settings. APIKey is a secret; the base URL and default
+// voice are non-secret. Stage 1 selects it only for TTS.
+type Giggy struct {
+	APIKey  string // secret; required only when a giggy provider is selected
+	BaseURL string // https origin, no path
+	TTS     GiggyTTS
+}
+
+// GiggyTTS holds the Giggy text-to-speech settings.
+type GiggyTTS struct {
+	DefaultVoice string // Giggy voice UUID; non-secret
+}
+
 // OpenAI holds the OpenAI ChatGPT settings used by the alternative Dialogue adapter.
 // APIKey is a secret; the base URL and model are non-secret protocol settings.
 type OpenAI struct {
@@ -222,6 +236,7 @@ var (
 	telephonyProviders = []string{"twilio", "stub", "telnyx"}
 	twilioModes        = []string{"voice-api", "sip-trunk"}
 	aiProviders        = []string{"mistral", "stub"}
+	ttsProviders       = []string{"mistral", "stub", "giggy"}
 	// dialogueProviders is deliberately wider than aiProviders: C7 proves the swap
 	// promise with one alternative AI provider (OpenAI) on the Dialogue port only.
 	dialogueProviders = []string{"mistral", "stub", "openai"}
@@ -293,7 +308,7 @@ func (c Config) Validate() error {
 	if err := checkEnum("stt.provider", c.STT.Provider, aiProviders); err != nil {
 		return err
 	}
-	if err := checkEnum("tts.provider", c.TTS.Provider, aiProviders); err != nil {
+	if err := checkEnum("tts.provider", c.TTS.Provider, ttsProviders); err != nil {
 		return err
 	}
 	if err := checkEnum("dialogue.provider", c.Dialogue.Provider, dialogueProviders); err != nil {
@@ -317,7 +332,10 @@ func (c Config) Validate() error {
 	if err := c.validateNotify(); err != nil {
 		return err
 	}
-	return c.validateMistral()
+	if err := c.validateMistral(); err != nil {
+		return err
+	}
+	return c.validateGiggy()
 }
 
 // validateTelnyx checks the fields the Call Control adapter cannot run without. It never
@@ -569,6 +587,37 @@ func validateMistralBaseURL(raw string) error {
 	return nil
 }
 
+// validateGiggy checks the Giggy settings. Voice/base-URL validation is unconditional
+// (invalid explicit settings fail even when every provider is stub); only the API key is
+// conditional on the giggy TTS provider being selected.
+func (c Config) validateGiggy() error {
+	if err := validateGiggyBaseURL(c.Giggy.BaseURL); err != nil {
+		return err
+	}
+	if err := checkNonEmptyTrim("giggy.tts.voice", c.Giggy.TTS.DefaultVoice); err != nil {
+		return err
+	}
+	if c.TTS.Provider == "giggy" && strings.TrimSpace(c.Giggy.APIKey) == "" {
+		return fmt.Errorf("config: giggy.api_key: required when tts.provider is giggy")
+	}
+	return nil
+}
+
+// validateGiggyBaseURL accepts only an absolute https origin with no path, query,
+// credentials, or fragment. It is never empty (defaults supply it); trailing slashes are
+// trimmed by load.
+func validateGiggyBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("config: giggy.api_base_url: invalid URL: %w", err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("config: giggy.api_base_url: must be an https origin like https://api.giggy.ai")
+	}
+	return nil
+}
+
 // checkNonEmptyTrim rejects an empty value or one with surrounding whitespace. Model and
 // voice identifiers are compared verbatim to provider names, so silently trimming would
 // hide a copy/paste error.
@@ -688,5 +737,8 @@ func (c Config) Summary() map[string]any {
 		"mistral.tts.voice":                     c.Mistral.TTS.DefaultVoice,
 		"mistral.tts.mode":                      c.Mistral.TTS.Mode,
 		"mistral.dialogue.model":                c.Mistral.Dialogue.Model,
+		"giggy.api_base_url":                    c.Giggy.BaseURL,
+		"giggy.tts.voice":                       c.Giggy.TTS.DefaultVoice,
+		"giggy.api_key":                         redacted(c.Giggy.APIKey),
 	}
 }

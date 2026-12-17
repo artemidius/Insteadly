@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -116,6 +117,29 @@ func TestNewWiresMistralProviders(t *testing.T) {
 	}
 	if a.STT == nil || a.TTS == nil || a.Dialogue == nil {
 		t.Fatal("mistral providers not wired")
+	}
+}
+
+func TestNewWiresGiggyTTS(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.TTS.Provider = "giggy"
+	cfg.Giggy = config.Giggy{
+		APIKey:  "test-key",
+		BaseURL: "https://example.test",
+		TTS:     config.GiggyTTS{DefaultVoice: "voice_1"},
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, ok := a.TTS.(*ttsgiggy.Adapter); !ok {
+		t.Fatalf("tts = %T, want *giggy.Adapter", a.TTS)
+	}
+
+	// The adapter constructor rejects a missing key without any network I/O.
+	cfg.Giggy.APIKey = ""
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected missing-key error at construction")
 	}
 }
 

@@ -87,7 +87,7 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("stt: %w", err)
 	}
-	tts, err := buildTTS(cfg.TTS, cfg.Mistral, log)
+	tts, err := buildTTS(cfg.TTS, cfg.Mistral, cfg.Giggy, log)
 	if err != nil {
 		return nil, fmt.Errorf("tts: %w", err)
 	}
