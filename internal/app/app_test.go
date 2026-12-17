@@ -61,30 +61,29 @@ func TestNewWiresDefaults(t *testing.T) {
 	}
 }
 
-func mistralCfg(cfg *config.Config) {
-	cfg.Mistral = config.Mistral{
+func giggyAndDeepSeekCfg(cfg *config.Config) {
+	cfg.Giggy = config.Giggy{
 		APIKey:  "test-key",
 		BaseURL: "https://example.test",
-		STT: config.MistralSTT{
-			RealtimeModel:    "rt-model",
-			BatchModel:       "batch-model",
-			StreamingDelayMS: 480,
-		},
-		TTS:      config.MistralTTS{Model: "tts-model", DefaultVoice: "voice_1", Mode: "realtime"},
-		Dialogue: config.MistralDialogue{Model: "dlg-model"},
+		TTS:     config.GiggyTTS{DefaultVoice: "voice_1"},
+	}
+	cfg.DeepSeek = config.DeepSeek{
+		APIKey:        "sk-test-deepseek",
+		BaseURL:       "https://api.deepseek.com",
+		DialogueModel: "deepseek-flash",
 	}
 }
 
-func TestNewWiresMistralProviders(t *testing.T) {
+func TestNewWiresGiggyAndDeepSeek(t *testing.T) {
 	providers := map[string]func(*config.Config){
-		"stt":      func(c *config.Config) { c.STT.Provider = "mistral" },
-		"tts":      func(c *config.Config) { c.TTS.Provider = "mistral" },
-		"dialogue": func(c *config.Config) { c.Dialogue.Provider = "mistral" },
+		"stt":      func(c *config.Config) { c.STT.Provider = "giggy" },
+		"tts":      func(c *config.Config) { c.TTS.Provider = "giggy" },
+		"dialogue": func(c *config.Config) { c.Dialogue.Provider = "deepseek" },
 	}
 	for name, mutate := range providers {
 		t.Run(name, func(t *testing.T) {
 			cfg := testConfig(t)
-			mistralCfg(&cfg)
+			giggyAndDeepSeekCfg(&cfg)
 			mutate(&cfg)
 			a, err := New(cfg)
 			if err != nil {
@@ -109,16 +108,34 @@ func TestNewWiresMistralProviders(t *testing.T) {
 
 	// All three at once.
 	cfg := testConfig(t)
-	mistralCfg(&cfg)
-	cfg.STT.Provider = "mistral"
-	cfg.TTS.Provider = "mistral"
-	cfg.Dialogue.Provider = "mistral"
+	giggyAndDeepSeekCfg(&cfg)
+	cfg.STT.Provider = "giggy"
+	cfg.TTS.Provider = "giggy"
+	cfg.Dialogue.Provider = "deepseek"
 	a, err := New(cfg)
 	if err != nil {
-		t.Fatalf("New(all mistral): %v", err)
+		t.Fatalf("New(giggy+deepseek): %v", err)
 	}
 	if a.STT == nil || a.TTS == nil || a.Dialogue == nil {
-		t.Fatal("mistral providers not wired")
+		t.Fatal("giggy/deepseek providers not wired")
+	}
+
+	// The adapter constructors reject missing keys without any network I/O.
+	cfg = testConfig(t)
+	giggyAndDeepSeekCfg(&cfg)
+	cfg.STT.Provider = "giggy"
+	cfg.TTS.Provider = "giggy"
+	cfg.Dialogue.Provider = "deepseek"
+	cfg.Giggy.APIKey = ""
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected missing giggy key error at construction")
+	}
+	cfg = testConfig(t)
+	giggyAndDeepSeekCfg(&cfg)
+	cfg.Dialogue.Provider = "deepseek"
+	cfg.DeepSeek.APIKey = ""
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected missing deepseek key error at construction")
 	}
 }
 
@@ -163,16 +180,6 @@ func TestNewWiresGiggySTT(t *testing.T) {
 
 	// The adapter constructor rejects a missing key without any network I/O.
 	cfg.Giggy.APIKey = ""
-	if _, err := New(cfg); err == nil {
-		t.Fatal("expected missing-key error at construction")
-	}
-}
-
-func TestNewRejectsMistralMissingKey(t *testing.T) {
-	cfg := testConfig(t)
-	cfg.STT.Provider = "mistral"
-	// Mistral.APIKey left empty; the adapter constructor must reject it without any
-	// network I/O.
 	if _, err := New(cfg); err == nil {
 		t.Fatal("expected missing-key error at construction")
 	}

@@ -545,7 +545,7 @@ func TestSessionCloseCancelsInFlight(t *testing.T) {
 }
 
 // TestRequestBodyUsesMaxCompletionTokens pins the OpenAI-specific request field. The
-// Mistral adapter sends max_tokens; OpenAI deprecates it for current models, so the
+// Some providers send max_tokens; OpenAI deprecates it for current models, so the
 // alternative provider must send max_completion_tokens and never max_tokens.
 func TestRequestBodyUsesMaxCompletionTokens(t *testing.T) {
 	a, c := newChatServer(t, func(w http.ResponseWriter, r *http.Request) {

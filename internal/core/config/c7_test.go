@@ -162,7 +162,7 @@ func TestOpenAIAPIKeyRequiredForOpenAIProvider(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "openai.api_key") {
 		t.Fatalf("err = %v, want openai.api_key error", err)
 	}
-	// Optional while every dialogue provider is stub/mistral.
+	// Optional while every dialogue provider is stub.
 	if _, err := load("", nil); err != nil {
 		t.Fatalf("stub dialogue must not require an openai key: %v", err)
 	}

@@ -83,15 +83,15 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("telephony: %w", err)
 	}
-	stt, err := buildSTT(cfg.STT, cfg.Mistral, cfg.Giggy, log)
+	stt, err := buildSTT(cfg.STT, cfg.Giggy, log)
 	if err != nil {
 		return nil, fmt.Errorf("stt: %w", err)
 	}
-	tts, err := buildTTS(cfg.TTS, cfg.Mistral, cfg.Giggy, log)
+	tts, err := buildTTS(cfg.TTS, cfg.Giggy, log)
 	if err != nil {
 		return nil, fmt.Errorf("tts: %w", err)
 	}
-	dialogue, err := buildDialogue(cfg.Dialogue, cfg.Mistral, cfg.OpenAI, cfg.DeepSeek, log)
+	dialogue, err := buildDialogue(cfg.Dialogue, cfg.OpenAI, cfg.DeepSeek, log)
 	if err != nil {
 		return nil, fmt.Errorf("dialogue: %w", err)
 	}

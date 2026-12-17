@@ -4,6 +4,10 @@
 starting point for implementation planning. Status: design only — no code has been written.
 Decisions marked **Decided** are settled; everything else is open for planning.*
 
+> **Current implementation note (Stage 7):** the active stack is **Giggy (STT/TTS) +
+> DeepSeek (dialogue)**; the Mistral product research and C1–C4 dialogue below is retained as
+> historical design context.
+
 ---
 
 ## 0. Product in one paragraph

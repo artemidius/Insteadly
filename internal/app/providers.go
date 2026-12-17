@@ -10,7 +10,6 @@ import (
 	"time"
 
 	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
-	dialoguemistral "github.com/artemidius/insteadly/internal/adapters/dialogue/mistral"
 	dialogueopenai "github.com/artemidius/insteadly/internal/adapters/dialogue/openai"
 	notifylog "github.com/artemidius/insteadly/internal/adapters/notify/log"
 	notifywebhook "github.com/artemidius/insteadly/internal/adapters/notify/webhook"
@@ -20,12 +19,10 @@ import (
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/adapters/storage/postgres"
 	sttgiggy "github.com/artemidius/insteadly/internal/adapters/stt/giggy"
-	sttmistral "github.com/artemidius/insteadly/internal/adapters/stt/mistral"
 	"github.com/artemidius/insteadly/internal/adapters/stub"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/telnyx"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/twilio"
 	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
-	ttsmistral "github.com/artemidius/insteadly/internal/adapters/tts/mistral"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/recorder"
@@ -120,23 +117,10 @@ func buildTelephony(c config.Telephony, publicURL string, log *slog.Logger) (por
 	}
 }
 
-func buildSTT(c config.STT, mistral config.Mistral, giggy config.Giggy, log *slog.Logger) (ports.SpeechToText, error) {
+func buildSTT(c config.STT, giggy config.Giggy, log *slog.Logger) (ports.SpeechToText, error) {
 	switch c.Provider {
 	case "stub":
 		return stub.NewSTT(), nil
-	case "mistral":
-		adapter, err := sttmistral.New(sttmistral.Config{
-			APIKey:           mistral.APIKey,
-			BaseURL:          mistral.BaseURL,
-			RealtimeModel:    mistral.STT.RealtimeModel,
-			BatchModel:       mistral.STT.BatchModel,
-			StreamingDelayMS: mistral.STT.StreamingDelayMS,
-			Logger:           log,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return adapter, nil
 	case "giggy":
 		adapter, err := sttgiggy.New(sttgiggy.Config{
 			APIKey:  giggy.APIKey,
@@ -152,23 +136,10 @@ func buildSTT(c config.STT, mistral config.Mistral, giggy config.Giggy, log *slo
 	}
 }
 
-func buildTTS(c config.TTS, mistral config.Mistral, giggy config.Giggy, log *slog.Logger) (ports.TextToSpeech, error) {
+func buildTTS(c config.TTS, giggy config.Giggy, log *slog.Logger) (ports.TextToSpeech, error) {
 	switch c.Provider {
 	case "stub":
 		return stub.NewTTS(), nil
-	case "mistral":
-		adapter, err := ttsmistral.New(ttsmistral.Config{
-			APIKey:       mistral.APIKey,
-			BaseURL:      mistral.BaseURL,
-			Model:        mistral.TTS.Model,
-			DefaultVoice: mistral.TTS.DefaultVoice,
-			Mode:         mistral.TTS.Mode,
-			Logger:       log,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return adapter, nil
 	case "giggy":
 		adapter, err := ttsgiggy.New(ttsgiggy.Config{
 			APIKey:       giggy.APIKey,
@@ -186,21 +157,10 @@ func buildTTS(c config.TTS, mistral config.Mistral, giggy config.Giggy, log *slo
 	}
 }
 
-func buildDialogue(c config.Dialogue, mistral config.Mistral, openai config.OpenAI, deepseek config.DeepSeek, log *slog.Logger) (ports.Dialogue, error) {
+func buildDialogue(c config.Dialogue, openai config.OpenAI, deepseek config.DeepSeek, log *slog.Logger) (ports.Dialogue, error) {
 	switch c.Provider {
 	case "stub":
 		return stub.NewDialogue(), nil
-	case "mistral":
-		adapter, err := dialoguemistral.New(dialoguemistral.Config{
-			APIKey:  mistral.APIKey,
-			BaseURL: mistral.BaseURL,
-			Model:   mistral.Dialogue.Model,
-			Logger:  log,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return adapter, nil
 	case "openai":
 		adapter, err := dialogueopenai.New(dialogueopenai.Config{
 			APIKey:  openai.APIKey,

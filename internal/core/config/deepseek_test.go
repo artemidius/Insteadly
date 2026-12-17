@@ -52,7 +52,7 @@ func TestDeepSeekAPIKeyRequiredForDeepSeekProvider(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "deepseek.api_key") {
 		t.Fatalf("err = %v, want deepseek.api_key error", err)
 	}
-	// Optional while every dialogue provider is stub/mistral/openai.
+	// Optional while every dialogue provider is stub/openai.
 	if _, err := load("", nil); err != nil {
 		t.Fatalf("stub dialogue must not require a deepseek key: %v", err)
 	}

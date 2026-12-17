@@ -39,22 +39,32 @@
   `generation_updated` before `ready`; default voice is `Adler B.`
   (`912cc55b-d819-5eda-9d89-df2ec59bb565`). Stages 1–4 merged (PR #19–#22).
 - **Provider switch (Giggy speech + DeepSeek dialogue):** Stage 5 (DeepSeek dialogue) merged
-  as PR #23. Stage 6 (Giggy TTS modes + STT fast) is implemented on
-  `feat/giggy-tts-modes` (PR pending): `INSTEADLY_GIGGY_TTS_MODE` defaults to `fast`
-  (303 → keyless signed-MP3 GET → pure-Go `go-mp3` decode → existing 24→16 kHz resampler),
-  `streaming` remains the progressive 24 kHz PCM path; `TranscribeFile` now uses
-  `mode=fast`. Fake tests cover both modes; the gated live smoke was extended to both modes
-  but not run in this stage. One new dep: `github.com/hajimehoshi/go-mp3` v0.3.4.
-- **Current chunk:** none — C7 (M4 swapability + hardening) is done. The remaining work is
-  the standing external blockers (Twilio account upgrade for real-phone M0/M1, Q5 deployment
+  as PR #23; Stage 6 (Giggy TTS modes + STT fast) merged as PR #24 (`INSTEADLY_GIGGY_TTS_MODE`
+  defaults to `fast` via 303 → keyless signed-MP3 GET → pure-Go `go-mp3` decode, `streaming`
+  stays progressive 24 kHz PCM; `TranscribeFile` uses `mode=fast`; dep
+  `github.com/hajimehoshi/go-mp3` v0.3.4). Stage 7 retires Mistral and switches the active
+  stack to **Giggy STT/TTS + DeepSeek dialogue**
+  (`INSTEADLY_STT_PROVIDER=giggy`, `INSTEADLY_TTS_PROVIDER=giggy`,
+  `INSTEADLY_DIALOGUE_PROVIDER=deepseek`): Mistral config/env/wiring, adapter packages, live
+  harnesses, Makefile target and docs are removed (git history keeps them); M0/M1 integration
+  fakes use loopback Giggy + DeepSeek servers; the phone harnesses gate on
+  `LIVE_GIGGY`/`LIVE_DEEPSEEK` + `GIGGY_API_KEY`/`DEEPSEEK_API_KEY`; a gated
+  `TestLiveDeepSeek` replaces the lost real-dialogue smoke. Implemented on
+  `feat/provider-switch` (PR pending); `make verify` green; no live provider call in this
+  stage.
+- **Current chunk:** Stage 7 is implemented and awaiting merge; the Orchestrator runs the
+  gated live harnesses after merge. C0–C7 remains code complete. The remaining work is the
+  standing external blockers (Twilio account upgrade for real-phone M0/M1, Q5 deployment
   target) and the documented C8 hardening seams.
-- **First action of the next session:** nothing is required for the roadmap; if real-phone
-  evidence is wanted, upgrade the Twilio account and run the gated `live-test-m0-phone` /
-  `live-test-m1-phone` harnesses (explicit approval), or pick a C8 hardening seam (durable
-  notification outbox, Postgres/S3 blobs, River, per-clinic windows, CSRF/reset/rate-limit).
-  The Giggy live smoke passed after the Stage 4 merge (see above); for a real-phone call with
-  Giggy STT/TTS the M0/M1 phone harnesses still hard-require `mistral` for all three AI
-  providers and dialogue still needs a working provider (Mistral credit was blocked).
+- **First action of the next session:** nothing is required for the roadmap. If real-provider
+  evidence is wanted, run the gated harnesses after merge (explicit approval):
+  `LIVE_GIGGY=1 LIVE_DEEPSEEK=1 ... make live-test-m0`/`live-test-m1` and
+  `LIVE_DEEPSEEK=1 ... make live-test-deepseek`. The provider switch is done: Mistral is
+  retired and the M0/M1 phone harnesses now target Giggy STT/TTS + DeepSeek dialogue; a
+  real-phone call still needs an upgraded Twilio account for Media Streams. Alternatively pick
+  a C8 hardening seam (durable notification outbox, Postgres/S3 blobs, River, per-clinic
+  windows, CSRF/reset/rate-limit). The Giggy live smoke passed after the Stage 4 merge (see
+  above).
 - **Blockers:** DESIGN's real-phone M0/M1 exits remain blocked by the Twilio trial stripping
   `<Stream>` and the unproven outbound-DTMF path — need an upgraded account, a controlled
   IVR/hold destination, and explicit approval before the end-to-end phone walk. C6
@@ -65,8 +75,9 @@
   or configured — the evidence is the in-repo fake-server suites. The C7 hardening still
   deferred: CSRF tokens, password reset, email verification, rate limiting, a durable
   notification outbox/retry + webhook signing, a Postgres/S3 blob store, and River. C5
-  blockers carry over: no real-phone/Mistral evidence was produced or re-run, the scheduler
-  is still single-process, and multi-instance runner draining is untested.
+  blockers carry over: no real-phone evidence was produced or re-run (the historical
+  real-Mistral no-phone gates passed before retirement), the scheduler is still
+  single-process, and multi-instance runner draining is untested.
   Operational: `golangci-lint` absent locally (optional; CI installs v2.15.0; the /tmp
   v2.15.0 binary was run with 0 issues); `/usr/bin/make` broken by the Xcode 16.2/macOS 26
   issue — use `/Library/Developer/CommandLineTools/usr/bin/make`. Build/test commands may
@@ -74,9 +85,9 @@
   `~/go/pkg/mod`, and `~/go/pkg/sumdb` are not writable here). Postgres-tagged tests need
   `CGO_ENABLED=0` while Xcode clang is broken. `make build` now needs Node/npm (the SPA is
   embedded); `make verify` uses the Node-free `make build-go`. Known pre-existing flaky
-  test: `TestM1IntegrationHoldResumeWithoutSTT` (legacy fake-Mistral WS harness) can flake
-  under high-count parallel `-race` runs; it is unrelated to C5–C7 and should get a
-  dedicated stabilization ticket.
+  test: `TestM1IntegrationHoldResumeWithoutSTT` (historically the legacy fake-Mistral WS
+  harness; now the Giggy + DeepSeek integration harness) can flake under high-count parallel
+  `-race` runs; it is unrelated to C5–C7 and should get a dedicated stabilization ticket.
 
 ---
 
@@ -102,6 +113,50 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-17 — Retire Mistral, switch to Giggy + DeepSeek (Stage 7) session (Europe/Vienna)
+
+- Implemented `docs/plans/provider-switch.md` on `feat/provider-switch` from `main`
+  (`5427a56`). The plan file is committed with the PR.
+- Config: removed `Config.Mistral`, the Mistral structs/validation/`Summary` keys, the nine
+  `INSTEADLY_MISTRAL_*` registry entries/defaults, and the Mistral base-URL trim. Enums are now
+  STT/TTS `{stub, giggy}` and dialogue `{stub, openai, deepseek}`. Removed the Mistral config
+  tests; kept the Giggy-key-required cases and dropped only the two "mistral tts/stt without
+  giggy key" blocks.
+- Wiring: `buildSTT(cfg.STT, cfg.Giggy, log)`, `buildTTS(cfg.TTS, cfg.Giggy, log)`,
+  `buildDialogue(cfg.Dialogue, cfg.OpenAI, cfg.DeepSeek, log)`; removed the Mistral cases and
+  imports. `app_test` now covers Giggy+DeepSeek wiring and missing-key rejection.
+- Integration fakes: removed `fakeMistral`; `integrationHarness` now holds `speech *giggyFake`
+  + `chat *fakeDeepSeek`. The new loopback DeepSeek SSE server serves `/chat/completions` and
+  parses only messages/tools. `giggyFake` gained `sttFinals` (per-connection final) and
+  `ttsDelay` (streaming path only); the M1 barge-in test runs on Giggy streaming TTS while the
+  other M1 tests stay on fast. Dropped the Mistral `context_bias` hint assertion; the STT
+  language check now reads the Giggy start frame.
+- Deleted `internal/adapters/{stt,tts,dialogue}/mistral` (42 files),
+  `internal/app/mistral_live_test.go`, and `docs/mistral.md`; removed `live-test-mistral` and
+  added `live-test-deepseek`.
+- Live harnesses: M0/M1 no-phone use real `ttsgiggy` (fast) + `sttgiggy` + `dialoguedeepseek`,
+  gated on `LIVE_GIGGY`/`LIVE_DEEPSEEK` + `GIGGY_API_KEY`/`DEEPSEEK_API_KEY`. The phone
+  harnesses assert `stt=giggy`, `tts=giggy`, `dialogue=deepseek` and document the
+  `INSTEADLY_*` operator exports. Added `internal/app/deepseek_live_test.go` with the gated
+  `TestLiveDeepSeek` smoke (chat → one `capture_info` tool call → tool result → `finish_call`
+  outcome) and the moved `captureInfoLiveTool`/`liveOutcomeSchema` helpers.
+- Docs: README (active stack, enums, env table, live targets, deps, adapter tree),
+  `docs/architecture.md` (provider list, retired-Mistral section, history rows), DESIGN
+  Stage-7 note, `docs/agent.md` live recipe, PROGRESS; `docs/plans/README.md` Stage-7 row left
+  `pending` for the Orchestrator.
+- Commands run:
+  - `go test ./internal/core/config/...` → ok.
+  - `go test ./internal/app/ -run 'TestM0Integration|TestM1Integration|TestGiggySwapability|TestIntegrationSession' -count=1` → ok.
+  - `go test ./internal/app/ -count=1 -race` → ok.
+  - `go vet -tags live ./internal/app/...` → clean (compile-only; no live run).
+  - `make verify` (working `/Library/Developer/CommandLineTools/usr/bin/make`) → green:
+    gofmt check, `go vet`, golangci-lint skipped (not installed), race tests all packages,
+    `OK: core imports no adapters`, `build-go`.
+  - No real provider traffic and no live-test run was performed in this stage.
+- Remaining: open the PR against `main`; the Orchestrator runs the gated live tests after merge
+  and marks the Stage-7 row merged. `internal/app/data/` remains untracked and was not
+  committed.
 
 ### 2026-12-17 — Giggy TTS modes + STT fast (Stage 6) session (Europe/Vienna)
 

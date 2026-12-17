@@ -9,13 +9,13 @@ import (
 	"github.com/artemidius/insteadly/internal/core/domain"
 )
 
-// This file exercises the full credential-free M1 conversation chain: real C2 Mistral
-// STT/TTS/dialogue adapters against loopback fake servers, the real core conversation
+// This file exercises the full credential-free M1 conversation chain: real Giggy
+// STT/TTS and DeepSeek dialogue adapters against loopback fake servers, the real core
 // engine, and scripted fake telephony. It asserts provider-visible observations (streamed
 // STT, clear/marks, DTMF, chat history), not only the final outcome.
 
 func TestM1IntegrationBargeInOnlyConfirmedHistory(t *testing.T) {
-	h := newHarnessWith(t, func(n int, _ chatRequest) chatScript {
+	h := newHarnessWithTTSMode(t, func(n int, _ chatRequest) chatScript {
 		switch n {
 		case 1:
 			return chatScript{texts: []string{"Erster Satz. Zweiter Satz. Dritter Satz."}}
@@ -27,11 +27,11 @@ func TestM1IntegrationBargeInOnlyConfirmedHistory(t *testing.T) {
 		default:
 			return chatScript{texts: []string{"unerwartet"}}
 		}
-	}, nil)
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{"Erste Frage", "Zweite Frage"}
-	h.mistral.ttsDelay = map[string]time.Duration{"Dritter Satz.": 500 * time.Millisecond}
-	h.mistral.mu.Unlock()
+	}, nil, "streaming")
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{"Erste Frage", "Zweite Frage"}
+	h.speech.ttsDelay = map[string]time.Duration{"Dritter Satz.": 500 * time.Millisecond}
+	h.speech.mu.Unlock()
 
 	done := h.start(t)
 	h.session.sendProgress()
@@ -64,11 +64,13 @@ func TestM1IntegrationBargeInOnlyConfirmedHistory(t *testing.T) {
 		t.Errorf("clear count = %d, want exactly one barge clear", clears)
 	}
 
-	h.mistral.mu.Lock()
-	history := append([]chatRequest(nil), h.mistral.chatHistory...)
+	h.chat.mu.Lock()
+	history := append([]chatRequest(nil), h.chat.chatHistory...)
 	chats := len(history)
-	sttStreams := h.mistral.sttStreams
-	h.mistral.mu.Unlock()
+	h.chat.mu.Unlock()
+	h.speech.mu.Lock()
+	sttStreams := h.speech.sttStreams
+	h.speech.mu.Unlock()
 	if chats != 2 {
 		t.Fatalf("chat requests = %d, want 2", chats)
 	}
@@ -98,12 +100,12 @@ func TestM1IntegrationBargeInOnlyConfirmedHistory(t *testing.T) {
 
 func TestM1IntegrationIVRDigitThenBooked(t *testing.T) {
 	h := newHarness(t, bookedScript())
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{
 		"Drücken Sie die 1 für Termine.",
 		"Ja, wir haben am 15. Jänner um neun Uhr einen Termin, der passt, ich bestätige das.",
 	}
-	h.mistral.mu.Unlock()
+	h.speech.mu.Unlock()
 
 	done := h.start(t)
 	h.session.sendProgress()
@@ -130,9 +132,9 @@ func TestM1IntegrationIVRDigitThenBooked(t *testing.T) {
 	if r.final.Outcome == nil || r.final.Outcome.Kind != domain.OutcomeBooked {
 		t.Fatalf("outcome = %+v", r.final.Outcome)
 	}
-	h.mistral.mu.Lock()
-	history := append([]chatRequest(nil), h.mistral.chatHistory...)
-	h.mistral.mu.Unlock()
+	h.chat.mu.Lock()
+	history := append([]chatRequest(nil), h.chat.chatHistory...)
+	h.chat.mu.Unlock()
 	if len(history) != 3 {
 		t.Fatalf("chat requests = %d, want 3 (menu is not dialogue)", len(history))
 	}
@@ -151,12 +153,12 @@ func TestM1IntegrationIVRDigitThenBooked(t *testing.T) {
 
 func TestM1IntegrationIVRAmbiguityIsDeadEnd(t *testing.T) {
 	h := newHarness(t, func(int, chatRequest) chatScript { return chatScript{} })
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{
 		"Drücken Sie 1 für Termine oder 2 für die Terminvergabe.",
 		"Drücken Sie 1 für Termine oder 2 für die Terminvergabe.",
 	}
-	h.mistral.mu.Unlock()
+	h.speech.mu.Unlock()
 	done := h.start(t)
 	h.session.sendProgress()
 	h.awaitGreeting(t)
@@ -170,9 +172,9 @@ func TestM1IntegrationIVRAmbiguityIsDeadEnd(t *testing.T) {
 	if r.final.Outcome == nil || r.final.Outcome.FailReason != "ivr_dead_end" {
 		t.Fatalf("outcome = %+v", r.final.Outcome)
 	}
-	h.mistral.mu.Lock()
-	chats := len(h.mistral.chatHistory)
-	h.mistral.mu.Unlock()
+	h.chat.mu.Lock()
+	chats := len(h.chat.chatHistory)
+	h.chat.mu.Unlock()
 	if chats != 0 {
 		t.Errorf("ambiguity opened %d dialogue request(s)", chats)
 	}
@@ -194,19 +196,21 @@ func TestM1IntegrationHoldResumeWithoutSTT(t *testing.T) {
 		}
 		return chatScript{texts: []string{"unerwartet"}}
 	})
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{"Ich möchte einen Termin."}
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{"Ich möchte einen Termin."}
+	h.speech.mu.Unlock()
 	done := h.start(t)
 	h.session.sendProgress()
 	h.awaitGreeting(t)
 	// 3 s of hold tone: no STT stream and no dialogue request may be created.
 	h.session.sendFrames(holdTonePCM())
 	time.Sleep(150 * time.Millisecond)
-	h.mistral.mu.Lock()
-	streams := h.mistral.sttStreams
-	chats := len(h.mistral.chatHistory)
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	streams := h.speech.sttStreams
+	h.speech.mu.Unlock()
+	h.chat.mu.Lock()
+	chats := len(h.chat.chatHistory)
+	h.chat.mu.Unlock()
 	if streams != 0 {
 		t.Errorf("hold audio opened %d STT stream(s)", streams)
 	}
@@ -221,9 +225,9 @@ func TestM1IntegrationHoldResumeWithoutSTT(t *testing.T) {
 	if r.final.Outcome == nil || r.final.Outcome.Kind != domain.OutcomeCallbackNeeded {
 		t.Fatalf("outcome = %+v", r.final.Outcome)
 	}
-	h.mistral.mu.Lock()
-	streams = h.mistral.sttStreams
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	streams = h.speech.sttStreams
+	h.speech.mu.Unlock()
 	if streams != 1 {
 		t.Errorf("STT streams = %d, want only the resumed human utterance", streams)
 	}
@@ -244,10 +248,12 @@ func TestM1IntegrationHoldTimeout(t *testing.T) {
 	if r.final.Outcome == nil || r.final.Outcome.FailReason != "other" || r.final.Outcome.Detail != "hold timeout" {
 		t.Fatalf("outcome = %+v", r.final.Outcome)
 	}
-	h.mistral.mu.Lock()
-	streams := h.mistral.sttStreams
-	chats := len(h.mistral.chatHistory)
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	streams := h.speech.sttStreams
+	h.speech.mu.Unlock()
+	h.chat.mu.Lock()
+	chats := len(h.chat.chatHistory)
+	h.chat.mu.Unlock()
 	if streams != 0 || chats != 0 {
 		t.Errorf("hold timeout used STT/dialogue: streams=%d chats=%d", streams, chats)
 	}
@@ -270,9 +276,9 @@ func TestM1IntegrationInvalidOutcomeRepair(t *testing.T) {
 			return chatScript{texts: []string{"unerwartet"}}
 		}
 	})
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{"Buchen bitte."}
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{"Buchen bitte."}
+	h.speech.mu.Unlock()
 	done := h.start(t)
 	h.session.sendProgress()
 	h.awaitGreeting(t)
@@ -284,9 +290,9 @@ func TestM1IntegrationInvalidOutcomeRepair(t *testing.T) {
 	if r.final.Outcome == nil || r.final.Outcome.Kind != domain.OutcomeAborted {
 		t.Fatalf("outcome = %+v", r.final.Outcome)
 	}
-	h.mistral.mu.Lock()
-	history := append([]chatRequest(nil), h.mistral.chatHistory...)
-	h.mistral.mu.Unlock()
+	h.chat.mu.Lock()
+	history := append([]chatRequest(nil), h.chat.chatHistory...)
+	h.chat.mu.Unlock()
 	if len(history) != 2 {
 		t.Fatalf("chat requests = %d, want 2", len(history))
 	}
@@ -320,9 +326,9 @@ func TestM1IntegrationBookedWithoutConfirmationRepaired(t *testing.T) {
 			return chatScript{texts: []string{"unerwartet"}}
 		}
 	})
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{"Bitte buchen."}
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{"Bitte buchen."}
+	h.speech.mu.Unlock()
 	done := h.start(t)
 	h.session.sendProgress()
 	h.awaitGreeting(t)
@@ -334,9 +340,9 @@ func TestM1IntegrationBookedWithoutConfirmationRepaired(t *testing.T) {
 	if r.final.Outcome == nil || r.final.Outcome.FailReason != "other" {
 		t.Fatalf("outcome = %+v", r.final.Outcome)
 	}
-	h.mistral.mu.Lock()
-	history := append([]chatRequest(nil), h.mistral.chatHistory...)
-	h.mistral.mu.Unlock()
+	h.chat.mu.Lock()
+	history := append([]chatRequest(nil), h.chat.chatHistory...)
+	h.chat.mu.Unlock()
 	if len(history) != 2 {
 		t.Fatalf("chat requests = %d, want 2", len(history))
 	}
@@ -352,9 +358,9 @@ func TestM1IntegrationRecoveryExhaustion(t *testing.T) {
 			calls: []wireCall{{id: "call_bad", name: "finish_call", args: `{"kind":"booked","detail":"ohne Slot"}`}},
 		}
 	})
-	h.mistral.mu.Lock()
-	h.mistral.sttFinals = []string{"Bitte buchen."}
-	h.mistral.mu.Unlock()
+	h.speech.mu.Lock()
+	h.speech.sttFinals = []string{"Bitte buchen."}
+	h.speech.mu.Unlock()
 	done := h.start(t)
 	h.session.sendProgress()
 	h.awaitGreeting(t)
@@ -366,9 +372,9 @@ func TestM1IntegrationRecoveryExhaustion(t *testing.T) {
 	if r.final.Attempts != 1 {
 		t.Errorf("attempts = %d, want 1", r.final.Attempts)
 	}
-	h.mistral.mu.Lock()
-	chats := len(h.mistral.chatHistory)
-	h.mistral.mu.Unlock()
+	h.chat.mu.Lock()
+	chats := len(h.chat.chatHistory)
+	h.chat.mu.Unlock()
 	if chats != 3 {
 		t.Errorf("chat requests = %d, want initial + 2 recovery controls", chats)
 	}

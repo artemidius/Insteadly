@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -19,17 +18,17 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	dialoguemistral "github.com/artemidius/insteadly/internal/adapters/dialogue/mistral"
+	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
-	sttmistral "github.com/artemidius/insteadly/internal/adapters/stt/mistral"
-	ttsmistral "github.com/artemidius/insteadly/internal/adapters/tts/mistral"
+	sttgiggy "github.com/artemidius/insteadly/internal/adapters/stt/giggy"
+	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/runner"
 )
 
-const integrationAPIKey = "fake-mistral-key-must-not-leak"
+const integrationDeepSeekAPIKey = "fake-deepseek-key-must-not-leak"
 
 const (
 	integrationClinic = "Ordination Dr. Integration"
@@ -37,7 +36,7 @@ const (
 	slotEnd           = "2027-01-15T09:30:00+01:00"
 )
 
-// --- fake Mistral server --------------------------------------------------------
+// --- fake DeepSeek server -------------------------------------------------------
 
 type wireCall struct {
 	id   string
@@ -64,153 +63,31 @@ type chatRequest struct {
 	} `json:"tools"`
 }
 
-type fakeMistral struct {
+// fakeDeepSeek is a loopback OpenAI-compatible SSE chat server. It reads only the
+// messages/tools fields the assertions need and ignores DeepSeek's extra request fields
+// (model, thinking, tool_choice, max_tokens, stream, temperature).
+type fakeDeepSeek struct {
 	t *testing.T
 
 	mu            sync.Mutex
-	sttAudio      [][]byte
-	sttEnds       int
-	sttHints      []string
-	sttLanguage   string
-	ttsTexts      []string
-	ttsConns      int
 	chatCount     int
 	toolResults   []string
 	toolNames     []string
 	chatResponses func(n int, req chatRequest) chatScript
-
-	sttFinals   []string
-	sttStreams  int
-	ttsDelay    map[string]time.Duration
-	chatHistory []chatRequest
+	chatHistory   []chatRequest
 }
 
-func newFakeMistral(t *testing.T, responses func(n int, req chatRequest) chatScript) (*fakeMistral, *httptest.Server) {
+func newFakeDeepSeek(t *testing.T, responses func(n int, req chatRequest) chatScript) (*fakeDeepSeek, *httptest.Server) {
 	t.Helper()
-	f := &fakeMistral{t: t, chatResponses: responses, ttsDelay: map[string]time.Duration{}}
+	f := &fakeDeepSeek{t: t, chatResponses: responses}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/audio/transcriptions/realtime", f.serveSTT)
-	mux.HandleFunc("/v1/audio/speech/realtime", f.serveTTS)
-	mux.HandleFunc("/v1/chat/completions", f.serveChat)
+	mux.HandleFunc("/chat/completions", f.serveChat)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return f, srv
 }
 
-func (f *fakeMistral) serveSTT(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		f.t.Errorf("stt accept: %v", err)
-		return
-	}
-	defer func() { _ = conn.CloseNow() }()
-	f.mu.Lock()
-	f.sttStreams++
-	streamIndex := f.sttStreams - 1
-	f.mu.Unlock()
-	wsWriteJSON(f.t, conn, map[string]any{"type": "session.created", "session": map[string]any{"model": "fake"}})
-	update := wsReadJSON(f.t, conn)
-	if session, ok := update["session"].(map[string]any); ok {
-		if language, ok := session["language"].(string); ok {
-			f.mu.Lock()
-			f.sttLanguage = language
-			f.mu.Unlock()
-		}
-		if hints, ok := session["context_bias"].([]any); ok {
-			var values []string
-			for _, h := range hints {
-				if s, ok := h.(string); ok {
-					values = append(values, s)
-				}
-			}
-			f.mu.Lock()
-			f.sttHints = values
-			f.mu.Unlock()
-		}
-	}
-	wsWriteJSON(f.t, conn, map[string]any{"type": "session.updated", "session": map[string]any{}})
-
-	for {
-		message := wsReadJSON(f.t, conn)
-		switch message["type"] {
-		case "input_audio.append":
-			raw, err := base64.StdEncoding.DecodeString(message["audio"].(string))
-			if err != nil {
-				f.t.Errorf("stt audio decode: %v", err)
-				return
-			}
-			f.mu.Lock()
-			f.sttAudio = append(f.sttAudio, raw)
-			f.mu.Unlock()
-		case "input_audio.end":
-			f.mu.Lock()
-			f.sttEnds++
-			final := "Ja, wir haben am 15. Jänner um neun Uhr einen Termin, der passt, ich bestätige das."
-			if streamIndex < len(f.sttFinals) {
-				final = f.sttFinals[streamIndex]
-			}
-			f.mu.Unlock()
-			partial := final
-			if len(partial) > 12 {
-				partial = partial[:12]
-			}
-			wsWriteJSON(f.t, conn, map[string]any{"type": "transcription.text.delta", "text": partial})
-			wsWriteJSON(f.t, conn, map[string]any{
-				"type":     "transcription.done",
-				"text":     final,
-				"segments": []any{}, "language": "de",
-			})
-			_ = conn.Close(websocket.StatusNormalClosure, "")
-			return
-		}
-	}
-}
-
-func (f *fakeMistral) serveTTS(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		f.t.Errorf("tts accept: %v", err)
-		return
-	}
-	defer func() { _ = conn.CloseNow() }()
-	f.mu.Lock()
-	f.ttsConns++
-	f.mu.Unlock()
-	wsWriteJSON(f.t, conn, map[string]any{"type": "session.created", "session": map[string]any{}})
-	_ = wsReadJSON(f.t, conn) // session.update
-	wsWriteJSON(f.t, conn, map[string]any{"type": "session.updated", "session": map[string]any{}})
-	for {
-		message := wsReadJSON(f.t, conn)
-		switch message["type"] {
-		case "input_text.append":
-			f.mu.Lock()
-			f.ttsTexts = append(f.ttsTexts, message["text"].(string))
-			f.mu.Unlock()
-		case "input_text.end":
-			f.mu.Lock()
-			texts := append([]string(nil), f.ttsTexts...)
-			f.mu.Unlock()
-			delay := time.Duration(0)
-			if len(texts) > 0 {
-				delay = f.ttsDelay[texts[len(texts)-1]]
-			}
-			if delay > 0 {
-				time.Sleep(delay)
-			}
-			audio := sineFloat32(480, 440)
-			half := len(audio) / 2
-			// The core may abort this generation at any point; a write failure is expected
-			// and must not be reported as a test error.
-			_ = writeWSBestEffort(conn, map[string]any{"type": "speech.audio.delta", "audio_data": base64.StdEncoding.EncodeToString(float32LE(audio[:half]))})
-			_ = writeWSBestEffort(conn, map[string]any{"type": "speech.audio.delta", "audio_data": base64.StdEncoding.EncodeToString(float32LE(audio[half:]))})
-			_ = writeWSBestEffort(conn, map[string]any{"type": "speech.audio.done"})
-			_ = conn.Close(websocket.StatusNormalClosure, "")
-			return
-		}
-	}
-}
-
-func (f *fakeMistral) serveChat(w http.ResponseWriter, r *http.Request) {
+func (f *fakeDeepSeek) serveChat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var req chatRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -267,12 +144,6 @@ func sseLine(v any) string {
 	return "data: " + string(raw) + "\n\n"
 }
 
-func writeWSBestEffort(conn *websocket.Conn, v any) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return wsjson.Write(ctx, conn, v)
-}
-
 func wsWriteJSON(t *testing.T, conn *websocket.Conn, v any) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -291,23 +162,6 @@ func wsReadJSON(t *testing.T, conn *websocket.Conn) map[string]any {
 		t.Errorf("ws read: %v", err)
 	}
 	return v
-}
-
-func sineFloat32(n int, freq float64) []float32 {
-	out := make([]float32, n)
-	for i := range out {
-		out[i] = float32(math.Sin(2 * math.Pi * freq * float64(i) / 24000))
-	}
-	return out
-}
-
-func float32LE(samples []float32) []byte {
-	out := make([]byte, 4*len(samples))
-	for i, s := range samples {
-		bits := math.Float32bits(s)
-		binary.LittleEndian.PutUint32(out[4*i:], bits)
-	}
-	return out
 }
 
 // --- fake telephony -------------------------------------------------------------
@@ -510,7 +364,8 @@ type integrationHarness struct {
 	order     domain.Order
 	telephony *integrationTelephony
 	session   *integrationSession
-	mistral   *fakeMistral
+	speech    *giggyFake
+	chat      *fakeDeepSeek
 	agent     *agent.Agent
 	runner    *runner.Runner
 	logs      *bytes.Buffer
@@ -524,19 +379,31 @@ func newHarness(t *testing.T, responses func(n int, req chatRequest) chatScript)
 
 func newHarnessWith(t *testing.T, responses func(n int, req chatRequest) chatScript, mutate func(*agent.Config)) *integrationHarness {
 	t.Helper()
-	mistral, srv := newFakeMistral(t, responses)
+	return newHarnessWithTTSMode(t, responses, mutate, "fast")
+}
+
+func newHarnessWithTTSMode(t *testing.T, responses func(n int, req chatRequest) chatScript, mutate func(*agent.Config), ttsMode string) *integrationHarness {
+	t.Helper()
+	speech := newGiggyFake(t)
+	chat, deepseekSrv := newFakeDeepSeek(t, responses)
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	stt, err := sttmistral.New(sttmistral.Config{APIKey: integrationAPIKey, BaseURL: srv.URL, HTTPClient: &http.Client{}, Logger: logger})
+	stt, err := sttgiggy.New(sttgiggy.Config{APIKey: integrationGiggyAPIKey, BaseURL: speech.srv.URL, HTTPClient: &http.Client{}, Logger: logger})
 	if err != nil {
 		t.Fatalf("stt New: %v", err)
 	}
-	tts, err := ttsmistral.New(ttsmistral.Config{APIKey: integrationAPIKey, BaseURL: srv.URL, HTTPClient: &http.Client{}, Logger: logger})
+	tts, err := ttsgiggy.New(ttsgiggy.Config{
+		APIKey: integrationGiggyAPIKey, BaseURL: speech.srv.URL, DefaultVoice: integrationGiggyVoice,
+		Mode: ttsMode, HTTPClient: &http.Client{}, Logger: logger,
+	})
 	if err != nil {
 		t.Fatalf("tts New: %v", err)
 	}
-	dialogue, err := dialoguemistral.New(dialoguemistral.Config{APIKey: integrationAPIKey, BaseURL: srv.URL, HTTPClient: &http.Client{}, Logger: logger})
+	dialogue, err := dialoguedeepseek.New(dialoguedeepseek.Config{
+		APIKey: integrationDeepSeekAPIKey, BaseURL: deepseekSrv.URL, Model: "deepseek-flash",
+		HTTPClient: &http.Client{}, Logger: logger,
+	})
 	if err != nil {
 		t.Fatalf("dialogue New: %v", err)
 	}
@@ -593,7 +460,7 @@ func newHarnessWith(t *testing.T, responses func(n int, req chatRequest) chatScr
 	}
 	return &integrationHarness{
 		store: storage, order: created, telephony: telephony,
-		session: session, mistral: mistral, agent: ag, runner: run, logs: logs, baseURL: srv.URL,
+		session: session, speech: speech, chat: chat, agent: ag, runner: run, logs: logs, baseURL: deepseekSrv.URL,
 	}
 }
 
@@ -710,26 +577,21 @@ func TestM0IntegrationBookedFullChain(t *testing.T) {
 		t.Errorf("patient fields changed: %+v", final.Patient)
 	}
 
-	// STT: canonical audio + end, one hint (clinic name).
-	h.mistral.mu.Lock()
-	sttAudio := append([][]byte(nil), h.mistral.sttAudio...)
-	sttEnds := h.mistral.sttEnds
-	hints := append([]string(nil), h.mistral.sttHints...)
-	language := h.mistral.sttLanguage
-	ttsTexts := append([]string(nil), h.mistral.ttsTexts...)
-	toolResults := append([]string(nil), h.mistral.toolResults...)
-	toolNames := append([]string(nil), h.mistral.toolNames...)
-	chatCount := h.mistral.chatCount
-	h.mistral.mu.Unlock()
-
-	if sttEnds != 1 {
-		t.Errorf("STT input_audio.end count = %d, want 1", sttEnds)
+	// STT: one live Giggy connection with canonical audio, one stop, and language de.
+	sttConns := h.speech.sttConns()
+	if len(sttConns) != 1 {
+		t.Fatalf("STT connections = %d, want 1", len(sttConns))
+	}
+	sttConn := sttConns[0]
+	if sttConn.stops != 1 {
+		t.Errorf("STT stop frames = %d, want 1", sttConn.stops)
 	}
 	// Streaming VAD opens STT at confirmed onset with the bounded pre-roll, then forwards
 	// live frames through the hangover. The exact onset frame depends on floating-point DSP
 	// tolerances across platforms, so assert the stronger invariant instead: the fed audio
 	// is one contiguous inbound window with no replay, reordering, or duplication, and it
 	// includes the hangover.
+	sttAudio := sttConn.audio
 	inbound := utteranceFrames()
 	if len(sttAudio) < 35 || len(sttAudio) > len(inbound) {
 		t.Fatalf("STT chunks = %d, want a contiguous window of at least the hangover", len(sttAudio))
@@ -756,12 +618,25 @@ func TestM0IntegrationBookedFullChain(t *testing.T) {
 	if start < 0 {
 		t.Fatal("STT audio is not one contiguous, ordered inbound window")
 	}
+	language, _ := sttConn.start["language"].(string)
 	if language != "de" {
 		t.Errorf("STT language = %q, want de", language)
 	}
-	if len(hints) != 1 || hints[0] != integrationClinic {
-		t.Errorf("STT hints = %v", hints)
+	// Giggy has no context_bias/hint equivalent; the clinic name is covered by the prompt.
+
+	// TTS: one synthesis request per bounded spoken segment, in spoken order.
+	ttsTexts := make([]string, 0, len(h.speech.ttsConns()))
+	for _, conn := range h.speech.ttsConns() {
+		text, _ := conn.body["text"].(string)
+		ttsTexts = append(ttsTexts, text)
 	}
+
+	// Dialogue: the fake DeepSeek server received only messages/tools.
+	h.chat.mu.Lock()
+	chatCount := h.chat.chatCount
+	toolResults := append([]string(nil), h.chat.toolResults...)
+	toolNames := append([]string(nil), h.chat.toolNames...)
+	h.chat.mu.Unlock()
 
 	// Dialogue: the exact propose/confirm results, no finish_call tool result.
 	if chatCount != 3 {
@@ -843,11 +718,13 @@ func TestM0IntegrationBookedFullChain(t *testing.T) {
 	// Hygiene: no fake secret, patient value, outcome detail, or real endpoint appears in
 	// the captured logs (failure messages name only the category, never the value).
 	for category, value := range map[string]string{
-		"API key":        integrationAPIKey,
-		"patient name":   "Synthetic Patient",
-		"patient reason": "Kontrolle",
-		"outcome detail": "Termin bestätigt",
-		"real endpoint":  "api.mistral.ai",
+		"Giggy API key":     integrationGiggyAPIKey,
+		"DeepSeek API key":  integrationDeepSeekAPIKey,
+		"patient name":      "Synthetic Patient",
+		"patient reason":    "Kontrolle",
+		"outcome detail":    "Termin bestätigt",
+		"DeepSeek endpoint": "api.deepseek.com",
+		"Giggy endpoint":    "api.giggy.ai",
 	} {
 		if strings.Contains(h.logs.String(), value) {
 			t.Errorf("%s leaked into logs", category)
@@ -900,9 +777,9 @@ func TestM0IntegrationOutcomeVariants(t *testing.T) {
 			if final.Attempts != 1 {
 				t.Errorf("attempts = %d", final.Attempts)
 			}
-			h.mistral.mu.Lock()
-			results := len(h.mistral.toolResults)
-			h.mistral.mu.Unlock()
+			h.chat.mu.Lock()
+			results := len(h.chat.toolResults)
+			h.chat.mu.Unlock()
 			if results != 0 {
 				t.Errorf("finish_call produced %d tool results", results)
 			}
@@ -926,9 +803,9 @@ func TestM0IntegrationRemoteFailures(t *testing.T) {
 			if final.Outcome == nil || final.Outcome.Kind != domain.OutcomeFailed || final.Outcome.FailReason != string(reason) {
 				t.Fatalf("outcome = %+v", final.Outcome)
 			}
-			h.mistral.mu.Lock()
-			chats := h.mistral.chatCount
-			h.mistral.mu.Unlock()
+			h.chat.mu.Lock()
+			chats := h.chat.chatCount
+			h.chat.mu.Unlock()
 			if chats != 0 {
 				t.Errorf("dialogue started for a never-answered call")
 			}

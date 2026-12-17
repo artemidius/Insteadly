@@ -42,7 +42,6 @@ func testConfig(t *testing.T) config.Config {
 		TTS:      config.TTS{Provider: "stub"},
 		Dialogue: config.Dialogue{Provider: "stub"},
 		Storage:  config.Storage{Provider: "local", Local: config.Local{Dir: t.TempDir()}},
-		Mistral:  config.Mistral{APIKey: "secret-key"},
 		Log:      config.Log{Level: "error", Format: "text"},
 	}
 }
