@@ -317,7 +317,7 @@ func TestDecodeMP3Fixture(t *testing.T) {
 			}
 			samples += n / 4
 		}
-		if rerr == io.EOF {
+		if errors.Is(rerr, io.EOF) {
 			break
 		}
 		if rerr != nil {

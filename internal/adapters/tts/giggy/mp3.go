@@ -3,6 +3,7 @@ package giggy
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 
 	"github.com/hajimehoshi/go-mp3"
@@ -34,7 +35,7 @@ func decodeMP3(data []byte, emit func([]float64)) error {
 			emit(samples)
 		}
 		switch {
-		case rerr == io.EOF:
+		case errors.Is(rerr, io.EOF):
 			return nil
 		case rerr != nil:
 			return &ProtocolError{Code: "malformed audio"}
