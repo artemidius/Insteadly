@@ -14,4 +14,4 @@ traffic except an explicitly gated live smoke (run only with user approval).
 |---|---|---|---|---|
 | 1 | Giggy TTS adapter (`internal/adapters/tts/giggy`) + its config enum/wiring — streaming WS TTS → canonical PCM16 16k, voice/config, Abort, fake-WS tests | `feat/giggy-tts` | `docs/plans/giggy-tts.md` | ✅ merged PR #19 (0d6eecf) |
 | 2 | Giggy STT adapter (`internal/adapters/stt/giggy`) + its config enum/wiring — live WS + batch `TranscribeFile`, config, fake-WS/HTTP tests | `feat/giggy-stt` | `docs/plans/giggy-stt.md` | ✅ merged PR #20 (fe9a9f3) |
-| 3 | Integration + live smoke + docs — swapability integration test, gated live smoke (explicit approval only), docs + PROGRESS | `feat/giggy-integration` | `docs/plans/giggy-integration.md` | pending |
+| 3 | Integration + live smoke + docs — swapability integration test, gated live smoke (explicit approval only), docs + PROGRESS | `feat/giggy-integration` | `docs/plans/giggy-integration.md` | ✅ merged PR #21 (a1b8ada) |
