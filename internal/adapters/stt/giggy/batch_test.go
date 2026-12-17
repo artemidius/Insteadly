@@ -231,8 +231,7 @@ func TestTranscribeFilePollBackoffFailure(t *testing.T) {
 	pcm := make([]byte, 640)
 	var mu sync.Mutex
 	polls := 0
-	var ts *httptest.Server
-	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == transcriptPath:
 			writeJSONResp(w, http.StatusAccepted, map[string]any{
