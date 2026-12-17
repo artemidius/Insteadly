@@ -133,10 +133,6 @@ func TestLiveM0NoPhone(t *testing.T) {
 		t.Fatalf("agent New: %v", err)
 	}
 	session := newIntegrationSession()
-	session.sendProgress()
-	for _, frame := range inboundFrames {
-		session.inbound <- domain.AudioChunk{Data: frame}
-	}
 	run, err := runner.New(runner.Config{
 		Telephony: &integrationTelephony{session: session},
 		Orders:    storage.Orders(),
@@ -147,9 +143,22 @@ func TestLiveM0NoPhone(t *testing.T) {
 		t.Fatalf("runner New: %v", err)
 	}
 
-	final, runErr := run.Run(ctx, created.ID)
+	runDone := make(chan struct{})
+	var final domain.Order
+	var runErr error
+	go func() {
+		defer close(runDone)
+		final, runErr = run.Run(ctx, created.ID)
+	}()
+	session.sendProgress()
+	feedPacedWhileRunning(t, session, inboundFrames, runDone)
+	select {
+	case <-runDone:
+	case <-time.After(4 * time.Minute):
+		t.Fatal("live M0 no-phone run did not finish")
+	}
 	if runErr != nil {
-		t.Fatalf("live runner: %v", runErr)
+		t.Fatalf("live runner: %v (investigate; do not retry silently)", runErr)
 	}
 	if final.Outcome == nil {
 		t.Fatal("live runner returned no outcome")

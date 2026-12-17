@@ -114,6 +114,35 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
+### 2026-12-17 — Live-gate robustness (Stage 8) session (Europe/Vienna)
+
+- Implemented `docs/plans/live-gate-fixes.md` on `feat/live-gate-fixes` from `main`
+  (`22d818d`). The plan file is committed with the PR.
+- Listener: `audioFeedBuffer` 64 → 512 (~10.24 s @ 50 fps) in
+  `internal/core/agent/listen.go`; the comment now names Giggy's 10 s STT handshake timeout,
+  so a first utterance started during the handshake cannot overflow inbound consumption.
+  This is the only product-code change.
+- Tests: added `TestListenerSlowHandshakeDoesNotOverflow` (blocked handshake, 127 accepted
+  frames > the old 64-frame queue; asserts one contiguous ordered feed window) and updated
+  the stale "64-frame queue" comment in `TestListenerDelayedHandshakeDrainsEveryAcceptedFrame`.
+- Live harnesses: M0 runs `run.Run` in a goroutine and feeds frames paced at 20 ms/frame via
+  the shared `feedPacedWhileRunning` helper; `TestLiveDeepSeek` now asks the model to end the
+  call as `aborted` and asserts `res.Outcome.Kind == domain.OutcomeAborted`.
+- `docs/plans/README.md` Stage-8 row left `pending` for the Orchestrator to mark merged;
+  `internal/app/data/` remains untracked and was not committed.
+- Commands run:
+  - `go test -race -count=1 ./internal/core/agent/` → ok (includes the new slow-handshake test).
+  - `go vet ./...` → clean.
+  - `go test -race -count=1 -run 'TestLiveM0NoPhone|TestLiveDeepSeek' -tags '' ./internal/app` → ok (no tests to run; compile-only).
+  - `go test -tags live -count=1 -run '^$' ./internal/app` → ok (compile-only; no live call).
+  - `make verify` → green: gofmt/vet clean, golangci-lint skipped (not installed), race tests
+    all packages, `OK: core imports no adapters`, `build-go`.
+  - No-env boot (`env -i` with a temp local dir, `GET /healthz`) → 200 `status:ok`, all
+    providers `stub` except `storage:local`/`auth:off`/`notify:off`.
+- No real provider traffic and no live-test run was performed in this stage.
+- Remaining: open the PR against `main`; the Orchestrator reruns the live gates after merge
+  and marks the Stage-8 row merged.
+
 ### 2026-12-17 — Retire Mistral, switch to Giggy + DeepSeek (Stage 7) session (Europe/Vienna)
 
 - Implemented `docs/plans/provider-switch.md` on `feat/provider-switch` from `main`

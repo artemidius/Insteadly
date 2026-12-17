@@ -14,8 +14,9 @@ import (
 
 const (
 	// audioFeedBuffer bounds frames between the audio pump and one utterance worker. It
-	// is about 1.2 s, so a normal STT handshake never stalls inbound consumption.
-	audioFeedBuffer = 64
+	// must cover the Giggy STT handshake timeout (10 s) so a first utterance started
+	// during the handshake cannot overflow inbound consumption: 512 frames is ~10.24 s.
+	audioFeedBuffer = 512
 	// maxLiveWorkers bounds one active utterance plus one closing/final worker.
 	maxLiveWorkers = 2
 	// listenResultBuffer allows one final user utterance to be pending.
