@@ -31,13 +31,13 @@
   **The full C0–C7 roadmap is code complete.** DESIGN's **real-phone M0 and M1 exits**
   remain blocked by the Twilio trial stripping `<Stream>` (and, for M1, by the unproven
   outbound-DTMF path plus the need for controlled IVR/hold destinations).
-- **Giggy Stage 4 (live-protocol fixes) implemented** on `feat/giggy-live-fixes` (PR
-  pending): TTS now POSTs `/v1/text-to-speech` (`mode=streaming`, `pcm_24000`) once at
-  `Close` and streams raw 24 kHz `audio/pcm` into the existing resampler; the STT handshake
-  tolerates `generation_updated` before `ready`; the default voice is `Adler B.`
-  (`912cc55b-d819-5eda-9d89-df2ec59bb565`). Unit/integration fake suites and `make verify`
-  are green; **the gated live smoke was not run here** — the Orchestrator runs
-  `make live-test-giggy` (explicit approval, real key) after merge.
+- **Giggy adapters: live-verified.** Stage 4 merged as PR #22 (`0dde76b`); the gated real
+  live smoke **PASSED**: `LIVE_GIGGY=1 make live-test-giggy` → `TestLiveGiggy` PASS (12.3 s,
+  real TTS produced 218 canonical frames → real live STT final contains "guten" → real
+  batch STT transcript contains "guten"). TTS uses REST `/v1/text-to-speech`
+  (`mode=streaming`, `pcm_24000`) at `Close`; the STT handshake tolerates
+  `generation_updated` before `ready`; default voice is `Adler B.`
+  (`912cc55b-d819-5eda-9d89-df2ec59bb565`). Stages 1–4 merged (PR #19–#22).
 - **Current chunk:** none — C7 (M4 swapability + hardening) is done. The remaining work is
   the standing external blockers (Twilio account upgrade for real-phone M0/M1, Q5 deployment
   target) and the documented C8 hardening seams.
@@ -45,8 +45,9 @@
   evidence is wanted, upgrade the Twilio account and run the gated `live-test-m0-phone` /
   `live-test-m1-phone` harnesses (explicit approval), or pick a C8 hardening seam (durable
   notification outbox, Postgres/S3 blobs, River, per-clinic windows, CSRF/reset/rate-limit).
-  For the Giggy track, the Orchestrator runs the gated `make live-test-giggy` after the
-  Stage 4 merge (explicit approval, real key).
+  The Giggy live smoke passed after the Stage 4 merge (see above); for a real-phone call with
+  Giggy STT/TTS the M0/M1 phone harnesses still hard-require `mistral` for all three AI
+  providers and dialogue still needs a working provider (Mistral credit was blocked).
 - **Blockers:** DESIGN's real-phone M0/M1 exits remain blocked by the Twilio trial stripping
   `<Stream>` and the unproven outbound-DTMF path — need an upgraded account, a controlled
   IVR/hold destination, and explicit approval before the end-to-end phone walk. C6
@@ -94,6 +95,19 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-17 — Giggy live smoke pass (Orchestrator, Europe/Vienna)
+
+- Ran the gated live smoke after merging Stage 4 (PR #22, `0dde76b`):
+  `LIVE_GIGGY=1 make live-test-giggy` → `TestLiveGiggy` **PASS** (12.3 s): real Giggy TTS
+  produced 218 canonical frames → real live STT final contained "guten" → real batch STT
+  transcript contained "guten". No secrets/transcripts logged.
+- Earlier live runs (pre-fix) exposed the WS `stream-input` 503 and the STT handshake order
+  (`generation_updated` queued/processing before `ready`); both fixed in Stage 4. Cloudflare
+  TTS WS 503 is bypassed by REST `mode=streaming` `pcm_24000` + the existing resampler.
+- Real-phone M0/M1 remain: Twilio works now, but a working dialogue provider is still needed
+  (Mistral returned 402 billing earlier) and the phone harnesses require all three AI
+  providers to be `mistral`.
 
 ### 2026-12-17 — Giggy Stage 4 (live-protocol fixes) session (Europe/Vienna)
 
