@@ -31,6 +31,13 @@
   **The full C0–C7 roadmap is code complete.** DESIGN's **real-phone M0 and M1 exits**
   remain blocked by the Twilio trial stripping `<Stream>` (and, for M1, by the unproven
   outbound-DTMF path plus the need for controlled IVR/hold destinations).
+- **Giggy Stage 4 (live-protocol fixes) implemented** on `feat/giggy-live-fixes` (PR
+  pending): TTS now POSTs `/v1/text-to-speech` (`mode=streaming`, `pcm_24000`) once at
+  `Close` and streams raw 24 kHz `audio/pcm` into the existing resampler; the STT handshake
+  tolerates `generation_updated` before `ready`; the default voice is `Adler B.`
+  (`912cc55b-d819-5eda-9d89-df2ec59bb565`). Unit/integration fake suites and `make verify`
+  are green; **the gated live smoke was not run here** — the Orchestrator runs
+  `make live-test-giggy` (explicit approval, real key) after merge.
 - **Current chunk:** none — C7 (M4 swapability + hardening) is done. The remaining work is
   the standing external blockers (Twilio account upgrade for real-phone M0/M1, Q5 deployment
   target) and the documented C8 hardening seams.
@@ -38,6 +45,8 @@
   evidence is wanted, upgrade the Twilio account and run the gated `live-test-m0-phone` /
   `live-test-m1-phone` harnesses (explicit approval), or pick a C8 hardening seam (durable
   notification outbox, Postgres/S3 blobs, River, per-clinic windows, CSRF/reset/rate-limit).
+  For the Giggy track, the Orchestrator runs the gated `make live-test-giggy` after the
+  Stage 4 merge (explicit approval, real key).
 - **Blockers:** DESIGN's real-phone M0/M1 exits remain blocked by the Twilio trial stripping
   `<Stream>` and the unproven outbound-DTMF path — need an upgraded account, a controlled
   IVR/hold destination, and explicit approval before the end-to-end phone walk. C6
@@ -85,6 +94,63 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-17 — Giggy Stage 4 (live-protocol fixes) session (Europe/Vienna)
+
+- Implemented `docs/plans/giggy-live-fixes.md` on `feat/giggy-live-fixes` from `main` @
+  `a97446a` (PR pending; plan file committed with the PR). Constraints honored: no
+  port/domain change, no new Go deps, no edits to telephony/Twilio, dialogue, runner/agent,
+  scheduler, web UI, or the Mistral adapters; `INSTEADLY_*` only in app config; default tests
+  all fake (loopback `httptest` HTTP for TTS, WS for STT); the gated live smoke was **not**
+  run; the stray untracked `internal/app/data/` was left out.
+- **TTS (`internal/adapters/tts/giggy`):** `Speak` is now I/O-free (voice resolution only);
+  text accumulates in a mutex-guarded buffer; `Close` POSTs one `/v1/text-to-speech` request
+  (`xi-api-key`, JSON `text`/`voice_id`/`mode:"streaming"`/`output_format:"pcm_24000"`) and
+  streams the raw little-endian int16 mono 24 kHz `audio/pcm` body to EOF through the
+  unchanged `decodeInt16LE` → resampler → framer pipeline. An odd trailing byte is carried
+  across reads; odd total body → `ProtocolError`; non-2xx → `APIError`. `Abort` before `Close`
+  never POSTs; during streaming it cancels the request without flushing. Removed the WS
+  `stream-input` path and the `coder/websocket` import from this package (dep stays for STT).
+  Tests rewritten to an HTTP fake server covering path/headers/body, voice default/override,
+  request-at-Close, split-`FeedText` equivalence, progressive chunking, errors, deadlines,
+  and abort/close/feed races.
+- **STT (`internal/adapters/stt/giggy`):** `handshake` now loops until `ready`, tolerating
+  `generation_updated` (queued/processing) and other benign frames with a generation-UUID
+  fence; `transcription`/`final`/`error`/`credits_*` before `ready` stay `ProtocolError`.
+  Fake server script emits the real sequence; added a positive tolerance test and a
+  `generation_updated` UUID-mismatch negative.
+- **Voice default:** `912cc55b-d819-5eda-9d89-df2ec59bb565` (`Adler B.`) in the TTS adapter,
+  config `defaults()`, config test, `docs/giggy.md`, and the README env table.
+- **Integration fake (`internal/app/giggy_integration_test.go`):** TTS fake is now an HTTP
+  handler at exact `/v1/text-to-speech` streaming a PCM body; assertions check method/path/
+  auth/JSON body; STT fake emits `generation_created` → `generation_updated`(queued) →
+  `generation_updated`(processing) → `ready`. Full fake chain still books and finishes.
+- **Docs:** `docs/giggy.md` rewritten for REST TTS/raw body/post-at-Close/handshake/voice/
+  caveats; `README.md` voice default + protocol wording; `docs/architecture.md` Giggy
+  paragraph; `docs/plans/README.md` Stage-4 row left **pending**.
+- **Files:** `internal/adapters/tts/giggy/{adapter,errors,realtime}.go`,
+  `internal/adapters/tts/giggy/{abort,helpers,integration,race,realtime}_test.go`,
+  `internal/adapters/stt/giggy/{realtime.go,realtime_test.go}`,
+  `internal/app/giggy_integration_test.go`, `internal/core/config/{env.go,config_test.go}`,
+  `docs/giggy.md`, `README.md`, `docs/architecture.md`, `PROGRESS.md`,
+  `docs/plans/README.md`, `docs/plans/giggy-live-fixes.md`.
+- **Commands and observed results:**
+  - `go test ./internal/adapters/tts/giggy/ -race -count=5` → ok (after the rewrite;
+    `-count=1` also run first, ok).
+  - `go test ./internal/adapters/stt/giggy/ -race -count=3` → ok.
+  - `go test ./internal/core/config/ -run Giggy -count=1` → ok.
+  - `go test ./internal/app/ -run Giggy -count=5 -race` → ok.
+  - `/Library/Developer/CommandLineTools/usr/bin/make verify` → PASS (gofmt, `go vet`,
+    golangci-lint skipped/not installed, `go test -race -count=1 ./...` all ok,
+    "OK: core imports no adapters", `build-go` ok). `/usr/bin/make` still fails via the
+    Xcode 16.2 `xcodebuild -find make` abort.
+  - no-env boot: `env -i ./bin/insteadly` then `GET /healthz` → 200
+    `{"status":"ok",…,"providers":{"…","stt":"stub","tts":"stub"}}`; logged
+    `giggy.tts.voice:912cc55b-d819-5eda-9d89-df2ec59bb565`.
+- **What remains:** the Orchestrator runs the gated live smoke
+  (`LIVE_GIGGY=1 GIGGY_API_KEY=… make live-test-giggy`, explicit approval) after merge and
+  marks the `docs/plans/README.md` Stage-4 row merged. No real Giggy traffic was generated
+  in this session.
 
 ### 2026-12-17 — Giggy Stage 3 session (Europe/Vienna)
 

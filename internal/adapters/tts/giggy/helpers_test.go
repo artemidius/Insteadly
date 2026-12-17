@@ -1,8 +1,7 @@
 package giggy
 
 import (
-	"context"
-	"encoding/base64"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"math"
@@ -10,17 +9,11 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 )
 
 const (
-	testAPIKey          = "test-giggy-api-key"
-	testDefaultVoice    = "test-default-voice"
-	testOutputFormat    = "pcm_24000"
-	testInactivityLimit = "180"
+	testAPIKey       = "test-giggy-api-key"
+	testDefaultVoice = "test-default-voice"
 )
 
 func testLogger() *slog.Logger {
@@ -42,129 +35,85 @@ func newTestAdapter(t *testing.T, baseURL string) *Adapter {
 	return a
 }
 
-// ttsCapture records the fake server's view of the upgrade request and client messages.
+// ttsCapture records the fake REST server's view of each synthesis request.
 type ttsCapture struct {
-	mu             sync.Mutex
-	xiKey          string
-	authorization  string
-	path           string
-	outputFormat   string
-	inactivity     string
-	messages       []map[string]any
-	finalCandidate bool
+	mu            sync.Mutex
+	requests      int
+	method        string
+	xiKey         string
+	authorization string
+	path          string
+	rawQuery      string
+	contentType   string
+	bodies        []map[string]any
 }
 
-func (c *ttsCapture) requestInfo() (xiKey, authorization, path, outputFormat, inactivity string) {
+func (c *ttsCapture) record(r *http.Request, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.xiKey, c.authorization, c.path, c.outputFormat, c.inactivity
+	c.requests++
+	c.method = r.Method
+	c.xiKey = r.Header.Get("xi-api-key")
+	c.authorization = r.Header.Get("Authorization")
+	c.path = r.URL.Path
+	c.rawQuery = r.URL.RawQuery
+	c.contentType = r.Header.Get("Content-Type")
+	var m map[string]any
+	_ = json.Unmarshal(body, &m)
+	c.bodies = append(c.bodies, m)
 }
 
-func (c *ttsCapture) recordMessage(m map[string]any) {
+func (c *ttsCapture) requestInfo() (method, xiKey, authorization, path, rawQuery, contentType string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.messages = append(c.messages, m)
-	if text, ok := m["text"].(string); ok && text == "" {
-		c.finalCandidate = true
-	}
+	return c.method, c.xiKey, c.authorization, c.path, c.rawQuery, c.contentType
 }
 
-func (c *ttsCapture) clientMessages() []map[string]any {
+func (c *ttsCapture) requestCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := make([]map[string]any, len(c.messages))
-	copy(out, c.messages)
+	return c.requests
+}
+
+func (c *ttsCapture) bodiesJSON() []map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]map[string]any, len(c.bodies))
+	copy(out, c.bodies)
 	return out
 }
 
-func (c *ttsCapture) finalSeen() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.finalCandidate
-}
-
-func newRealtimeServer(t *testing.T, script func(t *testing.T, conn *websocket.Conn, c *ttsCapture)) (*Adapter, *ttsCapture) {
+// newRealtimeServer starts a loopback HTTP server for the REST TTS endpoint. The script
+// receives the request after its method, headers, and JSON body have been recorded.
+func newRealtimeServer(t *testing.T, script func(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture)) (*Adapter, *ttsCapture) {
 	t.Helper()
 	c := &ttsCapture{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c.mu.Lock()
-		c.xiKey = r.Header.Get("xi-api-key")
-		c.authorization = r.Header.Get("Authorization")
-		c.path = r.URL.Path
-		c.outputFormat = r.URL.Query().Get("output_format")
-		c.inactivity = r.URL.Query().Get("inactivity_timeout")
-		c.mu.Unlock()
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Errorf("accept: %v", err)
-			return
-		}
-		t.Cleanup(func() { _ = conn.CloseNow() })
-		script(t, conn, c)
+		body, _ := io.ReadAll(r.Body)
+		c.record(r, body)
+		script(t, w, r, c)
 	}))
 	t.Cleanup(ts.Close)
 	return newTestAdapter(t, ts.URL), c
 }
 
-func wsWrite(t *testing.T, conn *websocket.Conn, v any) {
-	t.Helper()
-	wsWriteErr(t, conn, v)
-}
-
-func wsWriteErr(t *testing.T, conn *websocket.Conn, v any) error {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := wsjson.Write(ctx, conn, v)
-	if err != nil {
-		t.Errorf("ws write: %v", err)
-	}
-	return err
-}
-
-func readMap(conn *websocket.Conn) (map[string]any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var m map[string]any
-	if err := wsjson.Read(ctx, conn, &m); err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-
-// collectTextFrames records client frames until the terminal end-of-input frame, which is
-// the one with an empty text field. It returns false if the connection ends first.
-func collectTextFrames(t *testing.T, conn *websocket.Conn, c *ttsCapture) bool {
-	t.Helper()
-	for {
-		m, err := readMap(conn)
-		if err != nil {
-			return false
-		}
-		c.recordMessage(m)
-		if text, ok := m["text"].(string); ok && text == "" {
-			return true
-		}
+// writeAudio writes one progressive chunk and flushes it.
+func writeAudio(w http.ResponseWriter, data []byte) {
+	_, _ = w.Write(data)
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
 	}
 }
 
-// defaultScript consumes text input, then emits a split audio delta and isFinal.
-func defaultScript(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
+// defaultScript streams a split raw PCM16 24 kHz body, as the real chunked endpoint does.
+func defaultScript(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture) {
 	t.Helper()
-	if !collectTextFrames(t, conn, c) {
-		return
-	}
+	w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
+	w.WriteHeader(http.StatusOK)
 	audio := sineInt16(480, 440)
 	half := len(audio) / 2
-	wsWrite(t, conn, map[string]any{
-		"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(audio[:half])),
-		"segment": 0,
-	})
-	wsWrite(t, conn, map[string]any{
-		"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(audio[half:])),
-		"segment": 0,
-	})
-	wsWrite(t, conn, map[string]any{"isFinal": true})
+	writeAudio(w, int16SamplesBytes(audio[:half]))
+	writeAudio(w, int16SamplesBytes(audio[half:]))
 }
 
 // sineInt16 builds n PCM16 samples of a sine at the given frequency (24 kHz).

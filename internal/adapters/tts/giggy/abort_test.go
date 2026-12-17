@@ -2,39 +2,15 @@ package giggy
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-// abortScript records client messages and reports non-empty text frames. It tolerates the
-// client closing the socket during Abort.
-func abortScript(t *testing.T, conn *websocket.Conn, c *ttsCapture, textSeen chan<- string) {
-	t.Helper()
-	for {
-		m, err := readMap(conn)
-		if err != nil {
-			return
-		}
-		c.recordMessage(m)
-		text, _ := m["text"].(string)
-		if text != "" {
-			select {
-			case textSeen <- text:
-			default:
-			}
-		}
-	}
-}
-
-func TestAbortBeforeTextClosesAudioAndDoesNotFlush(t *testing.T) {
-	textSeen := make(chan string, 4)
-	a, c := newRealtimeServer(t, func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-		abortScript(t, conn, c, textSeen)
-	})
+func TestAbortBeforeTextClosesAudioAndDoesNotPost(t *testing.T) {
+	a, c := newRealtimeServer(t, defaultScript)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 	if err != nil {
 		t.Fatalf("Speak: %v", err)
@@ -62,47 +38,63 @@ func TestAbortBeforeTextClosesAudioAndDoesNotFlush(t *testing.T) {
 	if err := stream.Abort(context.Background()); err != nil {
 		t.Errorf("second Abort: %v", err)
 	}
-	if c.finalSeen() {
-		t.Error("Abort sent the terminal text frame")
-	}
-	if msgs := c.clientMessages(); len(msgs) != 0 {
-		t.Errorf("Abort before text sent client messages: %v", msgs)
+	if c.requestCount() != 0 {
+		t.Errorf("requests = %d, want none: Abort before Close must not POST", c.requestCount())
 	}
 }
 
-func TestAbortDuringGenerationCancelsWithoutFlush(t *testing.T) {
-	textSeen := make(chan string, 4)
-	a, c := newRealtimeServer(t, func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-		abortScript(t, conn, c, textSeen)
+func TestAbortDuringBodyCancelsWithoutFlush(t *testing.T) {
+	started := make(chan struct{})
+	a, c := newRealtimeServer(t, func(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture) {
+		w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
+		w.WriteHeader(http.StatusOK)
+		writeAudio(w, []byte{1, 2, 3, 4}) // sub-frame: no canonical output yet
+		close(started)
+		<-r.Context().Done()
 	})
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 	if err != nil {
 		t.Fatalf("Speak: %v", err)
 	}
+	var frames [][]byte
+	audioDone := make(chan struct{})
 	go func() {
-		for range stream.Audio() {
+		for chunk := range stream.Audio() {
+			frames = append(frames, chunk.Data)
 		}
+		close(audioDone)
 	}()
 	if err := stream.FeedText(context.Background(), "Guten Tag."); err != nil {
 		t.Fatalf("FeedText: %v", err)
 	}
+	closeErr := make(chan error, 1)
+	go func() { closeErr <- stream.Close(context.Background()) }()
+
 	select {
-	case <-textSeen:
+	case <-started:
 	case <-time.After(2 * time.Second):
-		t.Fatal("server did not receive text")
+		t.Fatal("synthesis request did not reach the server")
 	}
 	if err := stream.Abort(context.Background()); err != nil {
 		t.Fatalf("Abort: %v", err)
 	}
-	// A normal Close after Abort must not send queued text or the terminal frame.
+	<-audioDone
+	select {
+	case err := <-closeErr:
+		if err != nil {
+			t.Errorf("Close racing Abort: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return after Abort")
+	}
+	if len(frames) != 0 {
+		t.Errorf("Abort flushed partial audio: %d frames", len(frames))
+	}
 	if err := stream.Close(context.Background()); err != nil {
 		t.Errorf("Close after Abort: %v", err)
 	}
-	if c.finalSeen() {
-		t.Error("Abort sent the terminal text frame")
-	}
-	if msgs := c.clientMessages(); len(msgs) != 1 {
-		t.Errorf("client messages = %v, want only the pre-abort feed", msgs)
+	if c.requestCount() != 1 {
+		t.Errorf("requests = %d, want exactly the one aborted POST", c.requestCount())
 	}
 }
 
@@ -126,7 +118,7 @@ func TestAbortAfterCloseIsSafe(t *testing.T) {
 	if err := stream.Close(context.Background()); err != nil {
 		t.Errorf("second Close after Abort: %v", err)
 	}
-	if !c.finalSeen() {
-		t.Error("Close did not send the terminal text frame")
+	if c.requestCount() != 1 {
+		t.Errorf("requests = %d, want 1", c.requestCount())
 	}
 }

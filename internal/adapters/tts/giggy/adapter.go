@@ -14,15 +14,8 @@ import (
 )
 
 const (
-	defaultBaseURL     = "https://api.giggy.ai"
-	defaultVoice       = "93d2b122-9dc4-53a6-8ad9-44ebd14e229d"
-	streamInputPrefix  = "/v1/text-to-speech/"
-	streamInputSuffix  = "/stream-input"
-	outputFormat       = "pcm_24000"
-	inactivityTimeout  = "180" // documented max; the 20 s default drops live calls during pauses
-	handshakeTimeout   = 10 * time.Second
-	writeTimeout       = 5 * time.Second
-	maxTTSWebSocketMsg = 4 << 20 // 4 MiB (audio messages)
+	defaultBaseURL = "https://api.giggy.ai"
+	defaultVoice   = "912cc55b-d819-5eda-9d89-df2ec59bb565"
 )
 
 // Config is the adapter's own settings.
@@ -101,34 +94,12 @@ func newDefaultHTTPClient() *http.Client {
 	}
 }
 
-// streamInputURL builds the text-input WebSocket URL for one voice. The key never goes in
-// the URL; authHeader carries it in the upgrade headers.
-func (a *Adapter) streamInputURL(voice string) string {
-	u, err := url.Parse(a.baseURL)
-	if err != nil {
-		return a.baseURL + streamInputPrefix + url.PathEscape(voice) + streamInputSuffix
-	}
-	switch u.Scheme {
-	case "https":
-		u.Scheme = "wss"
-	case "http":
-		u.Scheme = "ws"
-	}
-	u.Path = streamInputPrefix + voice + streamInputSuffix
-	u.RawPath = streamInputPrefix + url.PathEscape(voice) + streamInputSuffix
-	q := u.Query()
-	q.Set("output_format", outputFormat)
-	q.Set("inactivity_timeout", inactivityTimeout)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
 func (a *Adapter) authHeader() http.Header {
 	return http.Header{"xi-api-key": []string{a.cfg.APIKey}}
 }
 
-// Speak opens a synthesis session: it resolves the voice, dials the text-input WebSocket,
-// and starts the writer/reader. Settings ride on the first text message.
+// Speak opens a synthesis session: it resolves the voice and starts the reader. It performs
+// no network I/O; the accumulated text is POSTed when Close is called.
 func (a *Adapter) Speak(ctx context.Context, opts ports.SpeakOptions) (ports.SpeechStream, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -137,5 +108,5 @@ func (a *Adapter) Speak(ctx context.Context, opts ports.SpeakOptions) (ports.Spe
 	if voice == "" {
 		voice = a.cfg.DefaultVoice
 	}
-	return a.speakRealtime(ctx, voice)
+	return a.speakRealtime(voice), nil
 }

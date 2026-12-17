@@ -8,7 +8,7 @@ import (
 )
 
 func TestRealtimeIntegration(t *testing.T) {
-	a, _ := newRealtimeServer(t, defaultScript)
+	a, c := newRealtimeServer(t, defaultScript)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 	if err != nil {
 		t.Fatalf("Speak: %v", err)
@@ -33,10 +33,14 @@ func TestRealtimeIntegration(t *testing.T) {
 	if total == 0 || total%640 != 0 {
 		t.Errorf("canonical output = %d bytes, want a positive multiple of 640", total)
 	}
+	bodies := c.bodiesJSON()
+	if len(bodies) != 1 || bodies[0]["text"] != "Guten Tag, wie kann ich helfen?" {
+		t.Errorf("request bodies = %v, want one full concatenated text", bodies)
+	}
 }
 
 func TestRealtimeStreamGoroutinesExit(t *testing.T) {
-	a, _ := newRealtimeServer(t, defaultScript)
+	a, c := newRealtimeServer(t, defaultScript)
 	for i := 0; i < 5; i++ {
 		stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 		if err != nil {
@@ -52,14 +56,12 @@ func TestRealtimeStreamGoroutinesExit(t *testing.T) {
 			t.Fatalf("Close: %v", err)
 		}
 		select {
-		case <-rs.writerDone:
-		default:
-			t.Fatal("writer goroutine did not exit")
-		}
-		select {
 		case <-rs.readerDone:
 		default:
 			t.Fatal("reader goroutine did not exit")
 		}
+	}
+	if c.requestCount() != 5 {
+		t.Errorf("requests = %d, want 5", c.requestCount())
 	}
 }

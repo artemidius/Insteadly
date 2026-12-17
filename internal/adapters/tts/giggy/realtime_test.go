@@ -1,17 +1,15 @@
 package giggy
 
 import (
+	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -27,11 +25,14 @@ func drainAudio(stream ports.SpeechStream) <-chan struct{} {
 	return done
 }
 
-func TestRealtimeDialPathQueryAndAuth(t *testing.T) {
+func TestRealtimeRequestPathHeadersAndBody(t *testing.T) {
 	a, c := newRealtimeServer(t, defaultScript)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{Voice: "voice_override"})
 	if err != nil {
 		t.Fatalf("Speak: %v", err)
+	}
+	if err := stream.FeedText(context.Background(), "Guten Tag."); err != nil {
+		t.Fatalf("FeedText: %v", err)
 	}
 	drained := drainAudio(stream)
 	if err := stream.Close(context.Background()); err != nil {
@@ -39,21 +40,44 @@ func TestRealtimeDialPathQueryAndAuth(t *testing.T) {
 	}
 	<-drained
 
-	xiKey, authorization, path, outputFormat, inactivity := c.requestInfo()
+	method, xiKey, authorization, path, rawQuery, contentType := c.requestInfo()
+	if method != http.MethodPost {
+		t.Errorf("method = %q, want POST", method)
+	}
 	if xiKey != testAPIKey {
 		t.Errorf("xi-api-key = %q, want the api key", xiKey)
 	}
 	if authorization != "" {
-		t.Errorf("Authorization = %q, must not use Bearer on stream-input", authorization)
+		t.Errorf("Authorization = %q, must not use Bearer", authorization)
 	}
-	if path != "/v1/text-to-speech/voice_override/stream-input" {
-		t.Errorf("path = %q", path)
+	if path != "/v1/text-to-speech" {
+		t.Errorf("path = %q, want /v1/text-to-speech", path)
 	}
-	if outputFormat != testOutputFormat {
-		t.Errorf("output_format = %q, want %q", outputFormat, testOutputFormat)
+	if rawQuery != "" {
+		t.Errorf("query = %q, want none", rawQuery)
 	}
-	if inactivity != testInactivityLimit {
-		t.Errorf("inactivity_timeout = %q, want %q", inactivity, testInactivityLimit)
+	if contentType != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", contentType)
+	}
+
+	bodies := c.bodiesJSON()
+	if len(bodies) != 1 {
+		t.Fatalf("requests = %d, want 1", len(bodies))
+	}
+	body := bodies[0]
+	want := map[string]any{
+		"text":          "Guten Tag.",
+		"voice_id":      "voice_override",
+		"mode":          "streaming",
+		"output_format": "pcm_24000",
+	}
+	for k, v := range want {
+		if body[k] != v {
+			t.Errorf("body[%q] = %v, want %v", k, body[k], v)
+		}
+	}
+	if len(body) != len(want) {
+		t.Errorf("body fields = %v, want exactly %v", body, want)
 	}
 }
 
@@ -68,13 +92,16 @@ func TestRealtimeDefaultVoice(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	<-drained
-	_, _, path, _, _ := c.requestInfo()
-	if path != "/v1/text-to-speech/"+testDefaultVoice+"/stream-input" {
-		t.Errorf("path = %q, want the configured default voice", path)
+	bodies := c.bodiesJSON()
+	if len(bodies) != 1 {
+		t.Fatalf("requests = %d, want 1", len(bodies))
+	}
+	if bodies[0]["voice_id"] != testDefaultVoice {
+		t.Errorf("voice_id = %v, want the configured default %q", bodies[0]["voice_id"], testDefaultVoice)
 	}
 }
 
-func TestRealtimeFirstMessageCarriesSettingsAndMergedText(t *testing.T) {
+func TestRealtimeFeedTextConcatenatesIntoRequest(t *testing.T) {
 	a, c := newRealtimeServer(t, defaultScript)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 	if err != nil {
@@ -91,39 +118,16 @@ func TestRealtimeFirstMessageCarriesSettingsAndMergedText(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	<-drained
-
-	msgs := c.clientMessages()
-	if len(msgs) != 3 {
-		t.Fatalf("client messages = %d, want 3: %v", len(msgs), msgs)
+	bodies := c.bodiesJSON()
+	if len(bodies) != 1 {
+		t.Fatalf("requests = %d, want 1", len(bodies))
 	}
-	if msgs[0]["text"] != "Guten " {
-		t.Errorf("first text = %v, want Guten ", msgs[0]["text"])
-	}
-	settings, ok := msgs[0]["voice_settings"].(map[string]any)
-	if !ok {
-		t.Fatalf("first message voice_settings = %v, want an object", msgs[0]["voice_settings"])
-	}
-	if settings["speed"] != float64(1) {
-		t.Errorf("voice_settings.speed = %v, want 1", settings["speed"])
-	}
-	if msgs[1]["text"] != "Tag." {
-		t.Errorf("second text = %v, want Tag.", msgs[1]["text"])
-	}
-	if _, ok := msgs[1]["voice_settings"]; ok {
-		t.Error("settings must only ride on the first message")
-	}
-	if msgs[2]["text"] != "" {
-		t.Errorf("terminal text = %v, want empty", msgs[2]["text"])
-	}
-	if _, ok := msgs[2]["voice_settings"]; ok {
-		t.Error("terminal frame must not repeat settings")
-	}
-	if !c.finalSeen() {
-		t.Error("terminal text frame not seen")
+	if bodies[0]["text"] != "Guten Tag." {
+		t.Errorf("text = %v, want the concatenated text", bodies[0]["text"])
 	}
 }
 
-func TestRealtimeEmptyInputSendsSettingsOnlyFirstFrame(t *testing.T) {
+func TestRealtimeEmptyInputSendsEmptyText(t *testing.T) {
 	a, c := newRealtimeServer(t, defaultScript)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 	if err != nil {
@@ -134,17 +138,12 @@ func TestRealtimeEmptyInputSendsSettingsOnlyFirstFrame(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	<-drained
-
-	msgs := c.clientMessages()
-	if len(msgs) != 1 {
-		t.Fatalf("client messages = %d, want 1 (settings + final), got %v", len(msgs), msgs)
+	bodies := c.bodiesJSON()
+	if len(bodies) != 1 {
+		t.Fatalf("requests = %d, want 1", len(bodies))
 	}
-	if msgs[0]["text"] != "" {
-		t.Errorf("text = %v, want empty", msgs[0]["text"])
-	}
-	settings, ok := msgs[0]["voice_settings"].(map[string]any)
-	if !ok || settings["speed"] != float64(1) {
-		t.Errorf("voice_settings = %v, want speech speed 1", msgs[0]["voice_settings"])
+	if bodies[0]["text"] != "" {
+		t.Errorf("text = %v, want empty", bodies[0]["text"])
 	}
 }
 
@@ -181,70 +180,76 @@ func TestRealtimeFullFlow(t *testing.T) {
 			t.Fatalf("frame %d = %d bytes, want %d", i, len(f), domain.FrameBytes)
 		}
 	}
-	if !c.finalSeen() {
-		t.Error("terminal input frame not sent")
+	if c.requestCount() != 1 {
+		t.Errorf("requests = %d, want 1", c.requestCount())
 	}
 }
 
-func TestRealtimeSplitDeltasMatchReference(t *testing.T) {
-	// Two split base64 deltas must produce the same canonical output as one conversion of
-	// the combined int16 samples.
-	a, _ := newRealtimeServer(t, defaultScript)
-	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
-	if err != nil {
-		t.Fatalf("Speak: %v", err)
-	}
-	_ = stream.FeedText(context.Background(), "x")
-
-	var frames []byte
-	done := make(chan struct{})
-	go func() {
-		for chunk := range stream.Audio() {
-			frames = append(frames, chunk.Data...)
+func TestRealtimeSplitFeedTextMatchesSingleFeedText(t *testing.T) {
+	run := func(parts ...string) ([]byte, map[string]any) {
+		t.Helper()
+		a, c := newRealtimeServer(t, defaultScript)
+		stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
+		if err != nil {
+			t.Fatalf("Speak: %v", err)
 		}
-		close(done)
-	}()
-	if err := stream.Close(context.Background()); err != nil {
-		t.Fatalf("Close: %v", err)
+		for _, part := range parts {
+			if err := stream.FeedText(context.Background(), part); err != nil {
+				t.Fatalf("FeedText(%q): %v", part, err)
+			}
+		}
+		var frames []byte
+		done := make(chan struct{})
+		go func() {
+			for chunk := range stream.Audio() {
+				frames = append(frames, chunk.Data...)
+			}
+			close(done)
+		}()
+		if err := stream.Close(context.Background()); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		<-done
+		bodies := c.bodiesJSON()
+		if len(bodies) != 1 {
+			t.Fatalf("requests = %d, want 1", len(bodies))
+		}
+		return frames, bodies[0]
 	}
-	<-done
 
-	audio := sineInt16(480, 440)
-	samples, err := decodeInt16LE(int16SamplesBytes(audio))
+	single, singleBody := run("Guten Tag.")
+	split, splitBody := run("Guten ", "Tag.")
+	if !bytes.Equal(single, split) {
+		t.Fatal("split FeedText produced different canonical audio than one FeedText")
+	}
+	if singleBody["text"] != splitBody["text"] {
+		t.Errorf("single text = %v, split text = %v", singleBody["text"], splitBody["text"])
+	}
+
+	// The body is streamed in multiple writes; the result must equal one conversion of the
+	// complete PCM body.
+	samples, err := decodeInt16LE(int16SamplesBytes(sineInt16(480, 440)))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	r := newResampler()
-	ref := append(r.feed(samples), r.finish()...)
-	want := int16LE(ref)
-
-	if len(want) != len(frames) {
-		t.Fatalf("canonical bytes = %d, reference = %d", len(frames), len(want))
-	}
-	for i := range want {
-		if frames[i] != want[i] {
-			t.Fatalf("byte %d = %d, reference %d", i, frames[i], want[i])
-		}
+	want := int16LE(append(r.feed(samples), r.finish()...))
+	if !bytes.Equal(single, want) {
+		t.Fatalf("canonical bytes = %d, reference = %d", len(single), len(want))
 	}
 }
 
 func TestRealtimeOutputIsPCM16LE(t *testing.T) {
-	// Feed 0x4000 int16 (+0.5) constant samples: the output must reflect PCM16 decoding,
+	// Serve 0x4000 int16 (+0.5) constant samples: the output must reflect PCM16 decoding,
 	// not a float32 interpretation of the same bytes.
-	script := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
+	script := func(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture) {
 		t.Helper()
-		if !collectTextFrames(t, conn, c) {
-			return
-		}
+		w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
 		constant := make([]int16, 480)
 		for i := range constant {
 			constant[i] = 0x4000
 		}
-		wsWrite(t, conn, map[string]any{
-			"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(constant)),
-			"segment": 0,
-		})
-		wsWrite(t, conn, map[string]any{"isFinal": true})
+		writeAudio(w, int16SamplesBytes(constant))
 	}
 	a, _ := newRealtimeServer(t, script)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
@@ -302,7 +307,7 @@ func TestRealtimeFeedTextValidation(t *testing.T) {
 }
 
 func TestRealtimeFeedTextAfterClose(t *testing.T) {
-	a, _ := newRealtimeServer(t, defaultScript)
+	a, c := newRealtimeServer(t, defaultScript)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 	if err != nil {
 		t.Fatalf("Speak: %v", err)
@@ -318,50 +323,49 @@ func TestRealtimeFeedTextAfterClose(t *testing.T) {
 	if err := stream.Close(context.Background()); err != nil {
 		t.Errorf("second Close = %v, want nil", err)
 	}
-}
-
-func TestRealtimeProviderError(t *testing.T) {
-	script := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-		t.Helper()
-		if !collectTextFrames(t, conn, c) {
-			return
-		}
-		wsWrite(t, conn, map[string]any{"error": map[string]any{"code": "invalid_message", "message": "sensitive"}})
-		_ = conn.CloseNow()
-	}
-	a, _ := newRealtimeServer(t, script)
-	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
-	if err != nil {
-		t.Fatalf("Speak: %v", err)
-	}
-	_ = stream.FeedText(context.Background(), "hi")
-	drained := drainAudio(stream)
-	err = stream.Close(context.Background())
-	<-drained
-	var pe *ProtocolError
-	if !errors.As(err, &pe) || pe.Code != "invalid_message" {
-		t.Errorf("Close = %v, want ProtocolError invalid_message", err)
-	}
-	if strings.Contains(err.Error(), "sensitive") {
-		t.Error("provider message text must not be retained")
+	if c.requestCount() != 1 {
+		t.Errorf("requests = %d, want 1", c.requestCount())
 	}
 }
 
-func TestRealtimeMalformedAudioDelta(t *testing.T) {
-	cases := map[string]string{
-		"bad base64": "not-base64!!!",
-		"odd length": base64.StdEncoding.EncodeToString([]byte{1, 2, 3}),
+func TestRealtimeNon2xxDecodesAPIError(t *testing.T) {
+	cases := map[string]struct {
+		status    int
+		body      string
+		code      string
+		typ       string
+		param     string
+		temporary bool
+	}{
+		"native detail": {
+			status:    http.StatusTooManyRequests,
+			body:      `{"detail":{"code":"too_many_connections","message":"sensitive"}}`,
+			code:      "too_many_connections",
+			temporary: true,
+		},
+		"openai error": {
+			status:    http.StatusServiceUnavailable,
+			body:      `{"error":{"type":"rate_limit","code":"too_many_connections","param":"voice","message":"sensitive"}}`,
+			code:      "too_many_connections",
+			typ:       "rate_limit",
+			param:     "voice",
+			temporary: true,
+		},
+		"validation error": {
+			status: http.StatusUnprocessableEntity,
+			body:   `{"detail":{"code":"invalid_voice","message":"sensitive"}}`,
+			code:   "invalid_voice",
+		},
 	}
-	for name, payload := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			script := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-				t.Helper()
-				if !collectTextFrames(t, conn, c) {
-					return
-				}
-				wsWrite(t, conn, map[string]any{"audio": payload, "segment": 0})
+			script := func(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture) {
+				w.Header().Set("Retry-After", "3")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
 			}
-			a, _ := newRealtimeServer(t, script)
+			a, c := newRealtimeServer(t, script)
 			stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
 			if err != nil {
 				t.Fatalf("Speak: %v", err)
@@ -370,131 +374,12 @@ func TestRealtimeMalformedAudioDelta(t *testing.T) {
 			drained := drainAudio(stream)
 			err = stream.Close(context.Background())
 			<-drained
-			var pe *ProtocolError
-			if !errors.As(err, &pe) {
-				t.Errorf("Close = %v, want ProtocolError", err)
-			}
-		})
-	}
-}
-
-func TestRealtimeIsFinalMissing(t *testing.T) {
-	script := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-		t.Helper()
-		if !collectTextFrames(t, conn, c) {
-			return
-		}
-		wsWrite(t, conn, map[string]any{
-			"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(sineInt16(480, 440))),
-			"segment": 0,
-		})
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-	}
-	a, _ := newRealtimeServer(t, script)
-	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
-	if err != nil {
-		t.Fatalf("Speak: %v", err)
-	}
-	_ = stream.FeedText(context.Background(), "hi")
-	drained := drainAudio(stream)
-	err = stream.Close(context.Background())
-	<-drained
-	var pe *ProtocolError
-	if !errors.As(err, &pe) {
-		t.Errorf("Close = %v, want ProtocolError (isFinal missing)", err)
-	}
-}
-
-func TestRealtimeUnknownFrameIgnored(t *testing.T) {
-	script := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-		t.Helper()
-		if !collectTextFrames(t, conn, c) {
-			return
-		}
-		wsWrite(t, conn, map[string]any{"type": "cancelled"})
-		wsWrite(t, conn, map[string]any{
-			"audio":   base64.StdEncoding.EncodeToString(int16SamplesBytes(sineInt16(480, 440))),
-			"segment": 0,
-		})
-		wsWrite(t, conn, map[string]any{"isFinal": true})
-	}
-	a, _ := newRealtimeServer(t, script)
-	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
-	if err != nil {
-		t.Fatalf("Speak: %v", err)
-	}
-	_ = stream.FeedText(context.Background(), "hi")
-	var frames int
-	drained := make(chan struct{})
-	go func() {
-		for chunk := range stream.Audio() {
-			frames += len(chunk.Data)
-		}
-		close(drained)
-	}()
-	if err := stream.Close(context.Background()); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	<-drained
-	if frames == 0 || frames%domain.FrameBytes != 0 {
-		t.Fatalf("canonical audio = %d bytes, want a positive multiple of %d", frames, domain.FrameBytes)
-	}
-}
-
-func TestRealtimeDialFailureSurfacesError(t *testing.T) {
-	// A dial failure must surface as an error, never silently fall back to another path.
-	a, err := New(Config{
-		APIKey:     "k",
-		BaseURL:    "http://127.0.0.1:1", // unroutable loopback port
-		HTTPClient: newDefaultHTTPClient(),
-		Logger:     testLogger(),
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := a.Speak(context.Background(), ports.SpeakOptions{}); err == nil {
-		t.Error("expected dial error")
-	}
-}
-
-func TestRealtimeRefusedUpgradeDecodesAPIError(t *testing.T) {
-	cases := map[string]struct {
-		body      string
-		code      string
-		typ       string
-		param     string
-		temporary bool
-	}{
-		"native detail": {
-			body:      `{"detail":{"code":"too_many_connections","message":"sensitive"}}`,
-			code:      "too_many_connections",
-			temporary: true,
-		},
-		"openai error": {
-			body:      `{"error":{"type":"rate_limit","code":"too_many_connections","param":"voice","message":"sensitive"}}`,
-			code:      "too_many_connections",
-			typ:       "rate_limit",
-			param:     "voice",
-			temporary: true,
-		},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Retry-After", "3")
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			t.Cleanup(ts.Close)
-			a := newTestAdapter(t, ts.URL)
-			_, err := a.Speak(context.Background(), ports.SpeakOptions{})
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {
-				t.Fatalf("Speak = %v, want *APIError", err)
+				t.Fatalf("Close = %v, want *APIError", err)
 			}
-			if apiErr.StatusCode != http.StatusTooManyRequests || apiErr.Code != tc.code {
-				t.Errorf("APIError = %+v, want 429 code %q", apiErr, tc.code)
+			if apiErr.StatusCode != tc.status || apiErr.Code != tc.code {
+				t.Errorf("APIError = %+v, want %d code %q", apiErr, tc.status, tc.code)
 			}
 			if apiErr.Type != tc.typ || apiErr.Param != tc.param {
 				t.Errorf("APIError type/param = %q/%q, want %q/%q", apiErr.Type, apiErr.Param, tc.typ, tc.param)
@@ -508,17 +393,141 @@ func TestRealtimeRefusedUpgradeDecodesAPIError(t *testing.T) {
 			if strings.Contains(err.Error(), "sensitive") {
 				t.Error("provider message text must not be retained")
 			}
+			if err := stream.FeedText(context.Background(), "more"); err == nil {
+				t.Error("FeedText after provider error must fail")
+			}
+			if c.requestCount() != 1 {
+				t.Errorf("requests = %d, want 1", c.requestCount())
+			}
 		})
 	}
 }
 
-func TestRealtimeCloseContextDeadline(t *testing.T) {
-	script := func(t *testing.T, conn *websocket.Conn, c *ttsCapture) {
-		t.Helper()
-		if !collectTextFrames(t, conn, c) {
-			return
+func TestRealtimeOddByteBodyIsProtocolError(t *testing.T) {
+	script := func(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture) {
+		w.Header().Set("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16")
+		body := append(int16SamplesBytes(sineInt16(480, 440)), 7) // odd total length
+		writeAudio(w, body)
+	}
+	a, _ := newRealtimeServer(t, script)
+	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
+	if err != nil {
+		t.Fatalf("Speak: %v", err)
+	}
+	_ = stream.FeedText(context.Background(), "hi")
+	drained := drainAudio(stream)
+	err = stream.Close(context.Background())
+	<-drained
+	var pe *ProtocolError
+	if !errors.As(err, &pe) {
+		t.Errorf("Close = %v, want ProtocolError", err)
+	}
+}
+
+// oddChunkReader returns at most chunk bytes per Read, splitting PCM16 samples across
+// reads.
+type oddChunkReader struct {
+	data  []byte
+	chunk int
+}
+
+func (r *oddChunkReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := r.chunk
+	if n > len(r.data) {
+		n = len(r.data)
+	}
+	if n > len(p) {
+		n = len(p)
+	}
+	copy(p, r.data[:n])
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestRealtimeStreamBodyReassemblesSampleAcrossReads(t *testing.T) {
+	audio := int16SamplesBytes(sineInt16(480, 440))
+	s := &realtimeStream{
+		ctx:   context.Background(),
+		audio: make(chan domain.AudioChunk, audioBufferSize),
+		res:   newResampler(),
+		fr:    &framer{},
+	}
+	var frames []byte
+	got := make(chan struct{})
+	go func() {
+		for chunk := range s.audio {
+			frames = append(frames, chunk.Data...)
 		}
-		<-conn.CloseRead(context.Background()).Done()
+		close(got)
+	}()
+	r := &oddChunkReader{data: audio, chunk: 3}
+	if err := s.streamBody(r); err != nil {
+		t.Fatalf("streamBody: %v", err)
+	}
+	s.finalFlush()
+	close(s.audio)
+	<-got
+	if len(frames) == 0 || len(frames)%domain.FrameBytes != 0 {
+		t.Fatalf("frames = %d bytes, want a positive multiple of %d", len(frames), domain.FrameBytes)
+	}
+	samples, err := decodeInt16LE(audio)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	ref := newResampler()
+	want := int16LE(append(ref.feed(samples), ref.finish()...))
+	// The final zero-padded residual frame is part of the stream; compare the sample bytes.
+	if !bytes.Equal(frames[:len(want)], want) {
+		t.Fatal("odd-chunk reassembly changed the converted audio")
+	}
+}
+
+func TestRealtimeSpeakPerformsNoNetworkIO(t *testing.T) {
+	a, c := newRealtimeServer(t, defaultScript)
+	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
+	if err != nil {
+		t.Fatalf("Speak: %v", err)
+	}
+	if c.requestCount() != 0 {
+		t.Fatalf("Speak issued %d requests, want none before Close", c.requestCount())
+	}
+	drained := drainAudio(stream)
+	if err := stream.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	<-drained
+	if c.requestCount() != 1 {
+		t.Errorf("requests = %d, want 1 after Close", c.requestCount())
+	}
+}
+
+func TestRealtimeConnectFailureSurfacesAtClose(t *testing.T) {
+	a, err := New(Config{
+		APIKey:     "k",
+		BaseURL:    "http://127.0.0.1:1", // unroutable loopback port
+		HTTPClient: newDefaultHTTPClient(),
+		Logger:     testLogger(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
+	if err != nil {
+		t.Fatalf("Speak: %v (Speak performs no I/O)", err)
+	}
+	drained := drainAudio(stream)
+	if err := stream.Close(context.Background()); err == nil {
+		t.Error("Close must surface the connection failure")
+	}
+	<-drained
+}
+
+func TestRealtimeCloseContextDeadline(t *testing.T) {
+	script := func(t *testing.T, w http.ResponseWriter, r *http.Request, c *ttsCapture) {
+		<-r.Context().Done()
 	}
 	a, _ := newRealtimeServer(t, script)
 	stream, err := a.Speak(context.Background(), ports.SpeakOptions{})
