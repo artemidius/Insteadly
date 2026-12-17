@@ -22,6 +22,7 @@ import (
 	"github.com/artemidius/insteadly/internal/adapters/stub"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/telnyx"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/twilio"
+	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	ttsmistral "github.com/artemidius/insteadly/internal/adapters/tts/mistral"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -139,7 +140,7 @@ func buildSTT(c config.STT, mistral config.Mistral, log *slog.Logger) (ports.Spe
 	}
 }
 
-func buildTTS(c config.TTS, mistral config.Mistral, log *slog.Logger) (ports.TextToSpeech, error) {
+func buildTTS(c config.TTS, mistral config.Mistral, giggy config.Giggy, log *slog.Logger) (ports.TextToSpeech, error) {
 	switch c.Provider {
 	case "stub":
 		return stub.NewTTS(), nil
@@ -150,6 +151,17 @@ func buildTTS(c config.TTS, mistral config.Mistral, log *slog.Logger) (ports.Tex
 			Model:        mistral.TTS.Model,
 			DefaultVoice: mistral.TTS.DefaultVoice,
 			Mode:         mistral.TTS.Mode,
+			Logger:       log,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return adapter, nil
+	case "giggy":
+		adapter, err := ttsgiggy.New(ttsgiggy.Config{
+			APIKey:       giggy.APIKey,
+			BaseURL:      giggy.BaseURL,
+			DefaultVoice: giggy.TTS.DefaultVoice,
 			Logger:       log,
 		})
 		if err != nil {

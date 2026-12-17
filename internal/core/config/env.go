@@ -158,6 +158,13 @@ var registry = map[string]setter{
 	"INSTEADLY_MISTRAL_DIALOGUE_MODEL": {
 		apply: strSetter(func(c *Config, v string) { c.Mistral.Dialogue.Model = v }),
 	},
+	"INSTEADLY_GIGGY_API_KEY": {apply: strSetter(func(c *Config, v string) { c.Giggy.APIKey = v }), secret: true},
+	"INSTEADLY_GIGGY_API_BASE_URL": {
+		apply: strSetter(func(c *Config, v string) { c.Giggy.BaseURL = v }),
+	},
+	"INSTEADLY_GIGGY_TTS_VOICE": {
+		apply: strSetter(func(c *Config, v string) { c.Giggy.TTS.DefaultVoice = v }),
+	},
 }
 
 func strSetter(fn func(*Config, string)) func(*Config, string) error {
@@ -229,6 +236,10 @@ func defaults() Config {
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
 		},
+		Giggy: Giggy{
+			BaseURL: "https://api.giggy.ai",
+			TTS:     GiggyTTS{DefaultVoice: "93d2b122-9dc4-53a6-8ad9-44ebd14e229d"},
+		},
 		Mistral: Mistral{
 			BaseURL: "https://api.mistral.ai",
 			STT: MistralSTT{
@@ -268,6 +279,7 @@ func load(path string, environ []string) (Config, error) {
 	// webhook URLs into "https://host//webhooks/...". Normalize once, before validation.
 	c.HTTP.PublicURL = strings.TrimRight(c.HTTP.PublicURL, "/")
 	c.Mistral.BaseURL = strings.TrimRight(strings.TrimSpace(c.Mistral.BaseURL), "/")
+	c.Giggy.BaseURL = strings.TrimRight(strings.TrimSpace(c.Giggy.BaseURL), "/")
 	c.OpenAI.BaseURL = strings.TrimRight(strings.TrimSpace(c.OpenAI.BaseURL), "/")
 	// Secret-safe normalization: trim every new C6/C7 string before validation. Values
 	// are never logged or echoed in errors.

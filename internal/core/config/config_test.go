@@ -166,6 +166,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		telnyxKey     = "KEY_super_secret_telnyx"
 		openAIKey     = "sk-super-secret-openai"
 		notifyURL     = "https://hooks.example.test/super-secret-path"
+		giggyKey      = "giggy_super_secret_key"
 	)
 	cfg, err := load("", []string{
 		"INSTEADLY_TWILIO_ACCOUNT_SID=" + sid,
@@ -179,6 +180,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"INSTEADLY_OPENAI_API_KEY=" + openAIKey,
 		"INSTEADLY_NOTIFY_PROVIDER=webhook",
 		"INSTEADLY_NOTIFY_WEBHOOK_URL=" + notifyURL,
+		"INSTEADLY_GIGGY_API_KEY=" + giggyKey,
 	})
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -194,6 +196,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"mistral.api_base_url", "mistral.stt.realtime_model", "mistral.stt.batch_model",
 		"mistral.stt.streaming_delay_ms", "mistral.tts.model", "mistral.tts.voice",
 		"mistral.tts.mode", "mistral.dialogue.model",
+		"giggy.api_base_url", "giggy.tts.voice", "giggy.api_key",
 		"postgres.dsn", "scheduler.enabled", "scheduler.tick", "scheduler.max_attempts",
 		"scheduler.max_concurrent", "scheduler.lease", "scheduler.busy_backoff",
 		"scheduler.no_answer_backoff", "scheduler.error_backoff", "scheduler.windows",
@@ -223,14 +226,14 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 				t.Errorf("summary key %q looks secret but is not redacted: %v", k, v)
 			}
 		}
-		for _, secret := range []string{sid, token, key, dsn, apiKey, stripeKey, stripeWebhook, telnyxKey, openAIKey, notifyURL, "super-secret-dsn-password"} {
+		for _, secret := range []string{sid, token, key, dsn, apiKey, stripeKey, stripeWebhook, telnyxKey, openAIKey, notifyURL, giggyKey, "super-secret-dsn-password"} {
 			if strings.Contains(str, secret) {
 				t.Errorf("summary key %q leaks a secret value", k)
 			}
 		}
 	}
 
-	for _, key := range []string{"postgres.dsn", "stripe.secret_key", "stripe.webhook_secret", "telnyx.api_key", "openai.api_key", "notify.webhook.url"} {
+	for _, key := range []string{"postgres.dsn", "stripe.secret_key", "stripe.webhook_secret", "telnyx.api_key", "openai.api_key", "notify.webhook.url", "giggy.api_key"} {
 		if got := summary[key]; got != "<redacted>" {
 			t.Errorf("%s = %v, want <redacted>", key, got)
 		}
@@ -817,6 +820,167 @@ func TestStripeValidationErrorsNeverLeakSecrets(t *testing.T) {
 	for _, secret := range []string{"sk_test_123", "whsec_test_123"} {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("error leaks %q: %v", secret, err)
+		}
+	}
+}
+
+func TestGiggyDefaults(t *testing.T) {
+	cfg, err := load("", nil)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	g := cfg.Giggy
+	if g.BaseURL != "https://api.giggy.ai" {
+		t.Errorf("base_url = %q", g.BaseURL)
+	}
+	if g.TTS.DefaultVoice != "93d2b122-9dc4-53a6-8ad9-44ebd14e229d" {
+		t.Errorf("tts voice = %q", g.TTS.DefaultVoice)
+	}
+	if g.APIKey != "" {
+		t.Error("api key must default empty")
+	}
+}
+
+func TestGiggyEnvOverrides(t *testing.T) {
+	cfg, err := load("", []string{
+		"INSTEADLY_GIGGY_API_KEY=test-key",
+		"INSTEADLY_GIGGY_API_BASE_URL=https://api.example.test/",
+		"INSTEADLY_GIGGY_TTS_VOICE=voice_999",
+	})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	g := cfg.Giggy
+	if g.APIKey != "test-key" {
+		t.Errorf("api key not applied")
+	}
+	if g.BaseURL != "https://api.example.test" {
+		t.Errorf("base_url = %q (want trailing slash trimmed)", g.BaseURL)
+	}
+	if g.TTS.DefaultVoice != "voice_999" {
+		t.Errorf("tts voice = %q", g.TTS.DefaultVoice)
+	}
+}
+
+func TestGiggyTTSProviderSelectableButSTTNot(t *testing.T) {
+	cfg, err := load("", []string{
+		"INSTEADLY_TTS_PROVIDER=giggy",
+		"INSTEADLY_GIGGY_API_KEY=test-key",
+	})
+	if err != nil {
+		t.Fatalf("tts.provider=giggy rejected: %v", err)
+	}
+	if cfg.TTS.Provider != "giggy" {
+		t.Errorf("tts.provider = %q, want giggy", cfg.TTS.Provider)
+	}
+	_, err = load("", []string{"INSTEADLY_STT_PROVIDER=giggy"})
+	if err == nil || !strings.Contains(err.Error(), "stt.provider") {
+		t.Fatalf("stt.provider=giggy err = %v, want stt.provider error", err)
+	}
+}
+
+func TestGiggyAPIKeyRequiredOnlyForGiggyTTS(t *testing.T) {
+	if _, err := load("", []string{"INSTEADLY_TTS_PROVIDER=giggy"}); err == nil ||
+		!strings.Contains(err.Error(), "giggy.api_key") {
+		t.Fatalf("err = %v, want giggy.api_key error", err)
+	}
+	if _, err := load("", []string{
+		"INSTEADLY_TTS_PROVIDER=giggy",
+		"INSTEADLY_GIGGY_API_KEY=test-key",
+	}); err != nil {
+		t.Fatalf("giggy tts with key rejected: %v", err)
+	}
+	if _, err := load("", nil); err != nil {
+		t.Fatalf("all-stub without giggy key rejected: %v", err)
+	}
+	if _, err := load("", []string{
+		"INSTEADLY_TTS_PROVIDER=mistral",
+		"INSTEADLY_MISTRAL_API_KEY=test-key",
+	}); err != nil {
+		t.Fatalf("mistral tts without giggy key rejected: %v", err)
+	}
+}
+
+func TestUnprefixedGiggyKeyIgnored(t *testing.T) {
+	cfg, err := load("", []string{
+		"GIGGY_API_KEY=unprefixed",
+		"INSTEADLY_TTS_PROVIDER=giggy",
+	})
+	if err == nil {
+		t.Fatal("expected missing-key error: unprefixed key must not satisfy app config")
+	} else if !strings.Contains(err.Error(), "giggy.api_key") {
+		t.Fatalf("err = %v, want giggy.api_key error", err)
+	}
+	if cfg.Giggy.APIKey != "" {
+		t.Error("unprefixed GIGGY_API_KEY must not be read into app config")
+	}
+}
+
+func TestGiggyBaseURLValidation(t *testing.T) {
+	valid := []string{
+		"https://api.giggy.ai",
+		"https://api.giggy.ai/",
+		"https://example.test:8443",
+	}
+	for _, raw := range valid {
+		t.Run("valid "+raw, func(t *testing.T) {
+			if _, err := load("", []string{"INSTEADLY_GIGGY_API_BASE_URL=" + raw}); err != nil {
+				t.Fatalf("load(%q): %v", raw, err)
+			}
+		})
+	}
+	invalid := []string{
+		"http://api.giggy.ai", "https://", "https://api.giggy.ai/v1",
+		"https://user:pass@api.giggy.ai", "https://api.giggy.ai?x=1",
+		"https://api.giggy.ai#frag", "",
+	}
+	for _, raw := range invalid {
+		t.Run("invalid "+raw, func(t *testing.T) {
+			_, err := load("", []string{"INSTEADLY_GIGGY_API_BASE_URL=" + raw})
+			if err == nil || !strings.Contains(err.Error(), "giggy.api_base_url") {
+				t.Fatalf("load(%q) err = %v, want base_url error", raw, err)
+			}
+		})
+	}
+}
+
+func TestGiggyVoiceValidation(t *testing.T) {
+	cases := map[string]string{
+		"voice empty": "INSTEADLY_GIGGY_TTS_VOICE=",
+		"voice space": "INSTEADLY_GIGGY_TTS_VOICE= voice_1 ",
+	}
+	for name, kv := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := load("", []string{kv})
+			if err == nil || !strings.Contains(err.Error(), "giggy.tts.voice") {
+				t.Fatalf("load(%q) err = %v, want giggy.tts.voice error", kv, err)
+			}
+		})
+	}
+}
+
+func TestGiggySummaryRedactsKeyAndExposesVoice(t *testing.T) {
+	cfg, err := load("", []string{
+		"INSTEADLY_TTS_PROVIDER=giggy",
+		"INSTEADLY_GIGGY_API_KEY=super-secret-giggy",
+		"INSTEADLY_GIGGY_TTS_VOICE=voice_123",
+	})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	summary := cfg.Summary()
+	if summary["giggy.api_key"] != "<redacted>" {
+		t.Errorf("giggy.api_key = %v, want <redacted>", summary["giggy.api_key"])
+	}
+	if summary["giggy.tts.voice"] != "voice_123" {
+		t.Errorf("giggy.tts.voice = %v, want voice_123", summary["giggy.tts.voice"])
+	}
+	if summary["giggy.api_base_url"] != "https://api.giggy.ai" {
+		t.Errorf("giggy.api_base_url = %v", summary["giggy.api_base_url"])
+	}
+	for k, v := range summary {
+		if s, ok := v.(string); ok && strings.Contains(s, "super-secret-giggy") {
+			t.Errorf("summary key %q leaks the giggy key", k)
 		}
 	}
 }
