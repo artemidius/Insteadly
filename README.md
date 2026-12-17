@@ -27,8 +27,9 @@ Call Control + Media Streams adapter (see [docs/telnyx.md](docs/telnyx.md)); sel
 `INSTEADLY_{STT,TTS}_PROVIDER=mistral` and
 `INSTEADLY_DIALOGUE_PROVIDER={mistral,openai}` activates the real Mistral speech adapters
 and the selected dialogue provider (see [docs/mistral.md](docs/mistral.md) and
-[docs/openai.md](docs/openai.md)). Selecting `INSTEADLY_TTS_PROVIDER=giggy` activates the
-Giggy streaming TTS adapter (see [docs/giggy.md](docs/giggy.md)); Giggy STT is not wired yet.
+[docs/openai.md](docs/openai.md)). Selecting `INSTEADLY_TTS_PROVIDER=giggy` or
+`INSTEADLY_STT_PROVIDER=giggy` activates the Giggy streaming TTS or live/batch STT adapter
+(see [docs/giggy.md](docs/giggy.md)).
 
 C4's conversation engine is proven credential-free against loopback fake Mistral servers and
 scripted fake telephony, and the full C4 unit/race suite is green, plus a real-Mistral
@@ -151,7 +152,7 @@ ignored.
 | `INSTEADLY_TELNYX_FROM_NUMBER` | — | caller ID, E.164; required when `telnyx` |
 | `INSTEADLY_TELNYX_RING_TIMEOUT_SECONDS` | `0` | `timeout_secs` (0 = Telnyx default 30 s, else 5..600) |
 | `INSTEADLY_TELNYX_WEBHOOK_PUBLIC_KEY` | — | optional Ed25519 public key (base64 or PEM) for webhook/WebSocket signature checks; signed requests fail closed without it |
-| `INSTEADLY_STT_PROVIDER` | `stub` | `stub`, `mistral` |
+| `INSTEADLY_STT_PROVIDER` | `stub` | `stub`, `mistral`, `giggy` |
 | `INSTEADLY_TTS_PROVIDER` | `stub` | `stub`, `mistral`, `giggy` |
 | `INSTEADLY_DIALOGUE_PROVIDER` | `stub` | `stub`, `mistral`, `openai` |
 | `INSTEADLY_OPENAI_API_KEY` | — | **secret**; required only when `dialogue.provider=openai` |
@@ -191,7 +192,7 @@ ignored.
 | `INSTEADLY_MISTRAL_TTS_VOICE` | `voice_447` | |
 | `INSTEADLY_MISTRAL_TTS_MODE` | `realtime` | `realtime`, `offline` |
 | `INSTEADLY_MISTRAL_DIALOGUE_MODEL` | `mistral-small-2603` | |
-| `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required only when `tts.provider=giggy` |
+| `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required when `tts.provider=giggy` or `stt.provider=giggy` |
 | `INSTEADLY_GIGGY_API_BASE_URL` | `https://api.giggy.ai` | absolute **https** origin |
 | `INSTEADLY_GIGGY_TTS_VOICE` | `93d2b122-9dc4-53a6-8ad9-44ebd14e229d` | Giggy voice UUID |
 | `INSTEADLY_NOTIFY_PROVIDER` | `off` | `off` (no notifier/worker), `log`, `webhook` |
@@ -213,7 +214,7 @@ Configuring a provider whose adapter does not exist yet fails fast with a clear
 
 Mistral setup, the exact protocols, the 24→16 kHz audio conversion, the tool/outcome
 contract, and the live-test recipe are described in [docs/mistral.md](docs/mistral.md).
-Giggy streaming TTS setup, the text-input WebSocket protocol, and its int16 24→16 kHz
+Giggy TTS and STT setup, their WebSocket/batch protocols, and the TTS int16 24→16 kHz
 conversion are described in [docs/giggy.md](docs/giggy.md).
 
 ## Development

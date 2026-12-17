@@ -1,4 +1,4 @@
-# Giggy adapter — Stage 1 (TTS)
+# Giggy adapters — TTS (stage 1) and STT (stage 2)
 
 Stage 1 adds a text-to-speech adapter for Giggy's streaming text-input WebSocket. It
 implements the unchanged `ports.TextToSpeech` / `ports.SpeechStream` ports and produces the
@@ -7,12 +7,14 @@ wire format crosses a port boundary.
 
 ```
 internal/adapters/tts/giggy/   streaming synthesis, int16 24→16 kHz conversion
+internal/adapters/stt/giggy/   live WebSocket transcription + batch raw-WAV, WAV wrapping
 ```
 
-Giggy STT (realtime and batch) arrives in Stage 2 and is not wired in this stage:
-`INSTEADLY_STT_PROVIDER=giggy` still fails validation. Giggy's REST `mode=streaming` and
-batch/fast synthesis paths are deliberately out of scope here because no port operation maps
-to them.
+Stage 2 adds the matching speech-to-text adapter behind the unchanged
+`ports.SpeechToText` / `ports.TranscriptionStream` ports. It is selected with
+`INSTEADLY_STT_PROVIDER=giggy`; no STT-specific env var is required. Giggy's REST
+`mode=streaming` and batch/fast synthesis paths are deliberately out of scope for TTS because
+no port operation maps to them.
 
 ## Configuration
 
@@ -27,13 +29,14 @@ export INSTEADLY_GIGGY_API_KEY="$GIGGY_API_KEY"
 
 | Variable | Default | Notes |
 |---|---|---|
-| `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required only when `tts.provider=giggy` |
+| `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required when `tts.provider=giggy` or `stt.provider=giggy` |
 | `INSTEADLY_GIGGY_API_BASE_URL` | `https://api.giggy.ai` | absolute **https** origin, no path/query/fragment |
 | `INSTEADLY_GIGGY_TTS_VOICE` | `93d2b122-9dc4-53a6-8ad9-44ebd14e229d` | Giggy voice UUID (the docs' public example voice) |
 
-Select the provider with `INSTEADLY_TTS_PROVIDER=giggy`. A per-call `SpeakOptions.Voice`
-overrides the configured default voice; the voice is not format-validated in config (a bad id
-surfaces as a provider error at open, exactly like the Mistral adapter).
+Select the TTS provider with `INSTEADLY_TTS_PROVIDER=giggy` and the STT provider with
+`INSTEADLY_STT_PROVIDER=giggy`; both reuse the key and base URL above. A per-call
+`SpeakOptions.Voice` overrides the configured default voice; the voice is not format-validated
+in config (a bad id surfaces as a provider error at open, exactly like the Mistral adapter).
 
 ## Endpoint and authentication
 
@@ -44,6 +47,8 @@ OpenAI/Vapi compatibility endpoints). The key never appears in a URL.
 | Capability | Endpoint |
 |---|---|
 | Streaming TTS | `wss://api.giggy.ai/v1/text-to-speech/{voice_id}/stream-input?output_format=pcm_24000&inactivity_timeout=180` |
+| Live STT | `wss://api.giggy.ai/v1/audio/transcriptions` |
+| Batch STT | `POST /v1/audio/transcriptions?mode=batch` → `GET /v1/generations/{uuid}` → signed `result.url` |
 
 `inactivity_timeout=180` is the documented maximum and a fixed constant. The provider default
 of 20 s would drop a live call during a user pause or hold. `New` validates the configuration
@@ -110,16 +115,93 @@ No automatic retries, reconnects, or fallbacks: a dial or synthesis failure surf
 error. `APIError.Temporary()` (429/5xx) and `RetryDelay()` remain classification only for a
 future core retry policy.
 
+## STT (stage 2)
+
+`internal/adapters/stt/giggy` implements the unchanged `ports.SpeechToText` /
+`ports.TranscriptionStream`. `New` validates the configuration and performs no network I/O.
+`Hints` are ignored on both paths (Giggy's live `start` accepts no hints field and rejects
+unknown fields). `BatchOptions.Timestamps` and `BatchOptions.Diarization` are accepted and
+ignored, and `domain.Transcript.Segments` is always non-nil and empty: Giggy has no
+segments, word timestamps, speaker labels, or confidence. Empty batch `text` is a valid
+transcript meaning no speech.
+
+Giggy's language allowlist has 27 codes: `ar yue zh cs nl en fil fr de el hi hu id it ja ko
+ms fa pl pt ro ru es sv th tr vi`. The adapter matches the lowercased primary BCP-47 subtag
+against that list (so `yue` and `fil` work where a generic two-letter rule would fail);
+unknown codes are rejected before any dial or request. Empty means autodetect.
+
+### Live WebSocket
+
+1. Dial `wss://api.giggy.ai/v1/audio/transcriptions` with the `xi-api-key` upgrade header and
+   send:
+   ```json
+   {"type":"start","format":"raw","encoding":"LINEAR16","sampleRateHz":16000,"interimResults":true,"language":"de","options":{"endpointing":"external"}}
+   ```
+   (`language` is present only when set). `endpointing=external` keeps turn control in the
+   core.
+2. Read `generation_created` (the admitted UUID is `generation_uuid` or
+   `generation.generation_uuid`) and then `ready` (`generation_uuid`, `attempt`,
+   `sampleRateHz=16000`). A different order or mismatch is a `ProtocolError`.
+3. Send headerless binary mono LINEAR16 16 kHz frames: the raw canonical `chunk.Data`, with
+   no base64 and no resampling.
+4. On `Close`, the writer drains queued audio and sends `{"type":"stop"}` exactly once.
+5. Reader state machine:
+   - `transcription`: require the admitted `generation_uuid`, `attempt` equal to `ready`'s
+     attempt, an integer `sequence` strictly greater than the previous one, and
+     `replace=true`; the cumulative text is `alternatives[0].transcript`. Non-final events
+     emit cumulative `{Final:false}` previews (they replace, never append).
+   - `input_complete` marks input complete and is required before any final.
+   - A final (`transcription` with `is_final:true`, or a terminal `final` event) is published
+     only after `input_complete`; the adapter emits exactly one `{Final:true}` and closes its
+     side immediately. A final before `input_complete` is a `ProtocolError` and is never
+     published.
+   - `error` (code from `error.code`, else top-level `code`) and `credits_low` /
+     `credits_exhausted` become a `ProtocolError`; provider message text is not retained.
+   - A close or read error without `input_complete` + final is
+     `ProtocolError{"final transcript missing"}`; unknown event types are logged and ignored.
+   - Closing unfinished live input cancels it; the adapter never reconnects or replays
+     ambiguous PCM. `Close` is bounded by its context and a final-drain limit.
+
+The exact event field names above were pinned to the locked Node reference client
+(`https://giggy.ai/examples/live-stt.zip`) and its protocol fences; no live Giggy traffic is
+part of Stage 2. Stage 3's gated live smoke confirms them against the production service.
+
+### Batch
+
+1. Read canonical PCM (≤ 64 MiB), reject empty or odd byte counts, and wrap it in the
+   44-byte RIFF/WAVE PCM16 mono 16 kHz header.
+2. `POST /v1/audio/transcriptions?mode=batch[&language=<code>]` with
+   `Content-Type: audio/wav` and `xi-api-key`. `mode=batch` is a fixed constant: the native
+   batch tier is cheaper and intended for post-call recordings; the multipart
+   OpenAI-compatible (Fast) shape is deliberately not used.
+3. Expect HTTP 202 with `generation.generation_uuid`; a non-202 is an `APIError`, and a
+   missing UUID is a `ProtocolError`.
+4. Poll `GET /v1/generations/{uuid}` with `xi-api-key`: the first poll is immediate, later
+   polls back off, `Retry-After` is honored on 429, and the loop is bounded by `ctx`. A
+   `failed` generation returns its `error_code`; a timeout is never permission to resubmit.
+5. On `completed`, fetch `generation.result.url` **without** the API key (it is a signed
+   artifact URL) and map its `text` to `domain.Transcript{Text, Segments: []}`.
+
 ## Tests
 
-Default tests use a loopback `httptest` WebSocket server; there is **no** real Giggy traffic
-and no `.env` read. They cover path/query/auth, settings on the first message (including the
+TTS tests use a loopback `httptest` WebSocket server; there is **no** real Giggy traffic and
+no `.env` read. They cover path/query/auth, settings on the first message (including the
 empty-input edge), full text→audio flow, split-delta equivalence, int16 (not float32) decoding,
 missing `isFinal`, provider/audio errors, `FeedText` validation, non-flushing `Abort`, dial
 failure, and the close/abort/feed race under `-race`.
 
+STT tests also use loopback `httptest` WebSocket and HTTP servers, with no real Giggy traffic
+and no `.env` read. They cover dial path/query/auth (`xi-api-key`, never `Authorization`),
+the `start` shape and optional language, handshake ordering, binary headerless frames,
+the `stop`-after-drain sequence, cumulative previews, the `input_complete` gate with exactly
+one final, UUID/attempt/sequence fences, provider and credit errors, close without a final,
+`Feed` validation and drop-oldest backpressure, the close/feed race under `-race`, dial
+failure (no fallback), raw-WAV batch requests with 202 → poll → `result.url` and a key-less
+artifact fetch, failed/backoff polling, malformed-input rejection, the language allowlist, and
+the 44-byte WAV header.
+
 ## Live smoke (later stage)
 
-No live Giggy smoke is part of Stage 1. The gated live smoke, including confirmation of the
-settings message shape and `isFinal`/close-code behaviour, is Stage 3 and requires explicit
-approval.
+No live Giggy smoke is part of Stage 1 or Stage 2. The gated live smoke, including
+confirmation of the TTS settings/`isFinal` behaviour and the STT event names, batch flow, and
+`input_complete`/final ordering, is Stage 3 and requires explicit approval.

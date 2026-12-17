@@ -83,7 +83,7 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("telephony: %w", err)
 	}
-	stt, err := buildSTT(cfg.STT, cfg.Mistral, log)
+	stt, err := buildSTT(cfg.STT, cfg.Mistral, cfg.Giggy, log)
 	if err != nil {
 		return nil, fmt.Errorf("stt: %w", err)
 	}
