@@ -16,3 +16,19 @@ var (
 	// ErrNotImplemented marks a provider that is configured but not wired yet.
 	ErrNotImplemented = errors.New("not implemented")
 )
+
+// Identity, legal and account sentinels. Adapters wrap these so core code can map
+// provider and storage failures onto stable HTTP codes without exposing details.
+var (
+	ErrIdentityTokenInvalid        = errors.New("identity token invalid")
+	ErrIdentityTokenReused         = errors.New("identity token reused")
+	ErrIdentityProviderUnavailable = errors.New("identity provider unavailable")
+	ErrIdentityIncomplete          = errors.New("identity incomplete")
+	ErrLegalUnavailable            = errors.New("legal documents unavailable")
+	ErrConsentRequired             = errors.New("consent required")
+	ErrAccountConflict             = errors.New("account conflict")
+	ErrIdentityMismatch            = errors.New("identity mismatch")
+	ErrReauthRequired              = errors.New("reauthentication required")
+	ErrAccountDeletionPending      = errors.New("account deletion pending")
+	ErrPhoneVerificationRequired   = errors.New("phone verification required")
+)

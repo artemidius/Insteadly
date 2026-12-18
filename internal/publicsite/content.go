@@ -96,6 +96,9 @@ type Content struct {
 	Identity      LegalIdentity
 	Crawler       CrawlerPolicy
 	Messages      map[string]map[string]string // locale -> key -> text
+	// RequiredLegal maps a locale to the ordered legal page IDs that must be
+	// accepted before account creation. Page content remains the single source.
+	RequiredLegal map[string][]string
 
 	localeByCode map[string]Locale
 }
@@ -146,10 +149,11 @@ func readJSON(fsys fs.FS, name string, dst any) error {
 // and future authoring tools can validate the same content the binary embeds.
 func Load(fsys fs.FS) (*Content, error) {
 	c := &Content{
-		Pages:        make(map[string]map[string]*Page),
-		Indexable:    make(map[string]bool),
-		Messages:     make(map[string]map[string]string),
-		localeByCode: make(map[string]Locale),
+		Pages:         make(map[string]map[string]*Page),
+		Indexable:     make(map[string]bool),
+		Messages:      make(map[string]map[string]string),
+		RequiredLegal: make(map[string][]string),
+		localeByCode:  make(map[string]Locale),
 	}
 
 	var localesFile struct {
@@ -255,6 +259,9 @@ func Load(fsys fs.FS) (*Content, error) {
 	if err := validateLocaleCompleteness(c); err != nil {
 		return nil, err
 	}
+	if err := loadRequiredLegal(c, fsys); err != nil {
+		return nil, err
+	}
 
 	var indexable struct {
 		Pages []string `json:"pages"`
@@ -276,6 +283,49 @@ func Load(fsys fs.FS) (*Content, error) {
 		c.Indexable[id] = true
 	}
 	return c, nil
+}
+
+// loadRequiredLegal validates the consent-required manifest. Required documents may
+// remain drafts: the fail-closed state has to be representable without inventing a
+// reviewed version. Every listed ID must be a known legal page in that locale.
+func loadRequiredLegal(c *Content, fsys fs.FS) error {
+	var manifest struct {
+		Schema  int                 `json:"schema"`
+		Locales map[string][]string `json:"locales"`
+	}
+	if err := readJSON(fsys, "content/consent-required.json", &manifest); err != nil {
+		return err
+	}
+	if manifest.Schema != 1 {
+		return fmt.Errorf("publicsite: consent-required: schema must be 1")
+	}
+	if len(manifest.Locales) == 0 {
+		return fmt.Errorf("publicsite: consent-required: at least one locale is required")
+	}
+	for locale, ids := range manifest.Locales {
+		if _, ok := c.localeByCode[locale]; !ok {
+			return fmt.Errorf("publicsite: consent-required: unknown locale %q", locale)
+		}
+		if len(ids) == 0 {
+			return fmt.Errorf("publicsite: consent-required: %s has no required documents", locale)
+		}
+		seen := make(map[string]struct{}, len(ids))
+		for _, id := range ids {
+			if _, dup := seen[id]; dup {
+				return fmt.Errorf("publicsite: consent-required: %s: duplicate document %q", locale, id)
+			}
+			seen[id] = struct{}{}
+			page := c.Pages[locale][id]
+			if page == nil {
+				return fmt.Errorf("publicsite: consent-required: %s: unknown legal page %q", locale, id)
+			}
+			if !page.Legal {
+				return fmt.Errorf("publicsite: consent-required: %s: %q is not a legal page", locale, id)
+			}
+		}
+		c.RequiredLegal[locale] = append([]string(nil), ids...)
+	}
+	return nil
 }
 
 func validateLocaleCompleteness(c *Content) error {

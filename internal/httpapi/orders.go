@@ -52,7 +52,7 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", `payment fields are server-assigned and must be empty`)
 		return
 	}
-	if a.authCookieMode() {
+	if a.serveUserAuthMode() {
 		user, ok := currentUser(r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
@@ -83,11 +83,11 @@ func (a *API) listOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, scoped := currentUser(r)
-	if a.authCookieMode() && !scoped {
+	if a.serveUserAuthMode() && !scoped {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
 		return
 	}
-	if a.authCookieMode() {
+	if a.serveUserAuthMode() {
 		owned := make([]domain.Order, 0, len(orders))
 		for _, order := range orders {
 			if order.UserID != "" && order.UserID == user.ID {

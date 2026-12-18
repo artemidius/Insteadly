@@ -64,3 +64,48 @@ func TestSessionJSONOmitsTokenHash(t *testing.T) {
 		t.Errorf("session JSON is missing expected fields: %s", data)
 	}
 }
+
+func TestUserJSONHidesIdentityInternalsAndShowsVerifiedFields(t *testing.T) {
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	u := User{
+		ID:              NewUserID(),
+		Email:           "user@example.test",
+		EmailVerified:   true,
+		PhoneNumber:     "+99900000000",
+		PhoneVerified:   true,
+		PhoneVerifiedAt: &at,
+		FirebaseUID:     "firebase-secret-uid",
+		PasswordHash:    "bcrypt-secret-hash",
+		AuthSource:      AuthSourceFirebase,
+		Status:          UserDeletionRequested,
+		CreatedAt:       at,
+		UpdatedAt:       at,
+	}
+	data, err := json.Marshal(u)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	raw := string(data)
+	for _, forbidden := range []string{
+		"firebase-secret-uid", "bcrypt-secret-hash", "firebase_uid", "password_hash",
+		"auth_source", `"status"`, "updated_at",
+	} {
+		if strings.Contains(raw, forbidden) {
+			t.Errorf("user JSON leaks %q: %s", forbidden, raw)
+		}
+	}
+	for _, want := range []string{`"email_verified":true`, `"phone_number":"+99900000000"`, `"phone_verified":true`} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("user JSON missing %q: %s", want, raw)
+		}
+	}
+
+	withoutPhone := User{ID: NewUserID(), Email: "user@example.test"}
+	data, err = json.Marshal(withoutPhone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "phone_number") {
+		t.Errorf("absent phone should be omitted: %s", data)
+	}
+}

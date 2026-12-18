@@ -34,9 +34,11 @@ type App struct {
 	STT       ports.SpeechToText
 	TTS       ports.TextToSpeech
 	Dialogue  ports.Dialogue
-	Payments  ports.Payments    // stub or stripe (C6)
-	Auth      *coreauth.Service // user accounts/sessions (C6)
-	Notify    ports.Notifier    // nil when notify.provider=off (the default)
+	Payments  ports.Payments            // stub or stripe (C6)
+	Auth      *coreauth.Service         // legacy cookie sessions; nil in firebase mode
+	Identity  *coreauth.FirebaseService // Firebase exchange/session/account service
+	Legal     ports.LegalDocumentSource // reviewed required legal versions
+	Notify    ports.Notifier            // nil when notify.provider=off (the default)
 	Log       *slog.Logger
 
 	// Agent is the stateless answered-call loop; Runner owns one call attempt.
@@ -83,7 +85,7 @@ func New(cfg config.Config) (*App, error) {
 	log := newLogger(cfg.Log)
 	hub := events.NewHub(events.DefaultBuffer)
 
-	storage, schedulerStore, authStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
+	storage, schedulerStore, authStore, identityStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
@@ -104,15 +106,10 @@ func New(cfg config.Config) (*App, error) {
 		return nil, fmt.Errorf("dialogue: %w", err)
 	}
 
-	hasher, err := buildPasswordHasher(cfg.Auth, log)
-	if err != nil {
-		return nil, fmt.Errorf("auth hasher: %w", err)
-	}
 	payments, err := buildPayments(cfg.Payments, cfg.HTTP.PublicURL, log)
 	if err != nil {
 		return nil, fmt.Errorf("payments: %w", err)
 	}
-	authService := coreauth.New(authStore, hasher, cfg.Auth.SessionTTL)
 
 	catalogueSource, err := catalogueembedded.New()
 	if err != nil {
@@ -121,6 +118,32 @@ func New(cfg config.Config) (*App, error) {
 	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource)
 	if err != nil {
 		return nil, fmt.Errorf("public site: %w", err)
+	}
+
+	var (
+		hasher       ports.PasswordHasher
+		authService  *coreauth.Service
+		firebaseAuth *coreauth.FirebaseService
+		identityProv ports.IdentityProvider
+	)
+	if cfg.Auth.Mode == "firebase" {
+		if err := validateFirebaseStartup(cfg, publicSite, identityStore); err != nil {
+			return nil, err
+		}
+		identityProv, err = buildIdentityProvider(context.Background(), cfg.Firebase)
+		if err != nil {
+			return nil, fmt.Errorf("identity provider: %w", err)
+		}
+		firebaseAuth = coreauth.NewFirebaseService(authStore, identityStore, identityProv, publicSite, cfg.Auth.SessionTTL)
+	} else {
+		if cfg.Environment == "production" {
+			return nil, fmt.Errorf("production requires auth.mode=firebase")
+		}
+		hasher, err = buildPasswordHasher(cfg.Auth, log)
+		if err != nil {
+			return nil, fmt.Errorf("auth hasher: %w", err)
+		}
+		authService = coreauth.New(authStore, hasher, cfg.Auth.SessionTTL)
 	}
 
 	notifier, err := buildNotifier(cfg.Notify, log)
@@ -201,6 +224,8 @@ func New(cfg config.Config) (*App, error) {
 		Dialogue:      dialogue,
 		Payments:      payments,
 		Auth:          authService,
+		Identity:      firebaseAuth,
+		Legal:         publicSite,
 		Notify:        notifier,
 		Log:           log,
 		Agent:         ag,
@@ -288,3 +313,47 @@ func (a *App) CloseStorage() error {
 
 // storageOpenTimeout bounds pool creation and migration during startup.
 const storageOpenTimeout = 30 * time.Second
+
+// validateFirebaseStartup enforces the fail-closed production gates that depend on
+// storage/content rather than only environment values. Development starts with an
+// explicit legal-unavailable state instead.
+func validateFirebaseStartup(cfg config.Config, site *publicsite.Site, store ports.IdentityStore) error {
+	locale := "en"
+	if site != nil {
+		locale = site.DefaultLocaleCode()
+	}
+	return validateFirebaseStartupWithLegal(cfg, site, locale, store)
+}
+
+func validateFirebaseStartupWithLegal(cfg config.Config, legal ports.LegalDocumentSource, locale string, store ports.IdentityStore) error {
+	if strings.TrimSpace(cfg.Auth.Mode) != "firebase" {
+		return fmt.Errorf("production requires auth.mode=firebase")
+	}
+	if strings.TrimSpace(cfg.Firebase.ProjectID) == "" ||
+		strings.TrimSpace(cfg.Firebase.APIKey) == "" ||
+		strings.TrimSpace(cfg.Firebase.AuthDomain) == "" ||
+		strings.TrimSpace(cfg.Firebase.AppID) == "" ||
+		len(cfg.Auth.Methods) == 0 {
+		return fmt.Errorf("firebase auth requires project id, api key, auth domain, app id and methods")
+	}
+	if cfg.Environment == "production" && strings.TrimSpace(cfg.Firebase.EmulatorHost) != "" {
+		return fmt.Errorf("firebase auth emulator is refused in production")
+	}
+	if cfg.Environment != "production" {
+		return nil
+	}
+	if legal == nil {
+		return fmt.Errorf("legal gate: required reviewed legal versions are unavailable")
+	}
+	if _, err := legal.RequiredLegalDocuments(context.Background(), locale); err != nil {
+		return fmt.Errorf("legal gate: required reviewed legal versions are unavailable")
+	}
+	count, err := store.CountLegacyPasswordUsers(context.Background())
+	if err != nil {
+		return fmt.Errorf("legacy password user check: %w", err)
+	}
+	if count > 0 {
+		return fmt.Errorf("auth gate: legacy password users remain; resolve them before enabling firebase mode")
+	}
+	return nil
+}

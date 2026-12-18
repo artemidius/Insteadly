@@ -83,7 +83,68 @@ export interface OrderCreateInput {
 export interface User {
   id: string
   email: string
+  email_verified: boolean
+  phone_number?: string
+  phone_verified: boolean
   created_at: string
+}
+
+export interface LegalDocumentVersion {
+  document_id: string
+  version: string
+  effective_date: string
+  title: string
+  path: string
+}
+
+export interface LegalAcceptance {
+  document_id: string
+  version: string
+  effective_date: string
+  locale: string
+  accepted_at: string
+}
+
+export interface ClientLocale {
+  code: string
+  dir: 'ltr' | 'rtl'
+  reviewed: boolean
+}
+
+export interface FirebaseClientConfig {
+  project_id: string
+  api_key: string
+  auth_domain: string
+  app_id: string
+  emulator_host: string | null
+}
+
+export interface PublicAuthConfig {
+  mode: 'off' | 'cookie' | 'firebase'
+  available: boolean
+  methods: string[]
+  firebase?: FirebaseClientConfig
+}
+
+export interface PublicClientConfig {
+  locales: ClientLocale[]
+  default_locale: string
+  auth: PublicAuthConfig
+  legal: {
+    ready: boolean
+    required: LegalDocumentVersion[]
+  }
+  analytics: {
+    provider: 'off' | 'ga4'
+    measurement_id: string
+  }
+}
+
+export interface ConsentsResponse {
+  ready: boolean
+  current: LegalDocumentVersion[]
+  accepted: LegalAcceptance[]
+  up_to_date: boolean
 }
 
 export interface CheckoutResponse {

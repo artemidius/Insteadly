@@ -1,0 +1,207 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { AuthProvider } from './AuthProvider'
+import { FirebaseSignUp } from './FirebaseSignUp'
+import { I18nProvider } from '../i18n'
+import { RouterProvider } from '../router'
+import { testUser } from '../test/fixtures'
+import type { PublicClientConfig } from '../types'
+
+const mocks = vi.hoisted(() => ({
+  initializeFirebase: vi.fn(),
+  signOutFirebase: vi.fn(),
+  signInEmailPassword: vi.fn(),
+  signInProvider: vi.fn(),
+  createEmailPassword: vi.fn(),
+  deleteCurrentFirebaseUser: vi.fn(),
+  freshFirebaseIDToken: vi.fn(),
+  currentFirebaseUser: vi.fn(),
+  createRecaptchaVerifier: vi.fn(),
+  sendPhoneLinkCode: vi.fn(),
+  confirmPhoneLinkCode: vi.fn(),
+  firebaseErrorMessage: vi.fn(() => 'Safe auth error'),
+  trackConsentEvent: vi.fn(),
+}))
+
+vi.mock('./firebase', () => ({
+  initializeFirebase: mocks.initializeFirebase,
+  signOutFirebase: mocks.signOutFirebase,
+  signInEmailPassword: mocks.signInEmailPassword,
+  signInProvider: mocks.signInProvider,
+  createEmailPassword: mocks.createEmailPassword,
+  deleteCurrentFirebaseUser: mocks.deleteCurrentFirebaseUser,
+  freshFirebaseIDToken: mocks.freshFirebaseIDToken,
+  currentFirebaseUser: mocks.currentFirebaseUser,
+  createRecaptchaVerifier: mocks.createRecaptchaVerifier,
+  sendPhoneLinkCode: mocks.sendPhoneLinkCode,
+  confirmPhoneLinkCode: mocks.confirmPhoneLinkCode,
+  firebaseErrorMessage: mocks.firebaseErrorMessage,
+}))
+vi.mock('../analytics', () => ({
+  trackConsentEvent: mocks.trackConsentEvent,
+  initializeConsentAnalytics: vi.fn(),
+}))
+
+const firebaseConfig: PublicClientConfig = {
+  locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
+  default_locale: 'en',
+  auth: {
+    mode: 'firebase',
+    available: true,
+    methods: ['password', 'google', 'apple'],
+    firebase: { project_id: 'demo', api_key: 'public-key', auth_domain: 'demo.test', app_id: 'app-id', emulator_host: null },
+  },
+  legal: {
+    ready: true,
+    required: [
+      { document_id: 'privacy', version: 'fixture-privacy-1', effective_date: '2026-12-18', title: 'Privacy', path: '/en/legal/privacy' },
+      { document_id: 'terms', version: 'fixture-terms-1', effective_date: '2026-12-18', title: 'Terms', path: '/en/legal/terms' },
+    ],
+  },
+  analytics: { provider: 'off', measurement_id: '' },
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function renderSignUp(config: PublicClientConfig, exchange: () => Response) {
+  window.history.replaceState({}, '', '/app/sign-up')
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString()
+    if (url.endsWith('/api/v1/public/client-config')) return json(config)
+    if (url.endsWith('/api/v1/auth/me')) {
+      return json({ error: { code: 'unauthorized', message: 'session required' } }, 401)
+    }
+    if (url.endsWith('/api/v1/auth/firebase/exchange')) return exchange()
+    return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(
+    <AuthProvider>
+      <RouterProvider>
+        <I18nProvider serverLocales={config.locales}>
+          <FirebaseSignUp />
+        </I18nProvider>
+      </RouterProvider>
+    </AuthProvider>,
+  )
+  return fetchMock
+}
+
+function checkRequired() {
+  for (const checkbox of screen.getAllByRole('checkbox')) fireEvent.click(checkbox)
+}
+
+beforeEach(() => {
+  mocks.createEmailPassword.mockResolvedValue({ uid: 'new-firebase-uid' })
+  mocks.signInProvider.mockResolvedValue({ uid: 'new-firebase-uid' })
+  mocks.freshFirebaseIDToken.mockResolvedValue('signup-id-token')
+  mocks.signOutFirebase.mockResolvedValue(undefined)
+  mocks.deleteCurrentFirebaseUser.mockResolvedValue(undefined)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+  window.history.replaceState({}, '', '/')
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
+
+describe('FirebaseSignUp', () => {
+  it('shows server legal documents and requires every checked box before continuing', async () => {
+    const fetchMock = renderSignUp(firebaseConfig, () => json({ user: testUser, created: true }))
+    await screen.findByRole('heading', { name: 'Create an account' })
+    expect(screen.getByRole('link', { name: 'Read Privacy' })).toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    expect(screen.getByRole('checkbox', { name: /Privacy, version fixture-privacy-1/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Terms, version fixture-terms-1/ })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Continue with Apple' })).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getAllByRole('checkbox')[0])
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/v1/auth/firebase/exchange'))).toBe(false)
+
+    fireEvent.click(screen.getAllByRole('checkbox')[1])
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeEnabled()
+  })
+
+  it('creates the account, sends accepted legal IDs, and fires signup_completed only for created:true', async () => {
+    const fetchMock = renderSignUp(firebaseConfig, () => json({ user: testUser, created: true }))
+    await screen.findByRole('heading', { name: 'Create an account' })
+    checkRequired()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'))
+    expect(mocks.createEmailPassword).toHaveBeenCalledWith('new@example.test', 'password123')
+    const exchangeCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/v1/auth/firebase/exchange'))
+    expect(JSON.parse(String((exchangeCall?.[1] as RequestInit).body))).toEqual({
+      id_token: 'signup-id-token',
+      accepted_legal: [
+        { document_id: 'privacy', version: 'fixture-privacy-1' },
+        { document_id: 'terms', version: 'fixture-terms-1' },
+      ],
+    })
+    expect(mocks.trackConsentEvent).toHaveBeenCalledWith('signup_completed', { locale: 'en', method: 'password' })
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain('signup-id-token')
+    expect(window.sessionStorage.length).toBe(0)
+    expect(window.location.href).not.toContain('signup-id-token')
+  })
+
+  it('does not fire signup_completed when the exchange reports an existing account', async () => {
+    renderSignUp(firebaseConfig, () => json({ user: testUser, created: false }))
+    await screen.findByRole('heading', { name: 'Create an account' })
+    checkRequired()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'existing@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'))
+    expect(mocks.trackConsentEvent).not.toHaveBeenCalled()
+  })
+
+  it('deletes a just-created email/password Firebase user on terminal exchange failure', async () => {
+    renderSignUp(firebaseConfig, () => {
+      return json({ error: { code: 'account_conflict', message: 'an account with this email already exists' } }, 409)
+    })
+    await screen.findByRole('heading', { name: 'Create an account' })
+    checkRequired()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'conflict@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('An account with this email already exists.')
+    expect(mocks.deleteCurrentFirebaseUser).toHaveBeenCalledTimes(1)
+    expect(mocks.signOutFirebase).toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/app/sign-up')
+  })
+
+  it('keeps the just-created identity for the consent step rather than deleting it', async () => {
+    mocks.freshFirebaseIDToken.mockResolvedValueOnce('consent-token').mockResolvedValueOnce('pending-token')
+    renderSignUp(firebaseConfig, () => {
+      return json({ error: { code: 'consent_required', message: 'current legal terms must be accepted' } }, 409)
+    })
+    await screen.findByRole('heading', { name: 'Create an account' })
+    checkRequired()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'consent@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/app/consent'))
+    expect(mocks.deleteCurrentFirebaseUser).not.toHaveBeenCalled()
+    expect(mocks.signOutFirebase).not.toHaveBeenCalled()
+    expect(window.location.href).not.toContain('pending-token')
+  })
+
+  it('blocks sign-up without reviewed legal versions', async () => {
+    const blocked = { ...firebaseConfig, legal: { ready: false, required: [] }, auth: { ...firebaseConfig.auth, available: false } }
+    renderSignUp(blocked, () => json({}))
+    expect(await screen.findByText('Reviewed legal terms are not available yet, so accounts cannot be created or used.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument()
+  })
+})

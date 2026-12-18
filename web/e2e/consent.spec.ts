@@ -66,7 +66,7 @@ test.describe('consent and analytics facade', () => {
       }
     })
     expect(result.allowedEvents.sort()).toEqual(
-      ['cta_clicked', 'language_changed', 'page_view', 'pricing_viewed'].sort(),
+      ['cta_clicked', 'language_changed', 'page_view', 'pricing_viewed', 'phone_verified', 'signup_completed'].sort(),
     )
     expect(result.unknown).toBeNull()
     expect(result.filtered).toEqual({

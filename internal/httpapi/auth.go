@@ -30,7 +30,7 @@ type userEnvelope struct {
 
 // register creates an account and opens a session. Available only in cookie mode.
 func (a *API) register(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAuthConfigured(w) {
+	if !a.requireLegacyPassword(w, r) {
 		return
 	}
 	var req credentialsRequest
@@ -57,7 +57,7 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 // login verifies credentials and opens a session. Unknown email and wrong password are
 // deliberately indistinguishable.
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAuthConfigured(w) {
+	if !a.requireLegacyPassword(w, r) {
 		return
 	}
 	var req credentialsRequest
@@ -82,7 +82,22 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAuthConfigured(w) {
 		return
 	}
-	if err := a.app.Auth.Logout(r.Context(), sessionToken(r, a.cookieName())); err != nil {
+	var err error
+	switch a.authMode() {
+	case "firebase":
+		if a.app.Identity == nil {
+			writeError(w, http.StatusNotImplemented, "not_implemented", "user auth is not configured")
+			return
+		}
+		err = a.app.Identity.Logout(r.Context(), sessionToken(r, a.cookieName()))
+	default:
+		if a.app.Auth == nil {
+			writeError(w, http.StatusNotImplemented, "not_implemented", "user auth is not configured")
+			return
+		}
+		err = a.app.Auth.Logout(r.Context(), sessionToken(r, a.cookieName()))
+	}
+	if err != nil {
 		a.writeAuthError(w, r, err)
 		return
 	}
@@ -104,42 +119,102 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 }
 
 // sessionAuth wraps user-facing order routes and /me/logout. In auth.mode=off it is a
-// passthrough, preserving the C5 unauthenticated API; in cookie mode it resolves the
-// cookie to a user and stores it in the request context.
+// passthrough, preserving the C5 unauthenticated API; cookie and firebase modes resolve
+// the opaque session cookie to a user and store it in the request context.
 func (a *API) sessionAuth(next http.HandlerFunc) http.HandlerFunc {
-	if !a.authCookieMode() {
-		return next
-	}
-	return func(w http.ResponseWriter, r *http.Request) {
-		if a.app.Auth == nil {
-			writeError(w, http.StatusNotImplemented, "not_implemented",
-				"user auth is disabled; set INSTEADLY_AUTH_MODE=cookie")
-			return
-		}
-		user, err := a.app.Auth.Authenticate(r.Context(), sessionToken(r, a.cookieName()))
-		if err != nil {
-			if errors.Is(err, coreauth.ErrUnauthenticated) {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
+	switch a.authMode() {
+	case "firebase":
+		return func(w http.ResponseWriter, r *http.Request) {
+			if a.app.Identity == nil {
+				writeError(w, http.StatusNotImplemented, "not_implemented", "user auth is not configured")
 				return
 			}
-			a.writeAuthError(w, r, err)
-			return
+			user, err := a.app.Identity.Authenticate(r.Context(), sessionToken(r, a.cookieName()))
+			if err != nil {
+				a.writeSessionAuthError(w, r, err)
+				return
+			}
+			next(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))
+	case "cookie":
+		return func(w http.ResponseWriter, r *http.Request) {
+			if a.app.Auth == nil {
+				writeError(w, http.StatusNotImplemented, "not_implemented", "user auth is not configured")
+				return
+			}
+			user, err := a.app.Auth.Authenticate(r.Context(), sessionToken(r, a.cookieName()))
+			if err != nil {
+				a.writeSessionAuthError(w, r, err)
+				return
+			}
+			next(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))
+		}
+	default:
+		return next
 	}
 }
 
-// requireAuthConfigured rejects user-auth routes when cookie auth is off.
-func (a *API) requireAuthConfigured(w http.ResponseWriter) bool {
-	if a.authCookieMode() && a.app.Auth != nil {
-		return true
+// writeSessionAuthError maps a missing/invalid app session to 401 without exposing
+// whether an account exists. Store/provider failures remain a logged 500.
+func (a *API) writeSessionAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, coreauth.ErrUnauthenticated) || errors.Is(err, ports.ErrAccountDeletionPending) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
+		return
 	}
-	writeError(w, http.StatusNotImplemented, "not_implemented",
-		"user auth is disabled; set INSTEADLY_AUTH_MODE=cookie")
+	a.writeIdentityError(w, r, err)
+}
+
+// requireAuthConfigured rejects user-auth routes when auth is off or its service is
+// not wired. Both legacy cookie and firebase modes satisfy it.
+func (a *API) requireAuthConfigured(w http.ResponseWriter) bool {
+	switch a.authMode() {
+	case "cookie":
+		if a.app.Auth != nil {
+			return true
+		}
+	case "firebase":
+		if a.app.Identity != nil {
+			return true
+		}
+	}
+	writeError(w, http.StatusNotImplemented, "not_implemented", "user auth is disabled; configure auth.mode")
 	return false
 }
 
-func (a *API) authCookieMode() bool { return a.cfg.Auth.Mode == "cookie" }
+// requireLegacyPassword guards the password routes: off is 501, cookie is active,
+// firebase is 404 (no password service is wired in firebase mode).
+func (a *API) requireLegacyPassword(w http.ResponseWriter, r *http.Request) bool {
+	switch a.authMode() {
+	case "cookie":
+		if a.app.Auth == nil {
+			writeError(w, http.StatusNotImplemented, "not_implemented", "user auth is not configured")
+			return false
+		}
+		return true
+	case "firebase":
+		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
+		return false
+	default:
+		writeError(w, http.StatusNotImplemented, "not_implemented",
+			"user auth is disabled; set INSTEADLY_AUTH_MODE=cookie")
+		return false
+	}
+}
+
+func (a *API) authMode() string {
+	switch a.cfg.Auth.Mode {
+	case "cookie", "firebase":
+		return a.cfg.Auth.Mode
+	default:
+		return "off"
+	}
+}
+
+// serveUserAuthMode reports whether the order/payment routes are scoped to a session.
+func (a *API) serveUserAuthMode() bool {
+	mode := a.authMode()
+	return mode == "cookie" || mode == "firebase"
+}
 
 func (a *API) writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
 	a.log.Error("auth request failed",
@@ -193,6 +268,9 @@ func (a *API) cookieName() string {
 }
 
 func (a *API) sessionTTL() time.Duration {
+	if a.app.Identity != nil && a.authMode() == "firebase" {
+		return a.app.Identity.SessionTTL()
+	}
 	if a.app.Auth != nil {
 		return a.app.Auth.SessionTTL()
 	}
@@ -235,7 +313,7 @@ func (a *API) clearSessionCookie(w http.ResponseWriter) {
 
 // ownsOrder enforces user scoping in cookie mode. Auth-off mode keeps the C5 behavior.
 func (a *API) ownsOrder(r *http.Request, order domain.Order) bool {
-	if !a.authCookieMode() {
+	if !a.serveUserAuthMode() {
 		return true
 	}
 	user, ok := currentUser(r)

@@ -9,44 +9,96 @@ import {
 } from 'react'
 
 import { api } from '../api'
-import type { User } from '../types'
+import type { PublicClientConfig, User } from '../types'
+import { initializeFirebase, signOutFirebase } from './firebase'
+
+export type AuthMethod = 'password' | 'google' | 'apple' | 'phone'
+
+export interface PendingIdentity {
+  idToken: string
+  method: AuthMethod
+  signupIntent: boolean
+  returnTo?: string | null
+}
 
 interface AuthContextValue {
   user: User | null
   loading: boolean
+  config: PublicClientConfig | null
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
   refresh: () => Promise<void>
+  refreshConfig: () => Promise<void>
+  setUser: (user: User | null) => void
+  pendingIdentity: PendingIdentity | null
+  setPendingIdentity: (pending: PendingIdentity | null) => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-// AuthProvider bootstraps the session from the HttpOnly cookie on mount and owns the
-// login/register/logout calls. One provider is enough for the three-view app.
+function fallbackConfig(): PublicClientConfig {
+  return {
+    locales: [],
+    default_locale: 'en',
+    auth: { mode: 'off', available: false, methods: [] },
+    legal: { ready: false, required: [] },
+    analytics: { provider: 'off', measurement_id: '' },
+  }
+}
+
+function configureFirebase(config: PublicClientConfig): void {
+  if (config.auth.mode === 'firebase' && config.auth.available && config.auth.firebase) {
+    try {
+      initializeFirebase(config.auth.firebase)
+    } catch {
+      // A failed SDK initialization is surfaced when a sign-in action is attempted; the
+      // server remains the source of truth and no fake availability is shown.
+    }
+  }
+}
+
+// AuthProvider bootstraps the app session from the HttpOnly cookie and the public runtime
+// config. Firebase ID/refresh tokens stay in memory; the app cookie is the durable session.
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  const [config, setConfig] = useState<PublicClientConfig | null>(null)
+  const [pendingIdentity, setPendingIdentity] = useState<PendingIdentity | null>(null)
+
+  const applyConfig = useCallback((next: PublicClientConfig) => {
+    setConfig(next)
+    configureFirebase(next)
+  }, [])
+
+  const refreshConfig = useCallback(async () => {
+    try {
+      applyConfig(await api.publicClientConfig())
+    } catch {
+      applyConfig(fallbackConfig())
+    }
+  }, [applyConfig])
 
   useEffect(() => {
     let cancelled = false
-    api
-      .me()
-      .then((current) => {
-        if (!cancelled) setUser(current)
-      })
-      .catch(() => {
-        // 401 is the normal "not signed in" answer; any other failure also degrades to
-        // the login screen rather than blocking the app.
-        if (!cancelled) setUser(null)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    Promise.allSettled([api.publicClientConfig(), api.me()]).then(([configResult, meResult]) => {
+      if (cancelled) return
+      if (configResult.status === 'fulfilled') {
+        applyConfig(configResult.value)
+      } else {
+        applyConfig(fallbackConfig())
+      }
+      if (meResult.status === 'fulfilled') {
+        setUser(meResult.value)
+      } else {
+        setUser(null)
+      }
+      setLoading(false)
+    })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [applyConfig])
 
   const login = useCallback(async (email: string, password: string) => {
     setUser(await api.login(email, password))
@@ -57,11 +109,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(async () => {
+    let failure: unknown
     try {
       await api.logout()
-    } finally {
-      setUser(null)
+    } catch (error) {
+      failure = error
     }
+    try {
+      await signOutFirebase()
+    } catch {
+      // The server session is still cleared below; an in-memory Firebase user cannot
+      // keep the HttpOnly app session alive.
+    }
+    setPendingIdentity(null)
+    setUser(null)
+    if (failure) throw failure
   }, [])
 
   const refresh = useCallback(async () => {
@@ -73,8 +135,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo(
-    () => ({ user, loading, login, register, logout, refresh }),
-    [user, loading, login, register, logout, refresh],
+    () => ({
+      user,
+      loading,
+      config,
+      login,
+      register,
+      logout,
+      refresh,
+      refreshConfig,
+      setUser,
+      pendingIdentity,
+      setPendingIdentity,
+    }),
+    [user, loading, config, login, register, logout, refresh, refreshConfig, pendingIdentity],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

@@ -68,12 +68,23 @@ func (a *API) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
 
+	// Stage 2 public bootstrap and Firebase exchange. Auth/account responses are no-store.
+	mux.HandleFunc("GET /api/v1/public/client-config", noStore(a.clientConfig))
+	mux.HandleFunc("POST /api/v1/auth/firebase/exchange", noStore(a.firebaseExchange))
+
 	// C6 auth surface. sessionAuth is a passthrough in auth.mode=off, where the handlers
-	// themselves answer 501 so the C5 no-env API is unchanged.
-	mux.HandleFunc("POST /api/v1/auth/register", a.register)
-	mux.HandleFunc("POST /api/v1/auth/login", a.login)
-	mux.HandleFunc("POST /api/v1/auth/logout", a.sessionAuth(a.logout))
-	mux.HandleFunc("GET /api/v1/auth/me", a.sessionAuth(a.me))
+	// themselves answer 501 so the C5 no-env API is unchanged. Legacy password routes
+	// answer 404 in firebase mode and never dereference a password service.
+	mux.HandleFunc("POST /api/v1/auth/register", noStore(a.register))
+	mux.HandleFunc("POST /api/v1/auth/login", noStore(a.login))
+	mux.HandleFunc("POST /api/v1/auth/logout", noStore(a.sessionAuth(a.logout)))
+	mux.HandleFunc("GET /api/v1/auth/me", noStore(a.sessionAuth(a.me)))
+
+	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
+	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.identitySync)))
+	mux.HandleFunc("GET /api/v1/account/consents", noStore(a.requireAccountSession(a.accountConsents)))
+	mux.HandleFunc("POST /api/v1/account/legal-acceptances", noStore(a.requireAccountSession(a.accountLegalAcceptances)))
+	mux.HandleFunc("POST /api/v1/account/deletion-requests", noStore(a.requireAccountSession(a.accountDeletionRequest)))
 
 	// Order routes are scoped to the session user in cookie mode.
 	mux.HandleFunc("GET /api/v1/orders", a.sessionAuth(a.listOrders))
@@ -130,6 +141,14 @@ func (a *API) routes() *http.ServeMux {
 
 func notFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
+}
+
+// noStore marks auth/account and runtime-config responses non-cacheable.
+func noStore(handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		handler(w, r)
+	}
 }
 
 // noIndex marks every SPA response noindex,nofollow, including the app assets.

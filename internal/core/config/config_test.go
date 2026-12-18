@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,8 +198,9 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"postgres.dsn", "scheduler.enabled", "scheduler.tick", "scheduler.max_attempts",
 		"scheduler.max_concurrent", "scheduler.lease", "scheduler.busy_backoff",
 		"scheduler.no_answer_backoff", "scheduler.error_backoff", "scheduler.windows",
-		"api.idempotency_ttl",
-		"auth.mode", "auth.session_ttl", "auth.cookie_name", "auth.bcrypt_cost",
+		"api.idempotency_ttl", "environment",
+		"auth.mode", "auth.session_ttl", "auth.cookie_name", "auth.bcrypt_cost", "auth.methods",
+		"firebase.project_id", "firebase.credentials_configured", "firebase.emulator_configured",
 		"payments.provider", "stripe.secret_key", "stripe.webhook_secret", "stripe.price_id",
 		"public_site.origin", "public_site.google_site_verification",
 		"public_site.bing_site_verification", "public_site.analytics_provider",
@@ -247,7 +249,8 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		}
 		if !strings.Contains(name, "SID") && !strings.Contains(name, "TOKEN") &&
 			!strings.Contains(name, "KEY") && !strings.Contains(name, "DSN") &&
-			!strings.Contains(name, "SECRET") && !strings.Contains(name, "URL") {
+			!strings.Contains(name, "SECRET") && !strings.Contains(name, "URL") &&
+			!strings.Contains(name, "CREDENTIAL") {
 			t.Errorf("registry entry %q is marked secret but its name does not look secret", name)
 		}
 	}
@@ -841,5 +844,96 @@ func TestGiggySummaryRedactsKeyAndExposesVoice(t *testing.T) {
 		if s, ok := v.(string); ok && strings.Contains(s, "super-secret-giggy") {
 			t.Errorf("summary key %q leaks the giggy key", k)
 		}
+	}
+}
+
+func firebaseEnv() []string {
+	return []string{
+		"INSTEADLY_AUTH_MODE=firebase",
+		"INSTEADLY_AUTH_METHODS=password,phone,google,apple",
+		"INSTEADLY_FIREBASE_PROJECT_ID=demo-insteadly",
+		"INSTEADLY_FIREBASE_API_KEY=public-browser-key",
+		"INSTEADLY_FIREBASE_AUTH_DOMAIN=demo-insteadly.firebaseapp.com",
+		"INSTEADLY_FIREBASE_APP_ID=1:123456:web:abcdef",
+	}
+}
+
+func TestFirebaseEnvironmentAndMethods(t *testing.T) {
+	cfg, err := load("", append(firebaseEnv(), "INSTEADLY_AUTH_METHODS=password,phone,phone,google"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Environment != "development" || cfg.Auth.Mode != "firebase" ||
+		strings.Join(cfg.Auth.Methods, ",") != "password,phone,google" {
+		t.Errorf("config = environment:%q mode:%q methods:%v", cfg.Environment, cfg.Auth.Mode, cfg.Auth.Methods)
+	}
+	if cfg.Firebase.ProjectID != "demo-insteadly" || cfg.Firebase.APIKey != "public-browser-key" ||
+		cfg.Firebase.AuthDomain != "demo-insteadly.firebaseapp.com" ||
+		cfg.Firebase.AppID != "1:123456:web:abcdef" {
+		t.Errorf("firebase = %+v", cfg.Firebase)
+	}
+}
+
+func TestProductionRequiresFirebaseAndRejectsEmulator(t *testing.T) {
+	for _, mode := range []string{"off", "cookie"} {
+		_, err := load("", []string{"INSTEADLY_ENVIRONMENT=production", "INSTEADLY_AUTH_MODE=" + mode})
+		if err == nil || !strings.Contains(err.Error(), "production requires auth.mode=firebase") {
+			t.Errorf("production/%s err = %v", mode, err)
+		}
+	}
+	env := append(firebaseEnv(), "INSTEADLY_ENVIRONMENT=production",
+		"FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099")
+	_, err := load("", env)
+	if err == nil || !strings.Contains(err.Error(), "emulator") {
+		t.Errorf("production emulator err = %v", err)
+	}
+}
+
+func TestFirebaseModeRequiresClientConfigAndMethods(t *testing.T) {
+	for name, remove := range map[string]string{
+		"project":     "INSTEADLY_FIREBASE_PROJECT_ID=",
+		"api key":     "INSTEADLY_FIREBASE_API_KEY=",
+		"auth domain": "INSTEADLY_FIREBASE_AUTH_DOMAIN=",
+		"app id":      "INSTEADLY_FIREBASE_APP_ID=",
+		"methods":     "INSTEADLY_AUTH_METHODS=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := firebaseEnv()
+			for i := range env {
+				if strings.HasPrefix(env[i], remove) {
+					env[i] = remove
+				}
+			}
+			if _, err := load("", env); err == nil {
+				t.Fatalf("missing %s accepted", name)
+			}
+		})
+	}
+	if _, err := load("", append(firebaseEnv(), "INSTEADLY_AUTH_METHODS=password,email")); err == nil ||
+		!strings.Contains(err.Error(), "auth.methods") {
+		t.Errorf("unknown method err = %v", err)
+	}
+	if _, err := load("", []string{"INSTEADLY_ENVIRONMENT=staging"}); err == nil ||
+		!strings.Contains(err.Error(), "environment") {
+		t.Errorf("bad environment err = %v", err)
+	}
+}
+
+func TestFirebaseSummaryRedactsClientSecretAndCredentialPath(t *testing.T) {
+	cfg, err := load("", append(firebaseEnv(),
+		"INSTEADLY_FIREBASE_API_KEY=public-browser-key-not-in-summary",
+		"INSTEADLY_FIREBASE_CREDENTIALS_FILE=/tmp/secret-service-account.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := cfg.Summary()
+	raw := fmt.Sprintf("%v", summary)
+	for _, secret := range []string{"public-browser-key-not-in-summary", "secret-service-account.json", "demo-insteadly.firebaseapp.com", "1:123456:web:abcdef"} {
+		if strings.Contains(raw, secret) {
+			t.Errorf("summary leaks %q: %s", secret, raw)
+		}
+	}
+	if summary["firebase.project_id"] != "demo-insteadly" || summary["firebase.credentials_configured"] != true {
+		t.Errorf("summary non-secret firebase fields = %v", summary)
 	}
 }

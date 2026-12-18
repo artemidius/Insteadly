@@ -3,6 +3,8 @@ import type { Order, User } from '../types'
 export const testUser: User = {
   id: '0123456789abcdef0123456789abcdef',
   email: 'user@example.test',
+  email_verified: true,
+  phone_verified: false,
   created_at: '2026-11-17T09:00:00Z',
 }
 

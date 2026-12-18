@@ -151,12 +151,25 @@ func TestMigrationIdempotenceAndVersions(t *testing.T) {
 		t.Fatalf("pgx.Connect: %v", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	var count int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM schema_migrations WHERE version IN (1,2)`).Scan(&count); err != nil {
-		t.Fatalf("count migrations: %v", err)
+	rows, err := conn.Query(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		t.Fatalf("list migrations: %v", err)
 	}
-	if count != 2 {
-		t.Errorf("applied migrations = %d, want 2", count)
+	var applied []int
+	for rows.Next() {
+		var version int
+		if err := rows.Scan(&version); err != nil {
+			rows.Close()
+			t.Fatalf("scan migration: %v", err)
+		}
+		applied = append(applied, version)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("migration rows: %v", err)
+	}
+	if len(applied) != 3 || applied[0] != 1 || applied[1] != 2 || applied[2] != 4 {
+		t.Errorf("applied migrations = %v, want [1 2 4]", applied)
 	}
 	for _, column := range []string{"user_id", "paid_at", "payment_reference"} {
 		var exists bool
