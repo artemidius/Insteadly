@@ -1,7 +1,10 @@
 # MVP Phase 1B — Stage 2 identity, consent and account
 
-**Status:** plan for review · 2026-12-18
+**Status:** revised, ready for approval · 2026-12-18
 **Branch:** `feat/mvp-phase2`, based on merged Stage 1 `46c23a4`; planning started in `a22341e`.
+**Revision note:** uses Postgres migration version 4 because version 3 is reserved by
+preserved work outside this branch; new account routes use a dedicated fail-closed
+session middleware rather than the legacy `auth.mode=off` passthrough.
 **Scope:** Phase 1B only: Firebase Auth (email/password, Google, Apple), server-side
 ID-token verification and application-session exchange, server-enforced phone
 verification, account/profile/logout/deletion request, versioned legal acceptance
@@ -84,7 +87,7 @@ production deployment or live-provider credential.
 | **Email/password provider** | **OPEN** | Enabled in the Firebase project with the intended password policy and authorized domains | Method only advertised when configured; passwords are handled only by Firebase, never stored by Insteadly |
 | **Google provider** | **OPEN** | OAuth consent screen, authorized origins/redirect URIs, enabled provider | Method only advertised when configured; no fake success |
 | **Apple provider (D9)** | **OPEN** | Apple Developer account, Service ID, Team ID/Key ID/private key, return domains, scopes | Method only advertised when configured; no fake success |
-| **Phone provider / reCAPTCHA / quota** | **OPEN** | Phone provider enablement, billing/quota, reCAPTCHA site key + authorized domains, test phone numbers for emulator | UI/server contract and fake/emulator coverage; no real numbers |
+| **Phone provider / reCAPTCHA / quota** | **OPEN** | Phone provider enablement, quota/plan limits, reCAPTCHA site key + authorized domains, test phone numbers for emulator | UI/server contract and fake/emulator coverage; no real numbers |
 | **Authorized domains** | **OPEN** | `localhost` for dev and the production origin; custom auth domain if used | Configuration/console gate; server can only advertise configured methods |
 | **Legal identity, counsel review, document versions (G1)** | **OPEN** | Entity/address/contact, privacy/terms approval, versions and effective dates, DPIA/DPA/subprocessors | Acceptance records implemented; deployment fails closed until required reviewed versions exist |
 | **Production deployment / origin** | **OPEN** | Production host, TLS, secret manager, deployment region | No deployment claims; guards are testable locally |
@@ -356,8 +359,9 @@ accept a client-supplied nonce or claim as a substitute for token verification.
 
 ### 3.5 Identity sync and phone verification contract
 
-`POST /api/v1/account/identity-sync` is session-authenticated and **only** updates the
-currently signed-in user; it never issues a session or creates a user:
+`POST /api/v1/account/identity-sync` is protected by the firebase-only
+`requireAccountSession` middleware (§5.4) and **only** updates the currently signed-in
+user; it never issues a session or creates a user:
 
 1. Verify the supplied ID token as in §3.4.
 2. Resolve the session user; require `identity.UID == user.FirebaseUID`; mismatch is
@@ -379,11 +383,12 @@ says `phone_verified:true`. It never sends a phone number to Insteadly and never
 
 ### 3.6 Deletion algorithm and boundary
 
-`POST /api/v1/account/deletion-requests` is session-authenticated, explicitly
-confirmed with JSON `{"confirm": true, "id_token": "..."}`, and requires a fresh
-verified ID token for the same UID plus a Firebase `auth_time` no older than **10
-minutes** (`401 reauth_required` otherwise; the client reauthenticates with the
-Firebase SDK). No reason/free text is collected.
+`POST /api/v1/account/deletion-requests` is protected by the firebase-only
+`requireAccountSession` middleware (§5.4), explicitly confirmed with JSON
+`{"confirm": true, "id_token": "..."}`, and requires a fresh verified ID token for the
+same UID plus a Firebase `auth_time` no older than **10 minutes** (`401 reauth_required`
+otherwise; the client reauthenticates with the Firebase SDK). No reason/free text is
+collected.
 
 1. Verify the session and token, check UID and auth time.
 2. Create/get the durable deletion request row (`requested`).
@@ -418,10 +423,15 @@ user; account routes take no user ID from the client.
 
 ## 4. Persistence, migration and compatibility
 
-### 4.1 Postgres migration `0003_firebase_identity.sql`
+### 4.1 Postgres migration `0004_firebase_identity.sql`
 
-Additive, one new embedded migration; `0001`/`0002` are untouched. Existing migration
-tests that assert two migrations must be updated to three (the test remains).
+Additive, one new embedded migration; `0001`/`0002` are untouched. **Postgres version 3
+is reserved by preserved work outside this branch and is absent from Stage 2.** Do not
+add another version 3, renumber this migration, or include/modify the preserved
+migration. Stage 2 uses version 4, so its applied set is `{1,2,4}`. Existing migration
+tests change from a count of 2 to a count of 3 and must assert the exact version set
+`{1,2,4}` rather than a contiguous maximum. No details of the preserved work are
+copied here.
 
 ```sql
 ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
@@ -472,6 +482,15 @@ CREATE TABLE account_deletion_requests (
 );
 ```
 
+Migration-runner check: the runner checks each embedded version independently, so a
+database at `{1,2}` applies 4 and ends at `{1,2,4}`; if a later reviewed change adds
+version 3, it applies 3 after 4 and leaves 4 applied. Extract the file loop into an
+unexported helper taking an `fs.FS` (production still passes the embedded FS) so a
+test can apply `{1,2,4}`, then add a synthetic version 3 and assert only 3 is newly
+applied. Also run a Postgres test from the Stage 1 schema asserting the set is
+`{1,2,4}`. The Stage 2 tests prove the runner handles the version gap; any later
+version-3 SQL must be reviewed against the 0004 schema when it is merged.
+
 Existing rows backfill as `auth_source=legacy_password`, `status=active`, no Firebase
 UID. No email auto-link. `email` remains unique, so a legacy active user and a Firebase
 user with the same email conflict until the legacy row is explicitly linked or removed
@@ -514,9 +533,10 @@ conflict, acceptance idempotency, replay, phone sync, and deletion/session revoc
   inspect `users` for `auth_source='legacy_password'`/non-null `password_hash`, decide
   whether those test rows can be removed or explicitly linked, then deploy firebase
   mode. No automatic cleanup or auto-link runs.
-- Old binaries against migration 0003: additive columns/nullable password keep reads
+- Old binaries against migration 0004: additive columns/nullable password keep reads
   mostly compatible, but the old handler would still accept password login. That
-  rollback is not a supported production security state; see §10.3.
+  rollback is not a supported production security state; see §10.3. Stage 2 does not
+  touch or depend on the reserved version 3.
 
 ### 4.4 Owner scoping
 
@@ -623,10 +643,10 @@ returning the mode and unavailable legal/auth data.
 | `POST /api/v1/auth/firebase/exchange` | none; body ID token | §3.4; JSON only; sets the existing session cookie; `200 {user, created}`; errors `400/401/409/503` |
 | `POST /api/v1/auth/logout` | session | Existing route; revokes current session; same 204/cookie clear |
 | `GET /api/v1/auth/me` | session | Existing route; returns user with new `email_verified`, `phone_number`, `phone_verified` fields |
-| `POST /api/v1/account/identity-sync` | session | §3.5; JSON `{id_token}`; `200 {user}`; no session change |
-| `GET /api/v1/account/consents` | session | `200 {ready,current:[LegalDocumentVersion],accepted:[LegalAcceptance],up_to_date}`; `503 legal_unavailable` if the source is unavailable |
-| `POST /api/v1/account/legal-acceptances` | session | JSON `{accepted_legal:[{document_id,version}]}`; validates current server versions, records append-only, returns the same consents object; `409 consent_required`/`503 legal_unavailable` |
-| `POST /api/v1/account/deletion-requests` | session + recent ID token | §3.6; JSON `{confirm:true,id_token}`; `202 {deletion:{status:"requested"}}`; `401/409/503` |
+| `POST /api/v1/account/identity-sync` | `requireAccountSession` (firebase) | §3.5; JSON `{id_token}`; `200 {user}`; no session change |
+| `GET /api/v1/account/consents` | `requireAccountSession` (firebase) | `200 {ready,current:[LegalDocumentVersion],accepted:[LegalAcceptance],up_to_date}`; `503 legal_unavailable` if the source is unavailable |
+| `POST /api/v1/account/legal-acceptances` | `requireAccountSession` (firebase) | JSON `{accepted_legal:[{document_id,version}]}`; validates current server versions, records append-only, returns the same consents object; `409 consent_required`/`503 legal_unavailable` |
+| `POST /api/v1/account/deletion-requests` | `requireAccountSession` (firebase) + recent ID token | §3.6; JSON `{confirm:true,id_token}`; `202 {deletion:{status:"requested"}}`; `401/409/503` |
 | Legacy `POST /api/v1/auth/register`, `/login` | none | `501` in off mode (existing), active in cookie mode, `404 not_found` in firebase mode; no password service in firebase mode |
 | Existing orders routes | session | Unchanged contract; owner scoping extended to firebase sessions |
 
@@ -634,7 +654,9 @@ returning the mode and unavailable legal/auth data.
 for the current versions. Unknown JSON fields, non-JSON bodies where required and
 requests over the existing 16 KiB auth body limit are rejected. New mutation endpoints
 require `Content-Type: application/json`; no CORS is enabled. The ID token appears
-only in the POST body, never a URL or query.
+only in the POST body, never a URL or query. The four account routes are wrapped by
+the dedicated `requireAccountSession` middleware in §5.4, not by the legacy
+`sessionAuth` passthrough.
 
 The user object used by `/auth/me`, exchange and sync is (phone fields omitted when
 absent; no password hash, Firebase UID, source or status):
@@ -658,15 +680,32 @@ absent; no password hash, Firebase UID, source or status):
 
 ### 5.4 Session middleware and status behavior
 
-- `sessionAuth` becomes mode-aware (`cookie` uses `app.Auth`; `firebase` uses
-  `app.Identity`; `off` stays a passthrough); `requireAuthConfigured` accepts both
-  session modes and returns `501 not_implemented` only when auth is off.
+- `sessionAuth` remains the legacy/order wrapper and is mode-aware: `cookie` uses
+  `app.Auth`; `firebase` uses `app.Identity`; `off` remains a passthrough for the
+  existing order API. `requireAuthConfigured` accepts both session modes and returns
+  `501 not_implemented` only when auth is off. In `off` mode existing order routes keep
+  their current unauthenticated passthrough (and existing checkout/payment responses);
+  `/auth/me` and `/auth/logout` still return `501`. The passthrough is not reused for
+  the Stage 2 account routes.
+- Add `requireAccountSession(next http.HandlerFunc) http.HandlerFunc` and use it for
+  all four `/api/v1/account/*` routes. It checks the mode and resolves a session before
+  any handler or store access, and never falls back to `sessionAuth`:
+
+  | `auth.mode` / state | New account-route behavior |
+  |---|---|
+  | `off` | `501 not_implemented`; handler and data access are not reached |
+  | `cookie` | `404 not_found`; the legacy compatibility mode does not expose the Stage 2 account API |
+  | `firebase`, no/expired/invalid session | `401 unauthorized`; handler and data access are not reached |
+  | `firebase`, `app.Identity` missing | `501 not_implemented`; fail closed |
+  | `firebase`, valid session | resolve the user (reject `deletion_requested`) and call the handler |
+
+  It authenticates only through `app.Identity` (no legacy `Auth`/password service).
 - Cookie attributes/name/TTL and `Secure` behavior remain as Stage 1. `SameSite=Lax`;
   no cross-origin cookie or SSE change. Auth/account responses get `Cache-Control:
   no-store`.
-- `/auth/me` in a signed-out session is `401`; after logout the revoked cookie is
-  `401`. `off` mode's existing `501` behavior for auth/order-protected routes is
-  preserved.
+- `/auth/me` in a signed-out cookie/firebase session is `401`; after logout the revoked
+  cookie is `401`. `off` mode's auth routes are `501`; its existing order routes stay
+  passthrough exactly as today.
 - In firebase mode, `app.Auth` is nil; a legacy route never dereferences it. Tests
   assert `404` without password hashing and that no bcrypt hasher is built.
 - Errors map through the stable envelope: validation `400 bad_request`; invalid/
@@ -884,13 +923,13 @@ exhaustive.
 | # | Commit intent | Likely files/areas | Test evidence |
 |---|---|---|---|
 | 1 | `feat(identity): add user/identity/consent domain and ports` | `internal/core/domain/user.go`, `user_test.go`; `internal/core/ports/identity.go`, `legal.go`; sentinel errors | Domain JSON/immutability tests; compile |
-| 2 | `feat(storage): add Firebase identity migration and Postgres store` | `storage/postgres/migrations/0003_firebase_identity.sql`; `storage/postgres/{auth,identity}.go`; migration-count tests | Postgres-tagged round trip, unique/constraints, nullable password, acceptance/replay/deletion; migration count 3 |
+| 2 | `feat(storage): add Firebase identity migration and Postgres store` | `storage/postgres/migrations/0004_firebase_identity.sql`; `storage/postgres/{auth,identity}.go`; migration tests/helper | Postgres-tagged round trip, unique/constraints, nullable password, acceptance/replay/deletion; applied set `{1,2,4}` (count 3) and gap test for a later 3 |
 | 3 | `feat(storage): support identity/consent/deletion in the local store` | `storage/local/auth.go`; local tests | Existing cookie tests plus UID/email conflict, acceptance, replay, deletion, legacy count |
 | 4 | `feat(identity): add Firebase Admin verifier adapter and test fake` | new `adapters/identity/firebase/`, `adapters/identity/fake/`; `go.mod`/`go.sum` | Claim mapping, error mapping, fake behavior; no live creds |
 | 5 | `feat(legal): expose reviewed required legal versions and fixture` | `internal/publicsite/content/consent-required.json`; `content.go`/`site.go`; new `adapters/legal/fake`; tests | Missing/unreviewed/unversioned fails closed; fixture isolated; Stage 1 content tests remain |
 | 6 | `feat(auth): add Firebase exchange/session/sync/consent/deletion service` | `internal/core/auth/firebase.go` + tests | Exchange ordering, consent-before-consume, replay, UID sync, phone claims, deletion, clock; no password hasher path |
 | 7 | `feat(config): add environment, Firebase and auth-method settings` | `internal/core/config/{config,env}.go` + tests | Strict env, production guards, emulator rejection, summary redaction |
-| 8 | `feat(api): add client config, exchange, sync, consents and deletion routes` | `internal/httpapi/{server,auth,identity}.go` + tests | HTTP status/body/cookie, owner scoping, legacy 404, no raw-token logs, no-store, body limits |
+| 8 | `feat(api): add client config, exchange, sync, consents and deletion routes` | `internal/httpapi/{server,auth,identity}.go` + tests | HTTP status/body/cookie, owner scoping, legacy 404, account mode matrix/no passthrough, no raw-token logs, no-store, body limits |
 | 9 | `feat(app): wire Firebase identity and fail-closed production checks` | `internal/app/{app,providers}.go` + tests | Mode wiring, `app.Auth` nil in firebase, no hasher, legal/legacy guards, existing app tests |
 | 10 | `feat(web): add tiny router, reviewed i18n and Firebase client bootstrap` | `web/src/{router,i18n,auth/firebase,api,types}`, `App.tsx`, `main.tsx`, package/lock | Router/guard/i18n/RTL unit tests; existing Login/Register tests |
 | 11 | `feat(web): add Firebase sign-in/sign-up and legal consent screens` | `web/src/auth/*`, legal UI, styles; tests | Methods from config, legal checkboxes, blocked state, consent-required retry, no token in storage |
@@ -934,20 +973,29 @@ ports/domain/stdlib.
   envelope; `consent_required`/`identity_token_reused`/`account_conflict`/
   `identity_mismatch`/`reauth_required`/`legal_unavailable` codes; unknown fields and
   non-JSON rejected; body limit; `Cache-Control: no-store`; legacy routes; `/me` in
-  both modes; order ownership denial; account routes have no IDOR; logs contain no
-  email/phone/token (capture logger output).
+  cookie/firebase; **account-route mode matrix** (`off`→501, `cookie`→404,
+  `firebase` without session→401, missing `app.Identity`→501) proving no handler or
+  store mutation occurs; existing `off` order-route passthrough and `off` auth-route
+  501 behavior preserved; order ownership denial; account routes use only the session
+  user (no client user ID), a token for another UID on sync/deletion returns
+  `409 identity_mismatch` with no data change, and consents reveal only the owner;
+  logs contain no email/phone/token (capture logger output).
 - **Backward compatibility:** existing core auth, local/Postgres auth, HTTP auth and
-  app tests; legacy cookie register/login/logout/me; order API; Stage 1 public-site
-  tests (allowlist version updates only where intentionally changed).
+  app tests; legacy cookie register/login/logout/me; order API including off-mode
+  passthrough; Stage 1 public-site tests (allowlist version updates only where
+  intentionally changed).
 
 ### 9.2 Postgres integration (Docker, build tag)
 
-`make test-postgres` (or the tagged command below) must cover migration 0003 from a
+`make test-postgres` (or the tagged command below) must cover migration 0004 from a
 Stage 1 schema, round trips, unique Firebase UID, email conflict, null password,
 acceptance idempotency, one-time token conflict (including concurrent attempts),
 deletion request transition/session revocation, and `CountLegacyPasswordUsers`.
-Existing migration/ownership tests stay; expected migration count becomes 3. No
-production database or credentials are used.
+Existing migration/ownership tests stay; expected applied set is `{1,2,4}` (three
+rows). Add the non-contiguous runner test that applies `{1,2,4}`, then adds a synthetic
+version 3 and proves only 3 is newly applied; assert the version set, not merely a
+count, so a later `{1,2,3,4}` deployment remains covered. No production database or
+credentials are used; the preserved version-3 migration is not touched.
 
 ### 9.3 Web unit tests
 
@@ -1063,8 +1111,8 @@ reported separately and is not claimed unless actually run.
 
 - **Firebase Auth project/providers:** project existence/plan, email/password,
   Google OAuth consent/origins, Apple Developer/Service ID/key/domains (D9), phone
-  provider/billing/quota, reCAPTCHA site key/domains, authorized domains for localhost
-  and the real site. All **OPEN**.
+  provider/quota/plan limits, reCAPTCHA site key/domains, authorized domains for
+  localhost and the real site. All **OPEN**.
 - **Credentials:** production service account/ADC and secret-manager choice; no
   credential in this branch or test suite. **OPEN**.
 - **Legal (G1):** entity/address/contact, privacy/terms/cookie/imprint text and
@@ -1083,7 +1131,7 @@ reported separately and is not claimed unless actually run.
 ### 10.3 Rollback and cutover
 
 - **Code rollback before production users:** revert the Stage 2 commits/redeploy the
-  previous binary; migration 0003 is additive. Development can use `auth.mode=cookie`
+  previous binary; migration 0004 is additive. Development can use `auth.mode=cookie`
   (legacy) while reverting or fixing.
 - **After Firebase users exist:** rolling back to a password-only binary is not a
   supported auth rollback because those users have no password hashes. The supported
@@ -1107,6 +1155,10 @@ reported separately and is not claimed unless actually run.
   test/typecheck/build and `make web-e2e` pass with no live credentials; the optional
   emulator smoke is either run and recorded or reported as not run with its
   prerequisite; existing Stage 1 tests remain green.
+- Migration `0004_firebase_identity.sql` applies from a Stage 1 schema; tests assert the
+  applied set `{1,2,4}` (count 3) and prove a later synthetic version 3 applies after 4
+  without re-running 4. The preserved version-3 migration is untouched and no preserved
+  work is copied.
 - A server-side verified Firebase ID token maps to one internal user by UID and
   exchanges for the existing opaque app session; repeated tokens are rejected; logout
   revokes the session; deleted/disabled provider users cannot exchange; no raw token
@@ -1120,6 +1172,10 @@ reported separately and is not claimed unless actually run.
 - The account area, logout, legal acceptance/status and deletion request work; deletion
   removes the Firebase user, revokes all sessions, releases the email via tombstone and
   records the request, while order/transcript/etc. deletion remains explicitly Phase 4.
+- The four `/api/v1/account/*` routes use `requireAccountSession` and fail closed: `off`
+  501, `cookie` 404, `firebase` without a session 401, with no handler/store access; the
+  legacy off-mode order passthrough and off-mode auth 501 behavior are unchanged; tests
+  cover the mode matrix and no-IDOR/cross-UID denial.
 - Legal acceptance records store only server-validated user/document/version/effective
   date/locale/time; no unreviewed legal text is invented; the production block is
   tested. The dev/test fixture is test-only and the UI behaves safely when versions are
