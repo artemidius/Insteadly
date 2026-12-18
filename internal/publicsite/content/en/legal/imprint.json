@@ -1,0 +1,46 @@
+{
+  "id": "imprint",
+  "slug": "legal/imprint",
+  "locale": "en",
+  "title": "Imprint (draft)",
+  "description": "Draft imprint information for Insteadly, pending owner and legal review.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "note",
+      "text": "This is a draft. An imprint is required only where the applicable market or counsel says so. It is not published."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Operator"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.entity_name}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Registered address"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.registered_address}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.contact_email}}"
+    },
+    {
+      "type": "note",
+      "text": "This document is a draft and must not be treated as final."
+    }
+  ]
+}

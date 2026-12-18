@@ -1,0 +1,42 @@
+{
+  "id": "about",
+  "slug": "about",
+  "locale": "en",
+  "title": "About Insteadly",
+  "description": "About Insteadly, how AI is used and who operates the service.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "About Insteadly"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is being built to help people get medical appointment requests handled by an AI voice assistant, including when the practice speaks a different language from the person."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "How AI is used"
+    },
+    {
+      "type": "paragraph",
+      "text": "The AI makes the phone call, follows the approved call card, discloses that it is an AI and reports a structured outcome. It does not provide medical advice."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Operator and contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Operator: {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "note",
+      "text": "This is a draft. The operator's legal identity and contact details must be supplied and approved before publication."
+    }
+  ]
+}

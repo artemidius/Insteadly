@@ -1,0 +1,50 @@
+{
+  "id": "cookies",
+  "slug": "legal/cookies",
+  "locale": "en",
+  "title": "Cookie policy (draft)",
+  "description": "Draft cookie and consent policy for Insteadly, pending owner and legal review.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "note",
+      "text": "This is a draft legal document. It is not published, not linked and not indexed. It must be reviewed before optional analytics can be enabled."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What the public site uses now"
+    },
+    {
+      "type": "list",
+      "items": [
+        "No optional analytics is loaded by default.",
+        "If you make a choice in cookie settings, that choice is stored in your browser's local storage. It is not sent to a server.",
+        "The public site does not set an application cookie."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Optional analytics"
+    },
+    {
+      "type": "paragraph",
+      "text": "Optional analytics is off until you consent and until a reviewed cookie policy and privacy policy are published. When enabled, only allowlisted events without personal or health data are sent."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Operator: {{legal.entity_name}}. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "note",
+      "text": "This document is a draft and must not be treated as final."
+    }
+  ]
+}

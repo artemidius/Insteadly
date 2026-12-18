@@ -1,0 +1,23 @@
+{
+  "id": "subprocessors",
+  "slug": "legal/subprocessors",
+  "locale": "en",
+  "title": "Subprocessors (draft)",
+  "description": "Draft subprocessor information for Insteadly, pending owner and legal review.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "note",
+      "text": "This is a draft. No subprocessors are approved or listed in this draft."
+    },
+    {
+      "type": "paragraph",
+      "text": "A reviewed list will be published only after the owner and counsel approve it. No vendor, provider or credential is listed here until then."
+    },
+    {
+      "type": "note",
+      "text": "This document is a draft and must not be treated as final."
+    }
+  ]
+}

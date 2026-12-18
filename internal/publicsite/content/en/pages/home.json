@@ -1,0 +1,91 @@
+{
+  "id": "home",
+  "slug": "",
+  "locale": "en",
+  "title": "Phone calls to medical practices, handled by AI",
+  "description": "Insteadly is an AI voice assistant that calls medical practices to request appointments on your behalf, with a live translated transcript and a clear outcome.",
+  "reviewed": true,
+  "updated": "2026-12-18",
+  "nav": {
+    "label": "Home",
+    "order": 1
+  },
+  "blocks": [
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Phone calls to medical practices, handled by AI"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly places phone calls to medical practices on your behalf, starting with appointment requests. You describe what you need in a call card. An AI voice assistant calls the practice, discloses that it is an AI, and works only from the call card you confirmed."
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is for people who find phone calls difficult, who are more comfortable in another language, or who want a simple way to ask a practice for an appointment."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What happens step by step"
+    },
+    {
+      "type": "list",
+      "items": [
+        "You create a call card with the practice, the patient and the request, and you confirm that Insteadly may make the call.",
+        "The AI calls the practice during its opening hours, says that it is an AI, and uses only the facts you approved.",
+        "You follow the call as a live translated transcript in your own language.",
+        "You receive a structured outcome: an appointment, a callback request, or a clear failure reason."
+      ],
+      "ordered": true
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What Insteadly does not do"
+    },
+    {
+      "type": "list",
+      "items": [
+        "It does not give medical advice or diagnose conditions.",
+        "It is not an emergency service. If you need urgent help, contact emergency services.",
+        "It does not guarantee that a practice will offer an appointment or that a time is available.",
+        "It does not record a booking unless the call with the practice confirms it."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Availability"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is not yet orderable in any market. Markets and call languages will be listed on the markets page only after they pass all readiness gates."
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "How it works",
+          "page": "how-it-works"
+        },
+        {
+          "label": "Pricing",
+          "page": "pricing"
+        },
+        {
+          "label": "Markets",
+          "page": "markets"
+        },
+        {
+          "label": "Safety",
+          "page": "safety"
+        }
+      ]
+    },
+    {
+      "type": "note",
+      "text": "Pricing is rendered from the current server-side catalogue. It shows the current product rules and is not a purchase offer."
+    }
+  ]
+}

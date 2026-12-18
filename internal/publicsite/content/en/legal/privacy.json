@@ -1,0 +1,64 @@
+{
+  "id": "privacy",
+  "slug": "legal/privacy",
+  "locale": "en",
+  "title": "Privacy policy (draft)",
+  "description": "Draft privacy policy for Insteadly, pending owner and legal review.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "note",
+      "text": "This is a draft legal document. It is not published, not linked and not indexed. It must be reviewed by the owner's counsel before publication."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Who is responsible"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What we intend to collect"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Account and contact details needed to provide the service.",
+        "Call-card details needed to make the call you request.",
+        "Call outcomes and the transcript you are shown.",
+        "Payment, credit and receipt records when purchasing becomes available."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What we do not intend to do"
+    },
+    {
+      "type": "list",
+      "items": [
+        "We do not put health or personal details on public pages.",
+        "We do not put health data, user identifiers or transcript content in URLs or analytics.",
+        "We do not receive card data; card data is handled by the payment processor."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Your choices"
+    },
+    {
+      "type": "paragraph",
+      "text": "You will be able to ask for access, correction, export and deletion when the account area is available. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "note",
+      "text": "No production launch occurs while this page is a draft."
+    }
+  ]
+}

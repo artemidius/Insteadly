@@ -1,0 +1,31 @@
+{
+  "id": "markets",
+  "slug": "markets",
+  "locale": "en",
+  "title": "Markets",
+  "description": "Markets where Insteadly is available now, and candidate locations that are not yet available for ordering.",
+  "reviewed": true,
+  "updated": "2026-12-18",
+  "nav": {
+    "label": "Markets",
+    "order": 4
+  },
+  "blocks": [
+    {
+      "type": "paragraph",
+      "text": "Insteadly lists a market only after its directory coverage, call languages, legal and consent package, caller ID, data region, payment and tax setup, and content review are approved. No market is enabled yet, so the service is not orderable."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Availability"
+    },
+    {
+      "type": "market_table"
+    },
+    {
+      "type": "note",
+      "text": "Showing a location on this page does not mean that it is available or that ordering is open. A market is enabled only when every readiness gate passes."
+    }
+  ]
+}

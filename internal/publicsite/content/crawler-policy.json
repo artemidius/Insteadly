@@ -1,0 +1,22 @@
+{
+  "version": "2026-12-18.1",
+  "allow": [
+    "Googlebot",
+    "Bingbot",
+    "OAI-SearchBot",
+    "ChatGPT-User",
+    "PerplexityBot",
+    "Claude-User"
+  ],
+  "training_disallowed": [
+    "Google-Extended",
+    "GPTBot",
+    "ClaudeBot",
+    "CCBot"
+  ],
+  "disallow": [
+    "/api/",
+    "/webhooks/",
+    "/healthz"
+  ]
+}

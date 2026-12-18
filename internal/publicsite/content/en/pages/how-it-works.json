@@ -1,0 +1,71 @@
+{
+  "id": "how-it-works",
+  "slug": "how-it-works",
+  "locale": "en",
+  "title": "How Insteadly works",
+  "description": "See the Insteadly process: prepare a call card, confirm consent, let an AI call the practice, follow a live translated transcript and receive a structured outcome.",
+  "reviewed": true,
+  "updated": "2026-12-18",
+  "nav": {
+    "label": "How it works",
+    "order": 2
+  },
+  "blocks": [
+    {
+      "type": "paragraph",
+      "text": "This page describes the Insteadly product process. It does not promise that a practice will have an appointment available."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The process"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Call card: you enter the practice, the patient, the reason for the call and your preferences.",
+        "Consent: you review and explicitly confirm the call card, including permission for Insteadly to call on your behalf and consent to the call and transcript.",
+        "Call: an AI voice assistant calls the practice in the practice's configured language, says that it is an AI, and works only from the approved call card.",
+        "Live translated transcript: the conversation is shown to you as text in your own language while the call is in progress.",
+        "Outcome: you see an appointment, a callback request, or a failure with a reason. A failure is never shown as a booking."
+      ],
+      "ordered": true
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "AI disclosure"
+    },
+    {
+      "type": "paragraph",
+      "text": "The assistant identifies itself as an AI at the start of the call. A practice can end the call at any time. Insteadly does not pretend to be a person."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Live translated transcript"
+    },
+    {
+      "type": "paragraph",
+      "text": "The practice is called in its configured language. You read the conversation in your own language as a translated transcript. Translation happens alongside the call and does not block the call."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Outcomes and limits"
+    },
+    {
+      "type": "list",
+      "items": [
+        "An appointment is recorded only after the practice confirms it.",
+        "A callback request means the practice asked to be contacted again, not that an appointment exists.",
+        "No-answer, busy, failed or aborted attempts are reported as failures with a reason.",
+        "Insteadly does not give medical advice and cannot guarantee availability."
+      ]
+    },
+    {
+      "type": "note",
+      "text": "The service is not yet orderable in any market."
+    }
+  ]
+}

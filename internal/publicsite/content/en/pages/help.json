@@ -1,0 +1,40 @@
+{
+  "id": "help",
+  "slug": "help",
+  "locale": "en",
+  "title": "Help",
+  "description": "Help and support information for Insteadly.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Help"
+    },
+    {
+      "type": "paragraph",
+      "text": "This page is being prepared. Support contact details and data-rights paths will be published only with the owner's approved contact and legal details."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Common questions"
+    },
+    {
+      "type": "list",
+      "items": [
+        "How do I request a call? A request starts with a call card, which you review and confirm before any call is made.",
+        "How do I get help with a request? Support details will be listed here once they are approved."
+      ]
+    },
+    {
+      "type": "paragraph",
+      "text": "Operator: {{legal.entity_name}}. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "note",
+      "text": "This is a draft. It is not linked from navigation and is not indexed."
+    }
+  ]
+}

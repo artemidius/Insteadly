@@ -1,0 +1,33 @@
+{{define "page_content"}}
+{{if .Draft}}<p class="draft-notice" role="note">{{.Msg "draft_notice"}}</p>{{end}}
+<h1>{{.Title}}</h1>
+{{template "blocks" .}}
+{{end}}
+
+{{define "not_found_content"}}
+<h1>{{.Title}}</h1>
+<p>{{.Description}}</p>
+<p><a href="{{.HomeHref}}">{{.Msg "not_found_home"}}</a></p>
+{{end}}
+
+{{define "blocks"}}
+{{range .Blocks}}
+{{if eq .Type "heading"}}{{if eq .Level 2}}<h2>{{.Text}}</h2>{{else if eq .Level 3}}<h3>{{.Text}}</h3>{{else}}<h4>{{.Text}}</h4>{{end}}
+{{else if eq .Type "paragraph"}}<p>{{.Text}}</p>
+{{else if eq .Type "note"}}<p class="note">{{.Text}}</p>
+{{else if eq .Type "list"}}{{if .Ordered}}<ol>{{range .Items}}<li>{{.}}</li>{{end}}</ol>{{else}}<ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{else if eq .Type "table"}}<div class="table-wrap"><table><thead><tr>{{range .Headers}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>
+{{else if eq .Type "links"}}<ul class="link-list">{{range .Links}}<li><a href="{{.Href}}">{{.Label}}</a></li>{{end}}</ul>
+{{else if eq .Type "pack_table"}}{{if .Packs}}<div class="table-wrap"><table>
+<caption>{{$.Msg "pricing_title"}}</caption>
+<thead><tr><th scope="col">{{$.Msg "pack_credits"}}</th><th scope="col">{{$.Msg "pack_price"}}</th><th scope="col">{{$.Msg "pack_validity"}}</th></tr></thead>
+<tbody>{{range .Packs}}<tr><td>{{.Credits}}</td><td>{{.Price}}</td><td>{{.Validity}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p>{{$.Msg "pricing_unavailable"}}</p>{{end}}
+{{else if eq .Type "market_table"}}{{if .Markets}}<div class="table-wrap"><table>
+<caption>{{$.Msg "markets_title"}}</caption>
+<thead><tr><th scope="col">{{$.Msg "market_city"}}</th><th scope="col">{{$.Msg "market_country"}}</th><th scope="col">{{$.Msg "market_availability"}}</th></tr></thead>
+<tbody>{{range .Markets}}<tr><td>{{.City}}</td><td>{{.Country}}</td><td>{{.Availability}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p>{{$.Msg "market_none"}}</p>{{end}}
+{{end}}
+{{end}}
+{{end}}
