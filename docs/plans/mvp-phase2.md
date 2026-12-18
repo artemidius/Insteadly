@@ -1,6 +1,6 @@
 # MVP Phase 1B — Stage 2 identity, consent and account
 
-**Status:** revised, ready for approval · 2026-12-18
+**Status:** approved for implementation · 2026-12-18
 **Branch:** `feat/mvp-phase2`, based on merged Stage 1 `46c23a4`; planning started in `a22341e`.
 **Revision note:** uses Postgres migration version 4 because version 3 is reserved by
 preserved work outside this branch; new account routes use a dedicated fail-closed
