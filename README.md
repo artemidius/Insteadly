@@ -83,6 +83,15 @@ Help/About, GA4 property and privacy review, Search Console/Bing verification, c
 origin/domain/DNS/deployment, Firebase/Apple, Stripe test mode, directory data and the
 real-phone gate remain open. No live provider/credential was used.
 
+**MVP Phase 1 Stage 2 (Phase 1B)** adds Firebase Web/Admin identity, server-side ID-token
+verification and opaque-session exchange, server-owned phone verification and sync, account/
+legal acceptance/logout/deletion request, reviewed-legal fail-closed guards, migration
+`0004_firebase_identity` and the minimal SPA router/i18n/RTL/auth/account surfaces. The
+optional Admin-SDK emulator smoke was not run (`firebase-tools` is absent). All Firebase/
+provider/Apple/reCAPTCHA/legal/deployment gates remain open; this stage is not a production
+launch. See [docs/identity.md](docs/identity.md) and
+[docs/plans/mvp-phase2.md](docs/plans/mvp-phase2.md).
+
 Design of record: [DESIGN.md](DESIGN.md). Chunk plans live in [`plans/`](plans/).
 
 ## Quickstart
@@ -115,7 +124,7 @@ INSTEADLY_AUTH_MODE=cookie ./bin/insteadly
 ```
 
 For frontend development with hot reload, run the Go API and Vite separately; Vite proxies
-`/api`, `/webhooks`, and `/healthz` to `127.0.0.1:8080`:
+`/api`, `/webhooks`, `/healthz`, and `/site` to `127.0.0.1:8080`:
 
 ```bash
 INSTEADLY_AUTH_MODE=cookie ./bin/insteadly       # terminal 1 (public site at /en/)
@@ -198,10 +207,18 @@ ignored.
 | `INSTEADLY_SCHEDULER_WINDOWS` | Mon–Fri 08:00–18:00 Europe/Vienna | JSON opening windows `[{"dow":"mon","start":"08:00","end":"18:00"},…]` |
 | `INSTEADLY_API_KEY` | — | **secret**; Bearer key for `POST /call`; empty disables auth (dev only) |
 | `INSTEADLY_API_IDEMPOTENCY_TTL` | `10m` | in-process idempotency-key lifetime |
-| `INSTEADLY_AUTH_MODE` | `off` | `off` (C5 unauthenticated API) or `cookie` (registration/login + owner-scoped orders) |
+| `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires `auth.mode=firebase` |
+| `INSTEADLY_AUTH_MODE` | `off` | `off` (C5 unauthenticated API), legacy dev/test `cookie`, or `firebase` |
+| `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode |
 | `INSTEADLY_AUTH_SESSION_TTL` | `24h` | session lifetime; also the cookie `Max-Age` |
 | `INSTEADLY_AUTH_COOKIE_NAME` | `insteadly_session` | 1–64 letters/digits/`_`/`-` |
-| `INSTEADLY_AUTH_BCRYPT_COST` | `12` | bcrypt cost, 4–31 |
+| `INSTEADLY_AUTH_BCRYPT_COST` | `12` | bcrypt cost, 4–31 (not built in firebase mode) |
+| `INSTEADLY_FIREBASE_PROJECT_ID` | — | Admin SDK project/audience; required in firebase mode |
+| `INSTEADLY_FIREBASE_API_KEY` | — | public browser API key; required in firebase mode; never logged/summarized |
+| `INSTEADLY_FIREBASE_AUTH_DOMAIN` | — | public Firebase Auth domain; required in firebase mode |
+| `INSTEADLY_FIREBASE_APP_ID` | — | public Firebase app id; required in firebase mode |
+| `INSTEADLY_FIREBASE_CREDENTIALS_FILE` | — | optional server credentials path; empty = ADC; never committed/logged |
+| `FIREBASE_AUTH_EMULATOR_HOST` | unset | standard Admin SDK selector; development/test only; refused in production |
 | `INSTEADLY_PAYMENTS_PROVIDER` | `stub` | `stub` (simulate checkout) or `stripe` |
 | `INSTEADLY_STRIPE_SECRET_KEY` | — | **secret**; required when provider is `stripe` |
 | `INSTEADLY_STRIPE_WEBHOOK_SECRET` | — | **secret**; required when provider is `stripe`; `whsec_…` |
@@ -219,7 +236,11 @@ ignored.
 
 Stripe mode additionally requires `INSTEADLY_HTTP_PUBLIC_URL` (Checkout success/cancel URLs
 are absolute) and is the only configuration that mounts the signed webhook route. The stub
-payments provider and `auth.mode=off` remain the zero-configuration defaults.
+payments provider and `auth.mode=off` remain the zero-configuration defaults. Firebase mode, its credential/
+reviewed-legal requirements and all open external gates are documented in
+[docs/identity.md](docs/identity.md); no Firebase project, provider, Apple Service ID,
+authorized domain, reCAPTCHA/phone quota, Admin credential or reviewed legal version is
+committed or claimed.
 
 Secrets are never logged; startup logs and `/healthz` use a sanitized summary. `.env`
 is git-ignored and must never be committed. Only `INSTEADLY_*` names are read: the

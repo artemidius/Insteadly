@@ -104,8 +104,9 @@ The Stage 1 seed contains only this disabled candidate; ordering is unavailable.
 
 User auth is **opt-in**. With the default `INSTEADLY_AUTH_MODE=off`, every order route
 behaves exactly as in C5 (unauthenticated, `user_id` empty) and the auth/checkout routes
-return `501 not_implemented`. Set `INSTEADLY_AUTH_MODE=cookie` to enable registration,
-login, and owner-scoped orders.
+return `501 not_implemented`. `INSTEADLY_AUTH_MODE=cookie` is the legacy development/test
+password path. `INSTEADLY_AUTH_MODE=firebase` adds the Stage 2 identity/account surface
+below; production refuses `off` and `cookie`.
 
 | Method/Path | Auth | Request | Response |
 |---|---|---|---|
@@ -141,6 +142,35 @@ curl -s -b /tmp/insteadly-cookies http://127.0.0.1:8080/api/v1/auth/me
 
 Local-storage sessions are in memory, so restarting a `local`-storage process logs everyone
 out. The Postgres store keeps users and sessions durable.
+
+## Identity, account and consent (MVP Stage 2)
+
+The full identity/legal/deletion contract, env matrix and fail-closed gates are in
+[identity.md](identity.md). The new surface is:
+
+| Method/path | Auth | Request/result |
+|---|---|---|
+| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics; `no-store`; no credentials or user data. |
+| `POST /api/v1/auth/firebase/exchange` | ID token in JSON body | `{"id_token","accepted_legal":[…]}`, `200 {"user","created"}` plus the existing `Set-Cookie`; errors `400/401/409/503`. |
+| `POST /api/v1/account/identity-sync` | `requireAccountSession` | `{"id_token"}`; `200 {"user"}`; never creates a user or changes the session. |
+| `GET /api/v1/account/consents` | `requireAccountSession` | `{"ready","current","accepted","up_to_date"}`; `503 legal_unavailable` if the reviewed source is unavailable. |
+| `POST /api/v1/account/legal-acceptances` | `requireAccountSession` | `{"accepted_legal":[…]}`, current-version validation, append-only record; returns the consents object. |
+| `POST /api/v1/account/deletion-requests` | `requireAccountSession` + fresh token | `{"confirm":true,"id_token"}`; deletes the provider identity, revokes all sessions and returns `202 {"deletion":{"status":"requested"}}`. |
+
+The four `/api/v1/account/*` routes use the dedicated fail-closed `requireAccountSession`:
+`off` → `501`, legacy `cookie` → `404`, firebase without a session → `401`, missing
+`app.Identity` → `501`; the handler and store are not reached on any failure. Auth/account
+responses are `no-store`. The existing `/auth/me`, `/auth/logout`, orders and checkout routes
+remain mode-aware; order ownership uses the session user. In firebase mode `app.Auth` is nil,
+no password hasher is built and `/auth/register`/`/auth/login` answer `404 not_found`.
+`/auth/me` and exchange return `email_verified`, optional `phone_number` and
+`phone_verified`; password hashes, Firebase UID, auth source and status are never emitted.
+The ID token is accepted only in the POST body, never in a URL; all new bodies are strict
+JSON with the existing 16 KiB cap and no CORS.
+
+`requireVerifiedPhone` is the tested seam for later phone-protected routes
+(`403 phone_verification_required`). No Stage 2 call-request route is added. `off`-mode order
+passthrough and unchanged Stage 1 public-site URLs remain.
 
 ## Checkout and payments (C6)
 

@@ -25,7 +25,9 @@ This is not a Phase 0 exit and not a production launch. The approved contract is
 - **Consent UI and public analytics facade:** consent dialog in the footer, keyboard
   accessible, versioned local preference, no analytics loaded by default. The facade has
   no-op/GA4 adapters and a versioned event/property allowlist. GA4 config is refused until
-  the privacy and cookie pages are reviewed.
+  the privacy and cookie pages are reviewed. Stage 2 bumps the allowlist to
+  `2026-12-18.2` with the SPA-only `signup_completed`/`phone_verified` events; it does not
+  change the public consent UI.
 - **Server-owned read-only catalogue:** versioned pack offer and market types, an embedded
   seed, effective-window resolution, market/gate validation, and a public API projection
   that never exposes Stripe Price IDs, gates, legal versions, directory source or data
@@ -43,10 +45,17 @@ This is not a Phase 0 exit and not a production launch. The approved contract is
 - **SPA boundary:** the existing React SPA is served at `/app/`; legacy `/dashboard` and
   `/orders` remain for checkout return compatibility. App responses get
   `X-Robots-Tag: noindex, nofollow` and the SPA index/placeholder carry a noindex meta
-  tag. Existing API, auth, webhook and call-engine behavior is unchanged.
+  tag. Stage 2 adds only /app auth/account routes on top of this boundary; API, auth,
+  webhook and call-engine behavior remains compatible.
 - **Public read-only API:** `GET /api/v1/public/catalogue` (optional `market`) and
   `GET /api/v1/public/markets`; no authentication, no writes, `Cache-Control: no-store`.
   See [api.md](api.md).
+- **Stage 2 identity integration:** `content/consent-required.json` names privacy + terms as
+  the required account set. Until those pages are reviewed and versioned, the legal source
+  fails closed and the SPA blocks Firebase sign-in. The server-owned reviewed legal pages
+  remain the single source; no legal text/identity was invented. The new
+  `GET /api/v1/public/client-config` provides reviewed locales, auth methods, legal
+  versions and the analytics bootstrap. Details: [identity.md](identity.md).
 
 ## Routes
 
@@ -110,15 +119,17 @@ canonical site origin. Content locale/review flags live in content JSON, not env
 - Go: `make verify`, the race target in [plans/mvp-phase1.md §6.3](plans/mvp-phase1.md),
   and package tests under `internal/core/{catalogue,validity}`, `internal/adapters/catalogue`,
   `internal/publicsite`, `internal/httpapi`, `internal/core/config` and `internal/app`.
-- Web: `cd web && npm ci && npm test && npm run build` (SPA unchanged).
+- Web: `cd web && npm ci && npm test && npm run build`; Stage 2 adds router/i18n/Firebase
+  auth/account tests and a browser auth fixture.
 - Embedded build and browser suite: `make build` then `make web-e2e` (Playwright chromium
   is a one-time local install; the suite blocks all non-loopback requests and covers
   no-JS content, consent, analytics allowlist, a fake-GA4 fixture with reviewed legal pages
   driven through the real consent/analytics JS, keyboard path, axe serious/critical, mobile
   overflow and a synthesized RTL direction). The fake-GA4 fixture is a `_test.go` server
   only; production still refuses GA4 while the shipped privacy/cookie pages are drafts.
-  Tests use only loopback and embedded fixtures; no live provider, credential, Stripe,
-  Firebase, telephony or Search Console access is used.
+  Stage 2 adds a test-only account fixture using the fake legal/identity seam, seeded
+  sessions and mocked Firebase endpoints; no live provider, credential, Stripe, Firebase,
+  telephony or Search Console access is used.
 - Pack-number guard: `internal/publicsite/pack_guard_test.go` scans `internal/publicsite`
   and `web/src` production source for offer ids, credit counts and minor/decimal prices
   derived from the seed, excluding the seed and test/fixture files.

@@ -1,0 +1,157 @@
+//go:build postgres
+
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// TestMigrationRunnerHandlesVersionGap starts from the Stage 1 schema, applies 4 while 3
+// is absent, then adds a synthetic 3 and proves only 3 is newly applied.
+func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
+	dsn := os.Getenv("INSTEADLY_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("postgres test DSN is only set by the package TestMain")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgx.Connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	schema := fmt.Sprintf("stage2_gap_%d", time.Now().UnixNano())
+	quoted := pgx.Identifier{schema}.Sanitize()
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+quoted+" CASCADE")
+	})
+
+	full, err := migrationMap(migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage1 := withoutMigration(full, "0004_firebase_identity.sql")
+
+	run := func(fsys fs.FS) {
+		t.Helper()
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+quoted); err != nil {
+			t.Fatalf("set search_path: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+			version integer PRIMARY KEY,
+			applied_at timestamptz NOT NULL DEFAULT now()
+		)`); err != nil {
+			t.Fatalf("create schema_migrations: %v", err)
+		}
+		if err := applyMigrations(ctx, tx, fsys, nil); err != nil {
+			t.Fatalf("applyMigrations: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+	versions := func() []int {
+		t.Helper()
+		rows, err := conn.Query(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+		if err != nil {
+			t.Fatalf("list migrations: %v", err)
+		}
+		defer rows.Close()
+		var got []int
+		for rows.Next() {
+			var version int
+			if err := rows.Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, version)
+		}
+		return got
+	}
+
+	// Apply only the Stage 1 migrations (1,2) into an empty schema.
+	if _, err := conn.Exec(ctx, "SET search_path TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	run(stage1)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2}) {
+		t.Fatalf("after stage 1 = %v, want [1 2]", got)
+	}
+	run(full)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4}) {
+		t.Fatalf("after Stage 2 = %v, want [1 2 4]", got)
+	}
+	var appliedAt4 time.Time
+	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&appliedAt4); err != nil {
+		t.Fatalf("read applied_at 4: %v", err)
+	}
+
+	// A later reviewed version 3 applies after 4 and leaves 4 alone.
+	withSynthetic := withoutMigration(full, "")
+	withSynthetic["migrations/0003_reserved_synthetic.sql"] = &fstest.MapFile{
+		Data: []byte("CREATE TABLE synthetic_three (id integer);"),
+	}
+	run(withSynthetic)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4}) {
+		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4]", got)
+	}
+	var after time.Time
+	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if !after.Equal(appliedAt4) {
+		t.Errorf("version 4 was re-applied: applied_at changed from %v to %v", appliedAt4, after)
+	}
+	var syntheticExists bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.tables
+		WHERE table_schema=$1 AND table_name='synthetic_three')`, schema).Scan(&syntheticExists); err != nil {
+		t.Fatal(err)
+	}
+	if !syntheticExists {
+		t.Error("synthetic version 3 SQL was not applied")
+	}
+}
+
+func migrationMap(fsys fs.FS) (fstest.MapFS, error) {
+	out := fstest.MapFS{}
+	names, err := fs.Glob(fsys, "migrations/*.sql")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = &fstest.MapFile{Data: data}
+	}
+	return out, nil
+}
+
+func withoutMigration(fsys fstest.MapFS, name string) fstest.MapFS {
+	out := fstest.MapFS{}
+	for path, file := range fsys {
+		if name != "" && strings.HasSuffix(path, name) {
+			continue
+		}
+		out[path] = file
+	}
+	return out
+}

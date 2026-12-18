@@ -2,8 +2,10 @@ import { defineConfig, devices } from '@playwright/test'
 
 const port = Number(process.env.INSTEADLY_E2E_PORT || 18080)
 const ga4Port = Number(process.env.INSTEADLY_E2E_GA4_PORT || 18081)
+const accountPort = Number(process.env.INSTEADLY_E2E_ACCOUNT_PORT || 18082)
 const baseURL = `http://127.0.0.1:${port}`
 const ga4BaseURL = `http://127.0.0.1:${ga4Port}`
+const accountBaseURL = `http://127.0.0.1:${accountPort}`
 
 // The suite runs against the local embedded binary built by `make build`. Every test
 // blocks non-loopback requests, so no live provider/credential is ever contacted.
@@ -48,6 +50,19 @@ export default defineConfig({
       env: {
         INSTEADLY_E2E_GA4_FIXTURE: '1',
         INSTEADLY_E2E_GA4_PORT: String(ga4Port),
+      },
+    },
+    {
+      // Test-only SPA/API fixture with the fake legal source and opaque-token verifier.
+      // It embeds the built web bundle (make web-e2e builds it first) and exposes a
+      // test-only seeded-session endpoint outside the production routes.
+      command: "cd .. && go test -tags webembed ./internal/httpapi -run '^TestE2EAccountFixtureServer$' -count=1 -timeout 0",
+      url: `${accountBaseURL}/healthz`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      env: {
+        INSTEADLY_E2E_ACCOUNT_FIXTURE: '1',
+        INSTEADLY_E2E_ACCOUNT_PORT: String(accountPort),
       },
     },
   ],

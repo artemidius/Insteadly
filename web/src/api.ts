@@ -1,4 +1,13 @@
-import type { ApiErrorBody, CheckoutResponse, Order, OrderCreateInput, User } from './types'
+import type {
+  ApiErrorBody,
+  CheckoutResponse,
+  ConsentsResponse,
+  LegalDocumentVersion,
+  Order,
+  OrderCreateInput,
+  PublicClientConfig,
+  User,
+} from './types'
 
 // ApiError carries the stable error-envelope code so the UI can branch on it without
 // parsing messages.
@@ -73,6 +82,57 @@ export const api = {
   async me(): Promise<User> {
     const body = await request<{ user: User }>('/api/v1/auth/me')
     return body.user
+  },
+
+  publicClientConfig(): Promise<PublicClientConfig> {
+    return request<PublicClientConfig>('/api/v1/public/client-config')
+  },
+
+  async firebaseExchange(
+    idToken: string,
+    acceptedLegal: Array<Pick<LegalDocumentVersion, 'document_id' | 'version'>> = [],
+  ): Promise<{ user: User; created: boolean }> {
+    return request<{ user: User; created: boolean }>('/api/v1/auth/firebase/exchange', {
+      method: 'POST',
+      body: JSON.stringify({
+        id_token: idToken,
+        accepted_legal: acceptedLegal.map((document) => ({
+          document_id: document.document_id,
+          version: document.version,
+        })),
+      }),
+    })
+  },
+
+  async identitySync(idToken: string): Promise<User> {
+    const body = await request<{ user: User }>('/api/v1/account/identity-sync', {
+      method: 'POST',
+      body: JSON.stringify({ id_token: idToken }),
+    })
+    return body.user
+  },
+
+  consents(): Promise<ConsentsResponse> {
+    return request<ConsentsResponse>('/api/v1/account/consents')
+  },
+
+  acceptLegal(accepted: Array<Pick<LegalDocumentVersion, 'document_id' | 'version'>>): Promise<ConsentsResponse> {
+    return request<ConsentsResponse>('/api/v1/account/legal-acceptances', {
+      method: 'POST',
+      body: JSON.stringify({
+        accepted_legal: accepted.map((document) => ({
+          document_id: document.document_id,
+          version: document.version,
+        })),
+      }),
+    })
+  },
+
+  requestDeletion(idToken: string): Promise<void> {
+    return request<void>('/api/v1/account/deletion-requests', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true, id_token: idToken }),
+    })
   },
 
   listOrders(): Promise<Order[]> {

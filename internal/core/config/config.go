@@ -20,23 +20,25 @@ import (
 
 // Config is the complete, validated configuration of the binary.
 type Config struct {
-	HTTP       HTTP
-	Telephony  Telephony
-	STT        STT
-	TTS        TTS
-	Dialogue   Dialogue
-	Storage    Storage
-	Scheduler  Scheduler
-	API        API
-	Recording  Policy
-	Giggy      Giggy    // speech provider (TTS and STT)
-	OpenAI     OpenAI   // Dialogue alternative provider (C7)
-	DeepSeek   DeepSeek // Dialogue alternative provider
-	Auth       Auth
-	Payments   Payments
-	Notify     Notify
-	PublicSite PublicSite
-	Log        Log
+	Environment string
+	HTTP        HTTP
+	Telephony   Telephony
+	STT         STT
+	TTS         TTS
+	Dialogue    Dialogue
+	Storage     Storage
+	Scheduler   Scheduler
+	API         API
+	Recording   Policy
+	Giggy       Giggy    // speech provider (TTS and STT)
+	OpenAI      OpenAI   // Dialogue alternative provider (C7)
+	DeepSeek    DeepSeek // Dialogue alternative provider
+	Auth        Auth
+	Firebase    Firebase
+	Payments    Payments
+	Notify      Notify
+	PublicSite  PublicSite
+	Log         Log
 }
 
 // HTTP configures the API listener.
@@ -185,14 +187,29 @@ type NotifyWebhook struct {
 	Channel string // "email" | "sms"
 }
 
-// Auth configures user-facing cookie authentication (C6). Mode "off" (the default)
-// preserves the C5 unauthenticated API; "cookie" enables registration/login and scopes
-// order routes to the session user.
+// Auth configures user-facing authentication. Mode "off" (the default) preserves the
+// C5 unauthenticated API; "cookie" is the legacy development/test password path;
+// "firebase" enables server-verified Firebase identities and opaque app sessions.
 type Auth struct {
-	Mode       string        // "off" | "cookie"
+	Mode       string        // "off" | "cookie" | "firebase"
 	SessionTTL time.Duration // login lifetime, also the cookie Max-Age
 	CookieName string        // session cookie name
 	BcryptCost int           // password hash cost, 4..31 (default 12)
+	Methods    []string      // configured Firebase methods: password,phone,google,apple
+}
+
+// Firebase holds the server-only Admin SDK settings and the public browser config. The
+// API key is a public Firebase client identifier, never a server credential; it is still
+// never emitted by Summary. CredentialsFile is optional (empty means ADC).
+type Firebase struct {
+	ProjectID       string
+	APIKey          string
+	AuthDomain      string
+	AppID           string
+	CredentialsFile string
+	// EmulatorHost mirrors the standard FIREBASE_AUTH_EMULATOR_HOST selector. It is
+	// development/test only and rejected in production.
+	EmulatorHost string
 }
 
 // Payments selects the payment adapter.
@@ -235,7 +252,7 @@ var (
 	dialogueProviders        = []string{"stub", "openai", "deepseek"}
 	giggyTTSModes            = []string{"fast", "streaming"}
 	storageProviders         = []string{"local", "postgres"}
-	authModes                = []string{"off", "cookie"}
+	authModes                = []string{"off", "cookie", "firebase"}
 	paymentProviders         = []string{"stub", "stripe"}
 	notifyProviders          = []string{"off", "log", "webhook"}
 	notifyChannels           = []string{"email", "sms"}
@@ -243,6 +260,8 @@ var (
 	logFormats               = []string{"text", "json"}
 	publicAnalyticsProviders = []string{"off", "ga4"}
 	ga4MeasurementIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	environments             = []string{"development", "production"}
+	authMethods              = []string{"password", "phone", "google", "apple"}
 
 	accountSIDPattern = regexp.MustCompile(`^AC[0-9a-fA-F]{32}$`)
 	e164Pattern       = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
@@ -255,6 +274,13 @@ var (
 //
 // The first violation is returned, prefixed with "config: ".
 func (c Config) Validate() error {
+	environment := c.Environment
+	if environment == "" {
+		environment = "development"
+	}
+	if err := checkEnum("environment", environment, environments); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.HTTP.Addr) == "" {
 		return fmt.Errorf("config: http.addr is required")
 	}
@@ -434,9 +460,6 @@ func (c Config) validateNotify() error {
 // validateAuth checks the cookie-auth surface. It rejects a TTL or bcrypt cost that would
 // create unusable sessions or hashes.
 func (c Config) validateAuth() error {
-	if err := checkEnum("auth.mode", c.Auth.Mode, authModes); err != nil {
-		return err
-	}
 	if c.Auth.SessionTTL <= 0 {
 		return fmt.Errorf("config: auth.session_ttl: must be positive")
 	}
@@ -445,6 +468,50 @@ func (c Config) validateAuth() error {
 	}
 	if c.Auth.BcryptCost < 4 || c.Auth.BcryptCost > 31 {
 		return fmt.Errorf("config: auth.bcrypt_cost: must be between 4 and 31")
+	}
+	mode := c.Auth.Mode
+	if mode == "" {
+		mode = "off"
+	}
+	if err := checkEnum("auth.mode", mode, authModes); err != nil {
+		return err
+	}
+	environment := c.Environment
+	if environment == "" {
+		environment = "development"
+	}
+	if environment == "production" && mode != "firebase" {
+		return fmt.Errorf("config: production requires auth.mode=firebase")
+	}
+	seen := make(map[string]struct{}, len(c.Auth.Methods))
+	for _, method := range c.Auth.Methods {
+		if err := checkEnum("auth.methods", method, authMethods); err != nil {
+			return err
+		}
+		if _, dup := seen[method]; dup {
+			return fmt.Errorf("config: auth.methods: duplicate value %q", method)
+		}
+		seen[method] = struct{}{}
+	}
+	if mode == "firebase" {
+		if len(c.Auth.Methods) == 0 {
+			return fmt.Errorf("config: auth.methods: at least one method is required in firebase mode")
+		}
+		if strings.TrimSpace(c.Firebase.ProjectID) == "" {
+			return fmt.Errorf("config: firebase.project_id: required in firebase mode")
+		}
+		if strings.TrimSpace(c.Firebase.APIKey) == "" {
+			return fmt.Errorf("config: firebase.api_key: required in firebase mode")
+		}
+		if strings.TrimSpace(c.Firebase.AuthDomain) == "" {
+			return fmt.Errorf("config: firebase.auth_domain: required in firebase mode")
+		}
+		if strings.TrimSpace(c.Firebase.AppID) == "" {
+			return fmt.Errorf("config: firebase.app_id: required in firebase mode")
+		}
+		if environment == "production" && strings.TrimSpace(c.Firebase.EmulatorHost) != "" {
+			return fmt.Errorf("config: firebase.emulator_host: refused in production")
+		}
 	}
 	return nil
 }
@@ -760,10 +827,15 @@ func (c Config) Summary() map[string]any {
 		"scheduler.error_backoff":               c.Scheduler.ErrorBackoff.String(),
 		"scheduler.windows":                     c.Scheduler.WindowsJSON,
 		"api.idempotency_ttl":                   c.API.IdempotencyTTL.String(),
+		"environment":                           c.Environment,
 		"auth.mode":                             c.Auth.Mode,
 		"auth.session_ttl":                      c.Auth.SessionTTL.String(),
 		"auth.cookie_name":                      c.Auth.CookieName,
 		"auth.bcrypt_cost":                      c.Auth.BcryptCost,
+		"auth.methods":                          strings.Join(c.Auth.Methods, ","),
+		"firebase.project_id":                   c.Firebase.ProjectID,
+		"firebase.credentials_configured":       strings.TrimSpace(c.Firebase.CredentialsFile) != "",
+		"firebase.emulator_configured":          strings.TrimSpace(c.Firebase.EmulatorHost) != "",
 		"public_site.origin":                    c.PublicSite.Origin,
 		"public_site.google_site_verification":  c.PublicSite.GoogleSiteVerification,
 		"public_site.bing_site_verification":    c.PublicSite.BingSiteVerification,

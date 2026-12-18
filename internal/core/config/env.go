@@ -27,6 +27,7 @@ type setter struct {
 // registry is the single source of truth for the env var names: it drives the
 // loader, the strict unknown-variable check, and (indirectly) the docs.
 var registry = map[string]setter{
+	"INSTEADLY_ENVIRONMENT":         {apply: strSetter(func(c *Config, v string) { c.Environment = v })},
 	"INSTEADLY_HTTP_ADDR":           {apply: strSetter(func(c *Config, v string) { c.HTTP.Addr = v })},
 	"INSTEADLY_HTTP_PUBLIC_URL":     {apply: strSetter(func(c *Config, v string) { c.HTTP.PublicURL = v })},
 	"INSTEADLY_LOG_LEVEL":           {apply: strSetter(func(c *Config, v string) { c.Log.Level = v })},
@@ -90,7 +91,24 @@ var registry = map[string]setter{
 	"INSTEADLY_API_IDEMPOTENCY_TTL": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.API.IdempotencyTTL = v }),
 	},
-	"INSTEADLY_AUTH_MODE": {apply: strSetter(func(c *Config, v string) { c.Auth.Mode = v })},
+	"INSTEADLY_AUTH_MODE":    {apply: strSetter(func(c *Config, v string) { c.Auth.Mode = v })},
+	"INSTEADLY_AUTH_METHODS": {apply: methodsSetter(func(c *Config, v []string) { c.Auth.Methods = v })},
+	"INSTEADLY_FIREBASE_PROJECT_ID": {
+		apply: strSetter(func(c *Config, v string) { c.Firebase.ProjectID = v }),
+	},
+	"INSTEADLY_FIREBASE_API_KEY": {
+		apply: strSetter(func(c *Config, v string) { c.Firebase.APIKey = v }),
+	},
+	"INSTEADLY_FIREBASE_AUTH_DOMAIN": {
+		apply: strSetter(func(c *Config, v string) { c.Firebase.AuthDomain = v }),
+	},
+	"INSTEADLY_FIREBASE_APP_ID": {
+		apply: strSetter(func(c *Config, v string) { c.Firebase.AppID = v }),
+	},
+	"INSTEADLY_FIREBASE_CREDENTIALS_FILE": {
+		apply:  strSetter(func(c *Config, v string) { c.Firebase.CredentialsFile = v }),
+		secret: true,
+	},
 	"INSTEADLY_AUTH_SESSION_TTL": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Auth.SessionTTL = v }),
 	},
@@ -168,6 +186,26 @@ var registry = map[string]setter{
 	},
 }
 
+func methodsSetter(fn func(*Config, []string)) func(*Config, string) error {
+	return func(c *Config, v string) error {
+		methods := make([]string, 0, 4)
+		seen := make(map[string]struct{}, 4)
+		for _, part := range strings.Split(v, ",") {
+			method := strings.ToLower(strings.TrimSpace(part))
+			if method == "" {
+				continue
+			}
+			if _, dup := seen[method]; dup {
+				continue
+			}
+			seen[method] = struct{}{}
+			methods = append(methods, method)
+		}
+		fn(c, methods)
+		return nil
+	}
+}
+
 func strSetter(fn func(*Config, string)) func(*Config, string) error {
 	return func(c *Config, v string) error { fn(c, v); return nil }
 }
@@ -207,12 +245,13 @@ func durationSetter(fn func(*Config, time.Duration)) func(*Config, string) error
 
 func defaults() Config {
 	return Config{
-		HTTP:      HTTP{Addr: "127.0.0.1:8080"},
-		Telephony: Telephony{Provider: "stub", Twilio: Twilio{Mode: "voice-api"}},
-		STT:       STT{Provider: "stub"},
-		TTS:       TTS{Provider: "stub"},
-		Dialogue:  Dialogue{Provider: "stub"},
-		Storage:   Storage{Provider: "local", Local: Local{Dir: "./data"}},
+		Environment: "development",
+		HTTP:        HTTP{Addr: "127.0.0.1:8080"},
+		Telephony:   Telephony{Provider: "stub", Twilio: Twilio{Mode: "voice-api"}},
+		STT:         STT{Provider: "stub"},
+		TTS:         TTS{Provider: "stub"},
+		Dialogue:    Dialogue{Provider: "stub"},
+		Storage:     Storage{Provider: "local", Local: Local{Dir: "./data"}},
 		Scheduler: Scheduler{
 			Enabled:         true,
 			Tick:            5 * time.Second,
@@ -230,6 +269,7 @@ func defaults() Config {
 			SessionTTL: 24 * time.Hour,
 			CookieName: "insteadly_session",
 			BcryptCost: 12,
+			Methods:    []string{"password"},
 		},
 		PublicSite: PublicSite{AnalyticsProvider: "off"},
 		Payments:   Payments{Provider: "stub"},
@@ -267,6 +307,8 @@ func load(path string, environ []string) (Config, error) {
 	if err := applyEnviron(&c, environ); err != nil {
 		return c, err
 	}
+	// The standard Firebase Admin SDK selector is outside the INSTEADLY_* namespace.
+	c.Firebase.EmulatorHost = strings.TrimSpace(environValue(environ, "FIREBASE_AUTH_EMULATOR_HOST"))
 	// A trailing slash is a common copy/paste artifact from tunnel tools and would turn
 	// webhook URLs into "https://host//webhooks/...". Normalize once, before validation.
 	c.HTTP.PublicURL = strings.TrimRight(c.HTTP.PublicURL, "/")
@@ -275,8 +317,14 @@ func load(path string, environ []string) (Config, error) {
 	c.DeepSeek.BaseURL = strings.TrimRight(strings.TrimSpace(c.DeepSeek.BaseURL), "/")
 	// Secret-safe normalization: trim every new C6/C7 string before validation. Values
 	// are never logged or echoed in errors.
+	c.Environment = strings.TrimSpace(c.Environment)
 	c.Auth.Mode = strings.TrimSpace(c.Auth.Mode)
 	c.Auth.CookieName = strings.TrimSpace(c.Auth.CookieName)
+	c.Firebase.ProjectID = strings.TrimSpace(c.Firebase.ProjectID)
+	c.Firebase.APIKey = strings.TrimSpace(c.Firebase.APIKey)
+	c.Firebase.AuthDomain = strings.TrimSpace(c.Firebase.AuthDomain)
+	c.Firebase.AppID = strings.TrimSpace(c.Firebase.AppID)
+	c.Firebase.CredentialsFile = strings.TrimSpace(c.Firebase.CredentialsFile)
 	c.Payments.Provider = strings.TrimSpace(c.Payments.Provider)
 	c.Payments.Stripe.SecretKey = strings.TrimSpace(c.Payments.Stripe.SecretKey)
 	c.Payments.Stripe.WebhookSecret = strings.TrimSpace(c.Payments.Stripe.WebhookSecret)
@@ -366,6 +414,16 @@ func applyEnviron(c *Config, environ []string) error {
 // applyOne routes one name/value pair through the registry. Strict mode: an unknown
 // INSTEADLY_* name is a hard error, because a typo silently changing policy (e.g. a
 // recording toggle) is worse than a crash.
+func environValue(environ []string, name string) string {
+	for _, kv := range environ {
+		key, value, ok := strings.Cut(kv, "=")
+		if ok && key == name {
+			return value
+		}
+	}
+	return ""
+}
+
 func applyOne(c *Config, name, value string) error {
 	s, ok := registry[name]
 	if !ok {

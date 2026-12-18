@@ -165,7 +165,7 @@ No core changes, by design.
 <dir>/
 ├── orders/<32-hex-id>.json          # 0600, JSON indent 2
 ├── blobs/<32-hex-id|_system>/<kind>/<name>
-└── auth/users.json                  # 0600, email → {id, email, password_hash, created_at}
+└── auth/users.json                  # 0600, users + identity/legal/deletion fields
 ```
 
 - `_system` holds blobs without an order ID; it cannot collide with a 32-hex ID.
@@ -183,10 +183,13 @@ No core changes, by design.
   due scheduled orders, `Claim` records an **in-memory** lease (single-process only), and
   `Release` clears it. `next_attempt_at`/`attempt_history` persist through the normal JSON
   file.
-- It also implements `ports.AuthStore` (C6). Users persist in `auth/users.json` (written
-  atomically, 0600); the file uses an adapter-local record because
-  `domain.User.PasswordHash` is intentionally not a JSON field. Sessions are **in memory**,
-  keyed by `sha256(raw token)`; a restart logs everyone out (fine for dev).
+- It also implements `ports.AuthStore` (C6) and `ports.IdentityStore` (MVP Stage 2).
+  Users, verified identity, legal acceptances and deletion-request state persist in
+  `auth/users.json` (written atomically, 0600); the file uses an adapter-local record
+  because password hash/UID/source/status are intentionally not `domain.User` JSON fields.
+  Sessions and one-time token hashes are **in memory**, keyed by `sha256(raw token)`; a
+  restart logs everyone out and clears replay hashes (fine for dev). The email is replaced
+  by a unique non-deliverable tombstone on deletion.
 
 ## HTTP layer
 
@@ -204,6 +207,12 @@ No core changes, by design.
 | `POST /api/v1/auth/login` | verify credentials + session cookie |
 | `POST /api/v1/auth/logout` | revoke session + clear cookie (`204`) |
 | `GET /api/v1/auth/me` | bootstrap the SPA session |
+| `GET /api/v1/public/client-config` | SPA runtime locales/auth/legal/analytics bootstrap (`no-store`) |
+| `POST /api/v1/auth/firebase/exchange` | verify Firebase ID token → opaque app session (`firebase` mode) |
+| `POST /api/v1/account/identity-sync` | session-owned identity/phone claim sync |
+| `GET /api/v1/account/consents` | current/accepted legal versions for the session user |
+| `POST /api/v1/account/legal-acceptances` | record current server legal versions |
+| `POST /api/v1/account/deletion-requests` | delete provider identity + revoke sessions; Phase 4 owns remaining data |
 | `POST /api/v1/orders/{id}/checkout` | payment redirect URL (owner-scoped) |
 | `GET /api/v1/orders/{id}/checkout/simulate` | stub payments: mark paid + `303` dashboard |
 | `POST /webhooks/payments/stripe` | signed Stripe webhook (mounted only in stripe mode) |
@@ -219,10 +228,11 @@ No core changes, by design.
 | unmatched GET | public noindex HTML 404, except `/api/`/`/webhooks/` JSON 404 |
 
 Middleware order is `recoverer → requestID → logger`; user routes additionally pass through
-`sessionAuth` when `auth.mode=cookie`. `sessionAuth` stores the resolved user in the request
-context; handlers enforce ownership and answer `404` for non-owned orders. In
-`auth.mode=off` it is a passthrough, preserving the C5 API. Every response carries
-`X-Request-Id` (inbound value honored). Errors use one envelope:
+`sessionAuth` in `cookie`/`firebase` modes. `sessionAuth` stores the resolved user in the
+request context; handlers enforce ownership and answer `404` for non-owned orders. In
+`auth.mode=off` it is a passthrough, preserving the C5 API. Stage 2 account routes instead
+use the dedicated fail-closed `requireAccountSession` (never the off passthrough). Every
+response carries `X-Request-Id` (inbound value honored). Errors use one envelope:
 `{"error":{"code":"<snake_case>","message":"<human>"}}`, mapping
 `ErrNotFound → 404`, `ErrConflict → 409`, oversized body → 413, decode/validation →
 400, everything else → 500 (detail logged, never returned).
@@ -459,6 +469,32 @@ bodies and SameSite raise the CSRF bar for C6.
 the session user. The C5 `POST /orders/{id}/call` route and `INSTEADLY_API_KEY` are
 unchanged (dev/ops only).
 
+### Identity, consent and account (MVP Stage 2)
+
+`internal/core/ports/identity.go` adds `IdentityProvider`, `IdentityStore` and
+`LegalDocumentSource` without widening `AuthStore`/`PasswordHasher`. `domain.User` gains
+server-derived email/phone verification and internal UID/source/status fields; the public
+JSON still exposes only `id`, `email`, `email_verified`, optional `phone_number`,
+`phone_verified` and `created_at`.
+
+`internal/core/auth.FirebaseService` owns verification-before-consent, one-time token-hash
+consumption, UID-only upsert, legal acceptance, session issue, UID-checked sync, deletion
+and the `RequireVerifiedPhone` seam. `internal/adapters/identity/firebase` wraps the Admin
+SDK verifier/deletion calls; `internal/adapters/identity/fake` is the normal test seam.
+`internal/adapters/legal/fake` is a compile/test-only reviewed fixture. The composition
+root builds the Admin adapter only in firebase mode, leaves `app.Auth` nil and constructs no
+bcrypt hasher. `app.New` enforces production mode, reviewed legal availability and zero
+legacy password rows; dev serves the explicit legal-unavailable state.
+
+`httpapi` adds `/api/v1/public/client-config`, exchange, sync, consents/acceptance and
+deletion. The four account routes use the dedicated fail-closed `requireAccountSession`;
+`off` is `501`, legacy `cookie` is `404`, firebase without a session is `401` and a missing
+identity service is `501`. The legacy off-mode order passthrough is unchanged. Auth/account
+responses are `no-store`; tokens/emails/phones/request bodies are never logged. The SPA
+gets a minimal first-party history router and keyed i18n/RTL seam, initializes the Firebase
+Web SDK with in-memory persistence, and adds consent-gated `signup_completed`/
+`phone_verified` events through the Stage 1 facade. See [identity.md](identity.md).
+
 ### Payments
 
 Two adapters implement `ports.Payments`:
@@ -481,9 +517,11 @@ the adapter, redacted in `Summary`, and never logged.
 ### SPA serving and build tags
 
 `web/` is a React 19 + TypeScript + Vite app. It consumes the snake_case JSON API verbatim
-(no DTO layer), bootstraps the session with `/auth/me`, and subscribes to
-`/orders/{id}/events` with `EventSource`. There is no client router or state library; one
-`AuthProvider` context and a small `useState` view switch are enough.
+(no DTO layer), bootstraps the session with `/auth/me`, subscribes to
+`/orders/{id}/events` with `EventSource`, and (Stage 2) uses a small first-party history
+router and keyed i18n catalog for `/app/*`. The Firebase Web SDK is the only new SPA
+runtime dependency and uses in-memory persistence; the app cookie remains the durable
+session.
 
 `web/embed.go` (`//go:build webembed`) embeds `all:dist`; `web/noembed.go` (`!webembed`)
 returns a placeholder, and `web/serve.go` always compiles and serves either the embedded SPA
@@ -494,12 +532,17 @@ built with `webembed`.
 
 ### Postgres schema
 
-Migration `0002_users.sql` adds `users` (unique normalized email, bcrypt hash),
+Migration `0002_users.sql` adds `users` (unique normalized email, legacy bcrypt hash),
 `sessions` (token hash primary key, `ON DELETE CASCADE` to users, expiry index), and the
 `orders.user_id`/`paid_at`/`payment_reference` columns with an owner index and the partial
 unique payment-reference index. `orders.user_id` references `users(id)`; pre-C6 rows keep
-`NULL`. The migration runner applies `0001` then `0002` idempotently under the same advisory
-lock.
+`NULL`. Stage 2 migration `0004_firebase_identity.sql` makes the legacy hash nullable and
+adds Firebase identity/status columns and checks, `legal_acceptances`,
+`identity_token_uses` and `account_deletion_requests`. Version 3 is reserved outside this
+branch; this branch's applied set is `{1,2,4}`. The migration runner applies versions
+independently, so a later reviewed version 3 applies after 4. The identity stores and tests
+cover UID-only mapping, email conflict, one-time token races and deletion/session
+revocation.
 
 ## Speech and dialogue adapters
 

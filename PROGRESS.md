@@ -72,6 +72,21 @@
   test mode, directory data and the real-phone M0/M1 gates remain open. Stage 1 adds no
   purchase/checkout, Firebase, directory/call-card or call/transcript behavior. See
   `docs/public-site.md` and `docs/plans/mvp-phase1.md`.
+- **MVP Phase 1 Stage 2 (Phase 1B): code complete on `feat/mvp-phase2`; [PR #29](https://github.com/artemidius/Insteadly/pull/29)
+  open.** Adds Firebase Web/Admin identity, server-side ID-token
+  verification + one-time hash exchange for the existing opaque session, UID-only user
+  mapping, server-authoritative phone sync/verification with a future-route enforcement
+  seam, versioned legal acceptance, account/logout/deletion request (immediate provider
+  deletion + all-session revocation + email/phone tombstone), reviewed-legal fail-closed
+  startup, migration `0004_firebase_identity` (applied set `{1,2,4}`), and the minimal SPA
+  router/i18n/RTL/auth/account/phone/deletion surfaces with consent-gated
+  `signup_completed`/`phone_verified` analytics. Legacy `auth.mode=cookie` remains a
+  development/test compatibility path; production requires Firebase and refuses legacy
+  hashes and unavailable legal versions. The optional Admin-SDK emulator smoke was not run
+  (`firebase-tools` absent). All Firebase/Google/Apple/reCAPTCHA/Admin-credential/legal/
+  GA4/deployment gates remain open; no live provider is called by this stage. See
+  [docs/identity.md](docs/identity.md). Verification evidence is in the pull request and
+  the dated session log below.
 - **Current chunk:** none. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). The
   remaining work is the real-phone M0/M1 exits and the documented C8 hardening seams.
 - **First action of the next session:** run the real-phone gates with the operator ready —
@@ -130,6 +145,63 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-18/19 — MVP Stage 2 (Phase 1B) identity/consent/account session (Europe/Vienna)
+
+- Implemented `docs/plans/mvp-phase2.md` on `feat/mvp-phase2` from the merged Stage 1 line;
+  no primary-checkout work was read or touched and no `.firebase`/credential was copied.
+- Server: identity/legal ports and domain, local/Postgres identity stores, Admin SDK
+  verifier adapter + test fake, fixture legal source, `FirebaseService` exchange/sync/
+  consent/deletion, strict config/Firebase env, fail-closed production app checks, and the
+  Stage 2 HTTP surface. The dedicated `requireAccountSession` is used only by
+  `/api/v1/account/*`; legacy off-mode order passthrough, cookie mode and Stage 1 public
+  URLs are preserved. `auth.mode=firebase` wires no password hasher and legacy password
+  routes return `404`.
+- Data: migration `0004_firebase_identity.sql` only; applied set is `{1,2,4}` (version 3
+  reserved/untouched). Tagged tests cover the Stage 1→4 path and a later synthetic 3
+  applying after 4 without re-applying 4.
+- Legal/account: required privacy+terms manifest, reviewed-only source, fixture-only data,
+  server-owned acceptance records, production legal/legacy-password guards, UID-only and
+  email-conflict rules, one-time token hashes, provider deletion before local scrub, all-
+  session revocation, tombstones and Phase 4 boundary.
+- Web: minimal history router, keyed English i18n/RTL seam, in-memory Firebase Web SDK,
+  sign-in/sign-up/consent/account/phone/deletion screens, 404/guard states, consent-gated
+  `signup_completed`/`phone_verified`, logical CSS. Browser coverage uses a test-only Go
+  fixture with the fake identity provider resolver, fixture legal source, seeded app
+  sessions and intercepted Firebase endpoints; no live provider is contacted.
+- Verification (all final runs):
+  - `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH make verify` → green
+    (`gofmt`/`go vet`; golangci-lint optional target skipped because the binary is not
+    installed locally; full race suite; core dependency guard; Node-free build).
+  - `CGO_ENABLED=0 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...`
+    → `0 issues` (the local `/usr/bin/make` lint target skips when no binary is installed).
+  - targeted `go test -race -count=1` for core auth/config/publicsite, identity/legal
+    adapters, local storage, httpapi and app → ok.
+  - `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH make test-postgres` → green
+    (Docker/testcontainers; migration, identity, race, deletion and legacy auth tests).
+  - `cd web && npm test && npm run typecheck && npm run build` → 90 tests green (after the
+    review follow-up; `npm ci` was run before the follow-up), typecheck clean, bundle built.
+  - `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH make web-e2e` → 37 browser
+    tests green (existing public suite + new auth/account/analytics/axe/RTL cases;
+    loopback-only).
+  - Optional Firebase Auth emulator smoke was **not** run: `firebase-tools` is absent
+    (Java 21 is present). It remains optional and needs a pinned emulator CLI.
+- PR #29 review follow-up: sign-in/sign-up now refresh client-config before entering
+  `/app/consent`; legal checkbox state is keyed by `document_id`+`version`; account
+  acceptance refreshes config+consents after a `consent_required` conflict and requires a
+  new explicit click; terminal consent retries after email/password sign-up best-effort
+  delete the just-created Firebase identity (Google/Apple are not deleted). Added tests for
+  version changes, refresh paths, account conflict refresh, terminal cleanup, invalid
+  analytics `method`, phone quota/reCAPTCHA UI and phone-number log absence. Final SPA
+  suite: 90 tests; browser suite: 37 tests.
+- Environment note repeated: `/usr/bin/make` is broken by the local Xcode 16.2/macOS 26
+  issue; the documented working `/Library/Developer/CommandLineTools/usr/bin/make` was
+  used. `golangci-lint` is not installed globally; the CI-pinned v2.15.0 binary was run
+  through `go run` with `CGO_ENABLED=0` because Xcode clang is unavailable.
+- Open gates remain exactly those in [docs/identity.md](docs/identity.md), including
+  Firebase project/providers/authorized domains, Google/Apple/phone/reCAPTCHA, Admin
+  credentials/secret manager, legal/counsel versions, GA4 review, production deployment
+  and rate limiting. No live gate was closed; PR: https://github.com/artemidius/Insteadly/pull/29.
 
 ### 2026-12-17 — Live-gate robustness (Stage 8) session (Europe/Vienna)
 

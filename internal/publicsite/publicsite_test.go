@@ -675,13 +675,15 @@ func TestAssetsCachingAndProgressiveEnhancement(t *testing.T) {
 		t.Errorf("conditional asset status = %d, want 304", second.Code)
 	}
 	analytics := request(t, site, http.MethodGet, "/site/assets/analytics.js", "example.test")
-	for _, event := range []string{"page_view", "language_changed", "pricing_viewed", "cta_clicked"} {
+	for _, event := range []string{"page_view", "language_changed", "pricing_viewed", "cta_clicked", "signup_completed", "phone_verified"} {
 		if !strings.Contains(bodyOf(analytics), event) {
 			t.Errorf("analytics allowlist missing %q", event)
 		}
 	}
-	if strings.Contains(bodyOf(analytics), "email") || strings.Contains(bodyOf(analytics), "phone") {
-		t.Error("analytics facade references personal fields")
+	for _, personal := range []string{"email", "phone_number", "phoneVerified", "user_id", "id_token"} {
+		if strings.Contains(bodyOf(analytics), personal) {
+			t.Errorf("analytics facade references personal field %q", personal)
+		}
 	}
 	if got := request(t, site, http.MethodGet, "/site/assets/../content/locales.json", "example.test").Code; got != http.StatusNotFound {
 		t.Errorf("asset traversal status = %d, want 404", got)

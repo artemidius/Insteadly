@@ -5,9 +5,12 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 //go:embed migrations/*.sql
@@ -36,7 +39,19 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("postgres: create schema_migrations: %w", err)
 	}
 
-	names, err := migrationNames()
+	if err := applyMigrations(ctx, tx, migrationFS, s.log); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres: commit migrations: %w", err)
+	}
+	return nil
+}
+
+// applyMigrations applies each not-yet-applied file independently. Versions need not be
+// contiguous: a later reviewed version 3 applies after an existing 4.
+func applyMigrations(ctx context.Context, tx pgx.Tx, fsys fs.FS, log *slog.Logger) error {
+	names, err := migrationNames(fsys)
 	if err != nil {
 		return err
 	}
@@ -54,7 +69,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if applied {
 			continue
 		}
-		body, err := migrationFS.ReadFile("migrations/" + name)
+		body, err := fs.ReadFile(fsys, "migrations/"+name)
 		if err != nil {
 			return fmt.Errorf("postgres: read migration %s: %w", name, err)
 		}
@@ -66,17 +81,16 @@ func (s *Store) Migrate(ctx context.Context) error {
 		); err != nil {
 			return fmt.Errorf("postgres: record migration %d: %w", version, err)
 		}
-		s.log.Info("postgres: migration applied", "version", version, "file", name)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("postgres: commit migrations: %w", err)
+		if log != nil {
+			log.Info("postgres: migration applied", "version", version, "file", name)
+		}
 	}
 	return nil
 }
 
-// migrationNames returns the embedded .sql files sorted by version prefix.
-func migrationNames() ([]string, error) {
-	entries, err := fs.ReadDir(migrationFS, "migrations")
+// migrationNames returns the .sql files in fsys/migrations sorted by version prefix.
+func migrationNames(fsys fs.FS) ([]string, error) {
+	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list migrations: %w", err)
 	}

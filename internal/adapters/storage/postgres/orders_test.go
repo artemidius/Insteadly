@@ -258,9 +258,9 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&migrations); err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	// 0001_orders + C6's 0002_users.
-	if migrations != 2 {
-		t.Errorf("schema_migrations = %d, want 2", migrations)
+	// 0001_orders, 0002_users and Stage 2's 0004_firebase_identity (version 3 is reserved).
+	if migrations != 3 {
+		t.Errorf("schema_migrations = %d, want 3", migrations)
 	}
 }
 

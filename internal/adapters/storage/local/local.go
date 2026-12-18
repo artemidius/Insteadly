@@ -34,8 +34,9 @@ type Store struct {
 
 	// authMu guards the persisted users file and the in-memory session map. It is
 	// separate from mu so auth traffic cannot contend with order writes.
-	authMu   sync.RWMutex
-	sessions map[string]domain.Session
+	authMu    sync.RWMutex
+	sessions  map[string]domain.Session
+	tokenUses map[string]time.Time
 }
 
 // lease is one in-memory scheduler claim held by owner until until.
@@ -57,9 +58,10 @@ func New(dir string) (*Store, error) {
 		}
 	}
 	return &Store{
-		dir:      dir,
-		leases:   make(map[domain.OrderID]lease),
-		sessions: make(map[string]domain.Session),
+		dir:       dir,
+		leases:    make(map[domain.OrderID]lease),
+		sessions:  make(map[string]domain.Session),
+		tokenUses: make(map[string]time.Time),
 	}, nil
 }
 

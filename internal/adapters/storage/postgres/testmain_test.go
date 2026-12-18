@@ -45,6 +45,8 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testDSN = dsn
+	// Internal-package migration tests read this to use the same ephemeral database.
+	_ = os.Setenv("INSTEADLY_TEST_POSTGRES_DSN", testDSN)
 	code := m.Run()
 	if err := testcontainers.TerminateContainer(container); err != nil {
 		fmt.Fprintf(os.Stderr, "terminate postgres container: %v\n", err)
@@ -71,7 +73,8 @@ func newTestStore(t *testing.T) *pgstore.Store {
 		store.Close()
 		t.Fatalf("pgx.Connect: %v", err)
 	}
-	if _, err := conn.Exec(ctx, `TRUNCATE orders, sessions, users CASCADE`); err != nil {
+	if _, err := conn.Exec(ctx, `TRUNCATE orders, sessions, users,
+		legal_acceptances, account_deletion_requests, identity_token_uses CASCADE`); err != nil {
 		_ = conn.Close(ctx)
 		store.Close()
 		t.Fatalf("truncate orders: %v", err)

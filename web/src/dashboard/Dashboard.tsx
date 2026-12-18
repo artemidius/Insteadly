@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { useRouter } from '../router'
 import { OrderDetail } from '../orders/OrderDetail'
 import { OrderForm } from '../orders/OrderForm'
 import { OrderList } from '../orders/OrderList'
@@ -12,7 +13,8 @@ function initialSelectedOrder(): string | null {
 }
 
 export function Dashboard() {
-  const { user, logout } = useAuth()
+  const { user, logout, config } = useAuth()
+  const { navigate } = useRouter()
   const [orders, setOrders] = useState<Order[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedOrder)
   const [loading, setLoading] = useState(true)
@@ -57,11 +59,16 @@ export function Dashboard() {
     <div className="dashboard">
       <header className="topbar">
         <div>
-          <h1>Insteadly</h1>
+          <h1 data-route-heading>Insteadly</h1>
           <p className="muted">Your phone assistant for medical appointments</p>
         </div>
         <div className="account">
           <span>{user?.email}</span>
+          {config?.auth.mode === 'firebase' && (
+            <button type="button" className="link" onClick={() => navigate('/app/account')}>
+              Account
+            </button>
+          )}
           <button type="button" onClick={handleLogout}>
             Sign out
           </button>

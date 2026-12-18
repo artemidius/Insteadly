@@ -4,12 +4,20 @@
 (function (global) {
   'use strict';
 
-  var ALLOWLIST_VERSION = '2026-12-18.1';
+  var ALLOWLIST_VERSION = '2026-12-18.2';
   var ALLOWED = {
     page_view: ['page_id', 'path', 'locale'],
     language_changed: ['from', 'to'],
     pricing_viewed: ['locale', 'catalogue_version'],
-    cta_clicked: ['cta_id', 'locale']
+    cta_clicked: ['cta_id', 'locale'],
+    signup_completed: ['locale', 'method'],
+    phone_verified: ['locale']
+  };
+  // Values that would turn a narrow event into free text or an identifier are rejected.
+  var ENUMS = {
+    signup_completed: {
+      method: ['password', 'google', 'apple', 'phone']
+    }
   };
 
   function filterEvent(name, props) {
@@ -24,6 +32,10 @@
         if (Object.prototype.hasOwnProperty.call(props, key)) {
           var value = props[key];
           if (typeof value === 'string' || typeof value === 'number') {
+            if (ENUMS[name] && ENUMS[name][key] && ENUMS[name][key].indexOf(value) === -1) {
+              if (key === 'method') { return null; }
+              continue;
+            }
             clean[key] = value;
           }
         }

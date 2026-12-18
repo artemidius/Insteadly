@@ -11,6 +11,7 @@ import (
 
 	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	dialogueopenai "github.com/artemidius/insteadly/internal/adapters/dialogue/openai"
+	identityfirebase "github.com/artemidius/insteadly/internal/adapters/identity/firebase"
 	notifylog "github.com/artemidius/insteadly/internal/adapters/notify/log"
 	notifywebhook "github.com/artemidius/insteadly/internal/adapters/notify/webhook"
 	"github.com/artemidius/insteadly/internal/adapters/password/bcrypt"
@@ -34,32 +35,32 @@ import (
 // buildStorage returns the order/blob storage, the scheduler store, the auth store, and a
 // closer for the durable handle. In postgres mode blobs stay on the local adapter (C5 does
 // not build a Postgres blob store), so Local.Dir remains required.
-func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, io.Closer, error) {
+func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, io.Closer, error) {
 	switch c.Provider {
 	case "local":
 		store, err := local.New(c.Local.Dir)
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, err
 		}
-		return store, store, store, nopCloser{}, nil
+		return store, store, store, store, nopCloser{}, nil
 	case "postgres":
 		blobs, err := local.New(c.Local.Dir)
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, err
 		}
 		openCtx, cancel := context.WithTimeout(ctx, storageOpenTimeout)
 		defer cancel()
 		store, err := postgres.New(openCtx, postgres.Config{DSN: c.Postgres.DSN, Logger: log})
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, err
 		}
 		if err := store.Migrate(openCtx); err != nil {
 			_ = store.Close()
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, err
 		}
-		return compositeStorage{orders: store, blobs: blobs}, store, store, store, nil
+		return compositeStorage{orders: store, blobs: blobs}, store, store, store, store, nil
 	default:
-		return nil, nil, nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
+		return nil, nil, nil, nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
 	}
 }
 
@@ -213,6 +214,19 @@ func buildNotifier(c config.Notify, log *slog.Logger) (ports.Notifier, error) {
 	default:
 		return nil, fmt.Errorf("unknown provider %q", c.Provider)
 	}
+}
+
+// identityProviderBuilder is a test seam for the composition root. It is unexported and
+// no environment switch can select the fake; production always uses the Admin SDK.
+var identityProviderBuilder = func(ctx context.Context, cfg config.Firebase) (ports.IdentityProvider, error) {
+	return identityfirebase.New(ctx, identityfirebase.Config{
+		ProjectID:       cfg.ProjectID,
+		CredentialsFile: cfg.CredentialsFile,
+	})
+}
+
+func buildIdentityProvider(ctx context.Context, cfg config.Firebase) (ports.IdentityProvider, error) {
+	return identityProviderBuilder(ctx, cfg)
 }
 
 // buildPasswordHasher selects the password hasher. bcrypt lives in the adapter layer; the
