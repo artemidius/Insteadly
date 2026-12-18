@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AuthProvider } from './AuthProvider'
+import { AuthProvider, useAuth } from './AuthProvider'
 import { FirebaseSignUp } from './FirebaseSignUp'
 import { I18nProvider } from '../i18n'
 import { RouterProvider } from '../router'
@@ -66,11 +66,21 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function renderSignUp(config: PublicClientConfig, exchange: () => Response) {
+function ConfigProbe() {
+  const { config } = useAuth()
+  const privacy = config?.legal.required.find((document) => document.document_id === 'privacy')
+  return <span data-testid="config-privacy-version">{privacy?.version ?? ''}</span>
+}
+
+function renderSignUp(config: PublicClientConfig, exchange: () => Response, nextConfig?: PublicClientConfig) {
   window.history.replaceState({}, '', '/app/sign-up')
+  let configCalls = 0
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
-    if (url.endsWith('/api/v1/public/client-config')) return json(config)
+    if (url.endsWith('/api/v1/public/client-config')) {
+      configCalls += 1
+      return json(configCalls === 1 || !nextConfig ? config : nextConfig)
+    }
     if (url.endsWith('/api/v1/auth/me')) {
       return json({ error: { code: 'unauthorized', message: 'session required' } }, 401)
     }
@@ -83,6 +93,7 @@ function renderSignUp(config: PublicClientConfig, exchange: () => Response) {
       <RouterProvider>
         <I18nProvider serverLocales={config.locales}>
           <FirebaseSignUp />
+          <ConfigProbe />
         </I18nProvider>
       </RouterProvider>
     </AuthProvider>,
@@ -182,17 +193,30 @@ describe('FirebaseSignUp', () => {
     expect(window.location.pathname).toBe('/app/sign-up')
   })
 
-  it('keeps the just-created identity for the consent step rather than deleting it', async () => {
+  it('keeps the just-created identity and refreshes config for the consent step', async () => {
     mocks.freshFirebaseIDToken.mockResolvedValueOnce('consent-token').mockResolvedValueOnce('pending-token')
-    renderSignUp(firebaseConfig, () => {
-      return json({ error: { code: 'consent_required', message: 'current legal terms must be accepted' } }, 409)
-    })
+    const changedConfig = {
+      ...firebaseConfig,
+      legal: {
+        ready: true,
+        required: firebaseConfig.legal.required.map((document) =>
+          document.document_id === 'privacy' ? { ...document, version: 'fixture-privacy-2' } : document,
+        ),
+      },
+    }
+    const fetchMock = renderSignUp(
+      firebaseConfig,
+      () => json({ error: { code: 'consent_required', message: 'current legal terms must be accepted' } }, 409),
+      changedConfig,
+    )
     await screen.findByRole('heading', { name: 'Create an account' })
     checkRequired()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'consent@example.test' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
     await waitFor(() => expect(window.location.pathname).toBe('/app/consent'))
+    await waitFor(() => expect(screen.getByTestId('config-privacy-version')).toHaveTextContent('fixture-privacy-2'))
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/public/client-config'))).toHaveLength(2)
     expect(mocks.deleteCurrentFirebaseUser).not.toHaveBeenCalled()
     expect(mocks.signOutFirebase).not.toHaveBeenCalled()
     expect(window.location.href).not.toContain('pending-token')

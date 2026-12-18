@@ -5,7 +5,7 @@ import { useI18n } from '../i18n'
 import { pathWithReturn, returnPathFromSearch, useRouter } from '../router'
 import { AuthMethodButtons } from './AuthMethodButtons'
 import { useAuth } from './AuthProvider'
-import { LegalCheckboxes } from './LegalCheckboxes'
+import { LegalCheckboxes, legalDocumentKey } from './LegalCheckboxes'
 import {
   createEmailPassword,
   deleteCurrentFirebaseUser,
@@ -16,7 +16,7 @@ import {
 import { exchangeWithRecovery, flowErrorMessage, isConsentRequired } from './firebaseFlow'
 
 export function FirebaseSignUp() {
-  const { config, setUser, setPendingIdentity } = useAuth()
+  const { config, setUser, setPendingIdentity, refreshConfig } = useAuth()
   const { navigate, search } = useRouter()
   const { t, locale } = useI18n()
   const [email, setEmail] = useState('')
@@ -60,7 +60,7 @@ export function FirebaseSignUp() {
     )
   }
   const required = config.legal.required
-  const allAccepted = required.length > 0 && required.every((document) => checked[document.document_id] === true)
+  const allAccepted = required.length > 0 && required.every((document) => checked[legalDocumentKey(document)] === true)
   const acceptedLegal = required.map((document) => ({ document_id: document.document_id, version: document.version }))
 
   async function completeSignUp(firebaseUser: FirebaseUser, method: 'password' | 'google' | 'apple', createdWithPassword: boolean) {
@@ -78,6 +78,7 @@ export function FirebaseSignUp() {
         try {
           const idToken = await freshFirebaseIDToken(firebaseUser)
           setPendingIdentity({ idToken, method, signupIntent: true, returnTo })
+          await refreshConfig()
           navigate('/app/consent')
         } catch (refreshError) {
           await signOutFirebase()
@@ -144,7 +145,7 @@ export function FirebaseSignUp() {
         <LegalCheckboxes
           documents={required}
           checked={checked}
-          onChange={(documentID, isChecked) => setChecked((previous) => ({ ...previous, [documentID]: isChecked }))}
+          onChange={(documentKey, isChecked) => setChecked((previous) => ({ ...previous, [documentKey]: isChecked }))}
           idPrefix="signup-legal"
         />
         {!allAccepted && <p className="muted">{t('signup_legal_need_all')}</p>}

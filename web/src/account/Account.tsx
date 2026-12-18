@@ -11,7 +11,7 @@ import type { ConsentsResponse } from '../types'
 import { PhoneVerification } from './PhoneVerification'
 
 export function Account() {
-  const { user, config, setUser, logout } = useAuth()
+  const { user, config, setUser, logout, refreshConfig } = useAuth()
   const { t, formatDate, formatDateTime, locale, locales, setLocale } = useI18n()
   const { navigate } = useRouter()
   const [consents, setConsents] = useState<ConsentsResponse | null>(null)
@@ -48,6 +48,22 @@ export function Account() {
 
   if (!user || !config) return null
 
+  async function reloadConsents() {
+    setConsentsLoading(true)
+    setConsentsError(null)
+    try {
+      setConsents(await api.consents())
+    } catch (err) {
+      setConsentsError(
+        err instanceof ApiError && err.code === 'legal_unavailable'
+          ? t('account_legal_unavailable')
+          : flowErrorMessage(err, t),
+      )
+    } finally {
+      setConsentsLoading(false)
+    }
+  }
+
   async function acceptCurrent() {
     if (!consents) return
     setAccepting(true)
@@ -58,6 +74,11 @@ export function Account() {
       )
       setConsents(updated)
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'consent_required') {
+        await refreshConfig()
+        await reloadConsents()
+        return
+      }
       setConsentsError(flowErrorMessage(err, t))
     } finally {
       setAccepting(false)

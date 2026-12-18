@@ -13,7 +13,7 @@ import {
 import { exchangeWithRecovery, flowErrorMessage, isConsentRequired } from './firebaseFlow'
 
 export function FirebaseSignIn() {
-  const { config, setUser, setPendingIdentity } = useAuth()
+  const { config, setUser, setPendingIdentity, refreshConfig } = useAuth()
   const { navigate, search } = useRouter()
   const { t, locale } = useI18n()
   const [email, setEmail] = useState('')
@@ -73,6 +73,7 @@ export function FirebaseSignIn() {
         try {
           const idToken = await freshFirebaseIDToken(firebaseUser)
           setPendingIdentity({ idToken, method, signupIntent: false, returnTo })
+          await refreshConfig()
           navigate('/app/consent')
         } catch (refreshError) {
           await signOutFirebase()

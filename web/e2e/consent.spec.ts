@@ -63,6 +63,8 @@ test.describe('consent and analytics facade', () => {
         filtered: api.filterEvent('page_view', {
           page_id: 'home', path: '/en/', locale: 'en', email: 'a@example.test', query: 'x',
         }),
+        invalidSignupMethod: api.filterEvent('signup_completed', { locale: 'en', method: 'email' }),
+        validSignupMethod: api.filterEvent('signup_completed', { locale: 'en', method: 'password' }),
       }
     })
     expect(result.allowedEvents.sort()).toEqual(
@@ -72,6 +74,11 @@ test.describe('consent and analytics facade', () => {
     expect(result.filtered).toEqual({
       name: 'page_view',
       params: { page_id: 'home', path: '/en/', locale: 'en' },
+    })
+    expect(result.invalidSignupMethod).toBeNull()
+    expect(result.validSignupMethod).toEqual({
+      name: 'signup_completed',
+      params: { locale: 'en', method: 'password' },
     })
   })
 })

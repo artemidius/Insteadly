@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AuthProvider } from './AuthProvider'
+import { AuthProvider, useAuth } from './AuthProvider'
 import { FirebaseSignIn } from './FirebaseSignIn'
 import { I18nProvider } from '../i18n'
 import { RouterProvider } from '../router'
@@ -72,11 +72,25 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function renderSignIn(config: PublicClientConfig, handler: (url: string, init?: RequestInit) => Response) {
+function ConfigProbe() {
+  const { config } = useAuth()
+  const privacy = config?.legal.required.find((document) => document.document_id === 'privacy')
+  return <span data-testid="config-privacy-version">{privacy?.version ?? ''}</span>
+}
+
+function renderSignIn(
+  config: PublicClientConfig,
+  handler: (url: string, init?: RequestInit) => Response,
+  nextConfig?: PublicClientConfig,
+) {
   window.history.replaceState({}, '', '/app/sign-in')
+  let configCalls = 0
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
-    if (url.endsWith('/api/v1/public/client-config')) return json(config)
+    if (url.endsWith('/api/v1/public/client-config')) {
+      configCalls += 1
+      return json(configCalls === 1 || !nextConfig ? config : nextConfig)
+    }
     return handler(url, init)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -85,6 +99,7 @@ function renderSignIn(config: PublicClientConfig, handler: (url: string, init?: 
       <RouterProvider>
         <I18nProvider serverLocales={config.locales}>
           <FirebaseSignIn />
+          <ConfigProbe />
         </I18nProvider>
       </RouterProvider>
     </AuthProvider>,
@@ -137,20 +152,35 @@ describe('FirebaseSignIn', () => {
     expect(window.location.href).not.toContain('fake-id-token')
   })
 
-  it('moves to in-memory consent when the server requires current legal versions', async () => {
+  it('refreshes client-config and moves to in-memory consent when the server requires current legal versions', async () => {
     mocks.freshFirebaseIDToken.mockResolvedValueOnce('consent-token').mockResolvedValueOnce('pending-token')
-    renderSignIn(firebaseConfig, (url) => {
-      if (url.endsWith('/api/v1/auth/firebase/exchange')) {
-        return json({ error: { code: 'consent_required', message: 'current legal terms must be accepted' } }, 409)
-      }
-      return defaultHandler(url)
-    })
+    const changedConfig = {
+      ...firebaseConfig,
+      legal: {
+        ready: true,
+        required: firebaseConfig.legal.required.map((document) =>
+          document.document_id === 'privacy' ? { ...document, version: 'fixture-privacy-2' } : document,
+        ),
+      },
+    }
+    const fetchMock = renderSignIn(
+      firebaseConfig,
+      (url) => {
+        if (url.endsWith('/api/v1/auth/firebase/exchange')) {
+          return json({ error: { code: 'consent_required', message: 'current legal terms must be accepted' } }, 409)
+        }
+        return defaultHandler(url)
+      },
+      changedConfig,
+    )
     await screen.findByRole('heading', { name: 'Sign in' })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'user@example.test' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
 
     await waitFor(() => expect(window.location.pathname).toBe('/app/consent'))
+    await waitFor(() => expect(screen.getByTestId('config-privacy-version')).toHaveTextContent('fixture-privacy-2'))
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/public/client-config'))).toHaveLength(2)
     expect(window.location.href).not.toContain('pending-token')
     expect(window.location.href).not.toContain('consent-token')
     expect(window.localStorage.length).toBe(0)

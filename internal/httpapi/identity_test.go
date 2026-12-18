@@ -513,7 +513,9 @@ func TestIdentityLogsDoNotContainTokenEmailOrPhone(t *testing.T) {
 	_ = legal
 	_ = store
 	a.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	provider.AddToken("sensitive-id-token-value", testIdentity("uid-log", "log@example.test", time.Now()))
+	identity := testIdentity("uid-log", "log@example.test", time.Now())
+	identity.PhoneNumber = "+99900000000"
+	provider.AddToken("sensitive-id-token-value", identity)
 	ts := httptest.NewServer(New(cfg, a, "test-version").Handler)
 	t.Cleanup(ts.Close)
 	resp := exchange(t, ts, "sensitive-id-token-value", true)
@@ -529,7 +531,7 @@ func TestIdentityLogsDoNotContainTokenEmailOrPhone(t *testing.T) {
 		t.Fatalf("invalid status = %d", resp.StatusCode)
 	}
 	out := logs.String()
-	for _, secret := range []string{"sensitive-id-token-value", "another-sensitive-token", "log@example.test"} {
+	for _, secret := range []string{"sensitive-id-token-value", "another-sensitive-token", "log@example.test", "+99900000000"} {
 		if strings.Contains(out, secret) {
 			t.Errorf("logs leak %q: %s", secret, out)
 		}

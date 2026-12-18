@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { useI18n } from '../i18n'
 import { signInPath, useRouter } from '../router'
 import { useAuth } from './AuthProvider'
-import { LegalCheckboxes } from './LegalCheckboxes'
-import { currentFirebaseUser, freshFirebaseIDToken, signOutFirebase } from './firebase'
+import { LegalCheckboxes, legalDocumentKey } from './LegalCheckboxes'
+import { currentFirebaseUser, deleteCurrentFirebaseUser, freshFirebaseIDToken, signOutFirebase } from './firebase'
 import { exchangeWithRecovery, flowErrorMessage, isConsentRequired } from './firebaseFlow'
 
 export function Consent() {
@@ -43,7 +43,7 @@ export function Consent() {
     )
   }
   const required = config.legal.required
-  const allAccepted = required.length > 0 && required.every((document) => checked[document.document_id] === true)
+  const allAccepted = required.length > 0 && required.every((document) => checked[legalDocumentKey(document)] === true)
   const acceptedLegal = required.map((document) => ({ document_id: document.document_id, version: document.version }))
 
   async function getToken(): Promise<string> {
@@ -76,6 +76,13 @@ export function Consent() {
         setError(t('consent_need_all'))
         return
       }
+      if (pendingIdentity.signupIntent && pendingIdentity.method === 'password') {
+        try {
+          await deleteCurrentFirebaseUser()
+        } catch {
+          // Best effort: sign-in is still cleared below if provider deletion fails.
+        }
+      }
       await signOutFirebase()
       setError(flowErrorMessage(err, t))
     } finally {
@@ -98,7 +105,7 @@ export function Consent() {
         <LegalCheckboxes
           documents={required}
           checked={checked}
-          onChange={(documentID, isChecked) => setChecked((previous) => ({ ...previous, [documentID]: isChecked }))}
+          onChange={(documentKey, isChecked) => setChecked((previous) => ({ ...previous, [documentKey]: isChecked }))}
           idPrefix="consent-legal"
         />
         {!allAccepted && <p className="muted">{t('consent_need_all')}</p>}

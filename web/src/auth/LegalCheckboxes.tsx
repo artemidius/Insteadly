@@ -1,10 +1,14 @@
 import type { LegalDocumentVersion } from '../types'
 import { useI18n } from '../i18n'
 
+export function legalDocumentKey(document: Pick<LegalDocumentVersion, 'document_id' | 'version'>): string {
+  return `${document.document_id}@${document.version}`
+}
+
 interface LegalCheckboxesProps {
   documents: LegalDocumentVersion[]
   checked: Record<string, boolean>
-  onChange: (documentID: string, checked: boolean) => void
+  onChange: (documentKey: string, checked: boolean) => void
   idPrefix: string
 }
 
@@ -14,14 +18,15 @@ export function LegalCheckboxes({ documents, checked, onChange, idPrefix }: Lega
     <fieldset className="legal-options">
       <legend>{t('signup_legal_required')}</legend>
       {documents.map((document) => {
-        const id = `${idPrefix}-${document.document_id}`
+        const key = legalDocumentKey(document)
+        const id = `${idPrefix}-${document.document_id}-${document.version}`
         return (
-          <div className="legal-option" key={`${document.document_id}-${document.version}`}>
+          <div className="legal-option" key={key}>
             <input
               id={id}
               type="checkbox"
-              checked={checked[document.document_id] === true}
-              onChange={(event) => onChange(document.document_id, event.target.checked)}
+              checked={checked[key] === true}
+              onChange={(event) => onChange(key, event.target.checked)}
             />
             <label htmlFor={id}>
               {t('signup_legal_item', {

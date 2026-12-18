@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   createRecaptchaVerifier: vi.fn(),
   sendPhoneLinkCode: vi.fn(),
   confirmPhoneLinkCode: vi.fn(),
-  firebaseErrorMessage: vi.fn(() => 'Safe auth error'),
+  firebaseErrorMessage: vi.fn((_error?: unknown) => 'Safe auth error'),
   trackConsentEvent: vi.fn(),
 }))
 
@@ -105,6 +105,14 @@ function renderAccount(accountUser: User, handler: (url: string, init?: RequestI
 const firebaseUser = { uid: 'firebase-uid' }
 
 beforeEach(() => {
+  mocks.firebaseErrorMessage.mockImplementation((error: unknown) => {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : ''
+    if (code === 'auth/quota-exceeded') return 'Phone verification is temporarily unavailable.'
+    if (code === 'auth/captcha-check-failed') return 'The verification check failed. Try again.'
+    return 'Safe auth error'
+  })
   mocks.signOutFirebase.mockResolvedValue(undefined)
   mocks.currentFirebaseUser.mockReturnValue(null)
   mocks.signInEmailPassword.mockResolvedValue(firebaseUser)
@@ -272,6 +280,113 @@ describe('Account', () => {
     expect(mocks.signOutFirebase).toHaveBeenCalled()
     expect(screen.queryByText('+99900000000 · Verified')).not.toBeInTheDocument()
     expect(mocks.trackConsentEvent).not.toHaveBeenCalled()
+  })
+
+  it('refreshes config and consents after a legal acceptance conflict, then accepts again only on a new click', async () => {
+    const initial = { ...consents, up_to_date: false }
+    const updated: ConsentsResponse = {
+      ...consents,
+      current: [
+        { ...config.legal.required[0], version: 'v3' },
+        config.legal.required[1],
+      ],
+      up_to_date: false,
+    }
+    const accepted: ConsentsResponse = {
+      ...updated,
+      accepted: [
+        { document_id: 'privacy', version: 'v3', effective_date: '2026-12-18', locale: 'en', accepted_at: '2026-12-18T11:00:00Z' },
+        consents.accepted[1],
+      ],
+      up_to_date: true,
+    }
+    let configCalls = 0
+    let consentsCalls = 0
+    let acceptCalls = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/v1/public/client-config')) {
+        configCalls += 1
+        return json(config)
+      }
+      if (url.endsWith('/api/v1/auth/me')) {
+        return json({ user: user({ phone_verified: true, phone_number: '+99900000000' }) })
+      }
+      if (url.endsWith('/api/v1/account/consents') && (init?.method ?? 'GET') === 'GET') {
+        consentsCalls += 1
+        return json(consentsCalls === 1 ? initial : updated)
+      }
+      if (url.endsWith('/api/v1/account/legal-acceptances')) {
+        acceptCalls += 1
+        return acceptCalls === 1
+          ? json({ error: { code: 'consent_required', message: 'current legal terms must be accepted' } }, 409)
+          : json(accepted)
+      }
+      return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    window.history.replaceState({}, '', '/app/account')
+    render(
+      <AuthProvider>
+        <RouterProvider>
+          <I18nProvider serverLocales={config.locales}>
+            <Account />
+          </I18nProvider>
+        </RouterProvider>
+      </AuthProvider>,
+    )
+    await screen.findByText('Current legal versions still need acceptance.')
+    fireEvent.click(screen.getByRole('button', { name: 'Accept current versions' }))
+
+    await waitFor(() => expect(screen.getByText(/Privacy · Version v3/)).toBeInTheDocument())
+    expect(configCalls).toBe(2)
+    expect(consentsCalls).toBe(2)
+    expect(acceptCalls).toBe(1)
+    expect(screen.getByRole('button', { name: 'Accept current versions' })).toBeEnabled()
+    expect(screen.queryByText('Current legal versions are accepted.')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept current versions' }))
+    await screen.findByText('Current legal versions are accepted.')
+    expect(acceptCalls).toBe(2)
+    const acceptanceCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/account/legal-acceptances'))
+    expect(JSON.parse(String((acceptanceCalls[1]?.[1] as RequestInit).body))).toEqual({
+      accepted_legal: [
+        { document_id: 'privacy', version: 'v3' },
+        { document_id: 'terms', version: 'v1' },
+      ],
+    })
+  })
+
+  it('shows the phone quota failure instead of claiming verification', async () => {
+    mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
+    mocks.sendPhoneLinkCode.mockRejectedValueOnce({ code: 'auth/quota-exceeded' })
+    const unverified = user({ phone_verified: false })
+    renderAccount(unverified, (url, init) => {
+      if (url.endsWith('/api/v1/account/identity-sync') && init?.method === 'POST') return json({ user: unverified })
+      return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+    })
+    const phone = await screen.findByLabelText('Phone number')
+    fireEvent.change(phone, { target: { value: '+99900000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Phone verification is temporarily unavailable.')
+    expect(screen.queryByText('Phone verified.')).not.toBeInTheDocument()
+  })
+
+  it('shows a reCAPTCHA failure during phone verification', async () => {
+    mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
+    mocks.createRecaptchaVerifier.mockImplementationOnce(() => {
+      throw { code: 'auth/captcha-check-failed' }
+    })
+    const unverified = user({ phone_verified: false })
+    renderAccount(unverified, (url, init) => {
+      if (url.endsWith('/api/v1/account/identity-sync') && init?.method === 'POST') return json({ user: unverified })
+      return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+    })
+    const phone = await screen.findByLabelText('Phone number')
+    fireEvent.change(phone, { target: { value: '+99900000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The verification check failed. Try again.')
+    expect(mocks.sendPhoneLinkCode).not.toHaveBeenCalled()
   })
 
   it('logs out through the app endpoint, clears Firebase, and returns to sign-in', async () => {

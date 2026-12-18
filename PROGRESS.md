@@ -179,13 +179,21 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
     adapters, local storage, httpapi and app → ok.
   - `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH make test-postgres` → green
     (Docker/testcontainers; migration, identity, race, deletion and legacy auth tests).
-  - `cd web && npm ci && npm test && npm run typecheck && npm run build` → 82 tests green,
-    typecheck clean, bundle built.
+  - `cd web && npm test && npm run typecheck && npm run build` → 90 tests green (after the
+    review follow-up; `npm ci` was run before the follow-up), typecheck clean, bundle built.
   - `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH make web-e2e` → 37 browser
     tests green (existing public suite + new auth/account/analytics/axe/RTL cases;
     loopback-only).
   - Optional Firebase Auth emulator smoke was **not** run: `firebase-tools` is absent
     (Java 21 is present). It remains optional and needs a pinned emulator CLI.
+- PR #29 review follow-up: sign-in/sign-up now refresh client-config before entering
+  `/app/consent`; legal checkbox state is keyed by `document_id`+`version`; account
+  acceptance refreshes config+consents after a `consent_required` conflict and requires a
+  new explicit click; terminal consent retries after email/password sign-up best-effort
+  delete the just-created Firebase identity (Google/Apple are not deleted). Added tests for
+  version changes, refresh paths, account conflict refresh, terminal cleanup, invalid
+  analytics `method`, phone quota/reCAPTCHA UI and phone-number log absence. Final SPA
+  suite: 90 tests; browser suite: 37 tests.
 - Environment note repeated: `/usr/bin/make` is broken by the local Xcode 16.2/macOS 26
   issue; the documented working `/Library/Developer/CommandLineTools/usr/bin/make` was
   used. `golangci-lint` is not installed globally; the CI-pinned v2.15.0 binary was run
