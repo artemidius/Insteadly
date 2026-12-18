@@ -71,6 +71,18 @@ out of scope: River/durable outbox, CSRF/reset/email-verify/rate limiting, a Pos
 store, and the Q5 deployment target. See [docs/architecture.md](docs/architecture.md),
 [docs/recording.md](docs/recording.md), and [docs/notifications.md](docs/notifications.md).
 
+**MVP Phase 1 Stage 1 (Phase 1A)** is implemented on `feat/mvp-phase1`: a server-rendered
+public site in the Go binary at `/en/...`, reviewed English page set with the review +
+release-allowlist indexability gate, i18n/RTL infrastructure, review-gated legal drafts,
+consent UI and an off-by-default public analytics facade, SEO artifacts, and a
+server-owned read-only pack/market catalogue with its deterministic expiry contract.
+The authenticated SPA moved from `/` to `/app/` (legacy `/dashboard` and `/orders` remain
+noindex). See [docs/public-site.md](docs/public-site.md). Stage 1 does **not** close any
+Phase 0 gate: legal/counsel sign-off and legal identity, owner contact details for
+Help/About, GA4 property and privacy review, Search Console/Bing verification, canonical
+origin/domain/DNS/deployment, Firebase/Apple, Stripe test mode, directory data and the
+real-phone gate remain open. No live provider/credential was used.
+
 Design of record: [DESIGN.md](DESIGN.md). Chunk plans live in [`plans/`](plans/).
 
 ## Quickstart
@@ -82,7 +94,8 @@ the Go-only `make verify` does not need Node.
 ```bash
 make build                # builds the SPA and embeds it -> bin/insteadly (needs Node/npm)
 ./bin/insteadly           # listens on 127.0.0.1:8080, data in ./data
-# open http://127.0.0.1:8080/ for the web app (auth defaults to off; see below)
+# public site: http://127.0.0.1:8080/en/ (set INSTEADLY_PUBLIC_SITE_ORIGIN to index locally)
+# web app:     http://127.0.0.1:8080/app/ (auth defaults to off; see below)
 
 curl -s http://127.0.0.1:8080/healthz | jq .
 curl -s -X POST http://127.0.0.1:8080/api/v1/orders \
@@ -98,20 +111,21 @@ the scheduler is enabled. In the default `auth.mode=off` the web UI's auth calls
 
 ```bash
 INSTEADLY_AUTH_MODE=cookie ./bin/insteadly
-# http://127.0.0.1:8080/ -> Create account -> Place order -> Pay and schedule
+# http://127.0.0.1:8080/app/ -> Create account -> Place order -> Pay and schedule
 ```
 
 For frontend development with hot reload, run the Go API and Vite separately; Vite proxies
 `/api`, `/webhooks`, and `/healthz` to `127.0.0.1:8080`:
 
 ```bash
-INSTEADLY_AUTH_MODE=cookie ./bin/insteadly       # terminal 1
-cd web && npm ci && npm run dev                  # terminal 2 -> http://127.0.0.1:5173/
+INSTEADLY_AUTH_MODE=cookie ./bin/insteadly       # terminal 1 (public site at /en/)
+cd web && npm ci && npm run dev                  # terminal 2 -> http://127.0.0.1:5173/ (SPA only)
 ```
 
 Backend-only builds and CI do **not** need Node: `make verify` uses `make build-go` and the
 `web` package compiles its placeholder handler. `make web` runs `npm ci`, the Vite build,
-and Vitest.
+and Vitest. Public pages are SSR by the Go binary; the Vite dev server still serves the
+SPA only, while the public site runs at `http://127.0.0.1:8080/en/`.
 
 To let the scheduler dial an order in the no-env/demo flow, make it eligible through the
 place-call endpoint (the scheduler picks it up outside opening windows only when the window
@@ -143,6 +157,11 @@ ignored.
 |---|---|---|
 | `INSTEADLY_HTTP_ADDR` | `127.0.0.1:8080` | `host:port` |
 | `INSTEADLY_HTTP_PUBLIC_URL` | — | public **https** origin Twilio reaches (tunnel URL); required when telephony is twilio in `voice-api` mode |
+| `INSTEADLY_PUBLIC_SITE_ORIGIN` | — | canonical public site origin (absolute URL, https; loopback http allowed for local/test). Empty = fail-closed noindex + no sitemap. Separate from `HTTP_PUBLIC_URL`. |
+| `INSTEADLY_GOOGLE_SITE_VERIFICATION` | — | owner-supplied Search Console meta token; omitted when empty |
+| `INSTEADLY_BING_SITE_VERIFICATION` | — | owner-supplied Bing meta token; omitted when empty |
+| `INSTEADLY_PUBLIC_ANALYTICS_PROVIDER` | `off` | `off` or `ga4`; GA4 config is emitted only after reviewed privacy/cookie pages exist |
+| `INSTEADLY_PUBLIC_GA4_MEASUREMENT_ID` | — | public GA4 measurement id; required only for `ga4` |
 | `INSTEADLY_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `INSTEADLY_LOG_FORMAT` | `text` | `text`, `json` |
 | `INSTEADLY_TELEPHONY_PROVIDER` | `stub` | `stub`, `twilio`, `telnyx` |
@@ -224,6 +243,7 @@ the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deep
 | `make build-go` | backend-only build (placeholder SPA); no Node, used by `make verify` |
 | `make web` | `cd web && npm ci && npm run build && npm test` (Vite build + Vitest) |
 | `make web-build` | `cd web && npm ci && npm run build` (no tests) |
+| `make web-e2e` | build the embedded binary and run Playwright/axe against loopback (one-time `cd web && npx playwright install chromium`) |
 | `make run` | `go run ./cmd/insteadly` |
 | `make test` | `go test -race -count=1 ./...` |
 | `make test-postgres` | `go test -tags postgres -count=1 ./...`; **requires Docker** (testcontainers `postgres:16-alpine`), not part of `verify` |
@@ -269,13 +289,18 @@ internal/core/events/     in-process order-status hub (runner/scheduler → SSE)
 internal/core/recorder/   recording-flag resolution, WAV/transcript capture + persistence (C7)
 internal/core/notify/     terminal-outcome → notification worker with dedupe (C7)
 internal/core/auth/       register/login/logout, opaque sessions, sha256-at-rest
+internal/core/catalogue/  read-only pack/market resolver (effective windows, market fallback)
+internal/core/validity/   deterministic calendar-month pack expiry contract
 internal/core/config/     env loader, validation, secret-safe summary
 internal/adapters/        implementations: storage/local, storage/postgres, stub,
                           telephony/{twilio,telnyx}, stt/giggy, tts/giggy,
                           dialogue/{openai,deepseek}, notify/{log,webhook},
-                          password/bcrypt, payments/{stub,stripe}
+                          password/bcrypt, payments/{stub,stripe},
+                          catalogue/embedded (read-only seed)
 internal/app/             composition root (the only core+adapters importer)
-internal/httpapi/         JSON API, auth/checkout/webhook routes, middleware, error envelope
+internal/httpapi/         JSON API, public catalogue/markets, auth/checkout/webhook routes,
+                          middleware, error envelope
+internal/publicsite/      SSR public site: content JSON, templates, SEO/indexability, assets
 web/                      React+TS+Vite SPA; embedded only under the webembed build tag
 ```
 
@@ -292,8 +317,12 @@ internal/core/scheduler → core/{events,ports,domain} + stdlib/log/slog
 internal/core/events → internal/core/domain + stdlib
 internal/core/auth → core/{ports,domain} + stdlib only (no bcrypt)
 internal/core/config → stdlib only (no pgx/stripe-go/bcrypt; adapters parse their settings)
+internal/core/catalogue → core/{domain,ports} + stdlib
+internal/core/validity → stdlib only
 internal/core/ports → internal/core/domain
 internal/core/domain → stdlib only
+internal/publicsite → core/{config,catalogue,ports,domain} + stdlib/x/text (never app/adapters)
+internal/adapters/catalogue/* → core/{domain,ports}
 ```
 
 ## CI/CD
@@ -306,6 +335,7 @@ GitHub Actions runs on every push to `main`, every pull request, and on demand
 | **Lint & format** | `gofmt -l`, `go vet`, `make check-deps` (hexagon guard), golangci-lint |
 | **Test (race)** | `go test -race -count=1` with coverage; `coverage.out` uploaded as an artifact |
 | **Build & smoke test** | `make build` (sets up Node, builds the SPA with `webembed`), boots the binary against a temp data dir, checks `/healthz` and a real order create; uploads the binary on `main` |
+| **Web browser & accessibility** | installs Playwright chromium and runs `make web-e2e` against the embedded binary on loopback (content, no-JS, consent, allowlist, axe, mobile/RTL) |
 
 Releases ([release.yml](.github/workflows/release.yml)) are cut from `v*` tags: the
 workflow re-runs the tests, cross-compiles `linux/{amd64,arm64}` and `darwin/{amd64,arm64}`
