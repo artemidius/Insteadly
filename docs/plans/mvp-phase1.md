@@ -1,6 +1,6 @@
 # MVP Phase 0/1 — Stage 1 public foundation (Phase 1A)
 
-**Status:** implementation plan for review · 2026-12-18
+**Status:** revised after review · ready for approval · 2026-12-18
 **Branch:** `feat/mvp-phase1`, base `5dd7f5d`; inputs landed as `e93ce31` (stage list) and
 `cce9d84` (`docs/mvp` inputs).
 **Scope:** the whole Phase 0/1 phase, delivered as two separately reviewable stages. This
@@ -94,9 +94,9 @@ Status below is what this session can evidence. None of these gates is closed by
 | **D5 directory / G2** | **OPEN** | No licensed/provenance-tracked sample, hours or telephone review. | No directory, specialty or practice pages; only a market-availability page. |
 | **Deployment/OPS (Q5)** | **OPEN** | No production target/domain/DNS decision; no production secret manager. | Local verification only; no production deployment claim. |
 | **Search Console / Bing (GROW-4)** | **OPEN** | No verified domain or owner access in this environment. | Stage 1 provides verification tags/files and sitemap/robots artifacts; verification itself remains an owner gate. |
-| **Pricing/credit/tax (D4/D11/D12)** | **PARTIAL** | The three pack facts and validity periods are confirmed in the brief. Exact expiry day-boundary semantics, credit-consumption/retry rules, tax treatment, refunds/chargebacks and Stripe Price IDs are not approved. | Only the confirmed pack facts/validity are displayed; `tax_treatment=pending_review`; no purchase and no unapproved credit/refund rule text. |
+| **Pricing/credit/tax (D4/D11/D12)** | **PARTIAL** | The three pack facts, validity periods and the brief's default expiry rule (§3.6) and documented credit-consumption default (§4.1) are now specified for implementation. Final consumer/legal wording, exact numeric caps, tax treatment, refunds/chargebacks and Stripe Price IDs are not approved. | Pack facts/validity, the deterministic expiry contract and the documented credit default are implemented/displayed from the brief; `tax_treatment=pending_review`; no purchase, tax or refund claim. |
 | **D3 rendering/URL decision** | **DECIDED BY THIS PLAN** | Owner may reject the proposal; otherwise Stage 1 implements it. | Go SSR public site at `/{locale}/...`; existing SPA at `/app/`; see §3. |
-| **Content/locale review** | **PARTIAL** | `en` is the only locale and is marked reviewed per the task default; page-level content and legal review still need an accountable reviewer. | `en` is the only locale in the manifest; legal and high-stakes pages stay `reviewed:false` until sign-off. |
+| **Content/locale review** | **PARTIAL** | `en` is the only locale and is marked reviewed per the task default; the five marketing pages are editorially reviewed in the Stage 1 PR from the owner-authored brief (not legal sign-off). Help/About and legal/counsel review remain open. | `en` is the only locale in the manifest; exact indexable set is home/how-it-works/pricing/markets/safety; Help/About and legal pages stay `reviewed:false`, noindex. |
 | **SEO/LLM measurement (D13)** | **OPEN** | Training-crawler policy, Search Console/Bing, GA4 property and prompt-panel baseline are owner decisions/actions. | Provisional crawler policy and verification hooks; GA4 off by default; prompt baseline not claimed. |
 
 **No fake gate.** Stage 1 may be merged as code while these gates remain open, but it must
@@ -190,7 +190,8 @@ exists only as a client-rendered shell.
 - **No IP or `Accept-Language` redirects.** The language switcher is a visible link set;
   each locale version is independently crawlable. The default-locale root redirect is a
   fixed default, not user-directed.
-- **Fallback:** a page is either published in a reviewed locale or 404. Do not serve
+- **Fallback:** a page missing from the content source is 404. A present but unreviewed
+  page may be served only as a noindex draft; it is never indexable. Do not serve
   mixed-language fallback content. `/` redirects to the default locale.
 - The SPA app entry moves from `/` to `/app/`. This is the one intentional URL behaviour
   change; existing API routes and checkout return paths keep working (see §6.4).
@@ -203,13 +204,19 @@ exists only as a client-rendered shell.
 A public HTML response is indexable only when **all** of these hold:
 
 1. the locale is present and `reviewed:true`;
-2. the page is present and `reviewed:true` (legal/high-stakes pages require legal sign-off);
-3. a canonical site origin is configured as an absolute URL (`INSTEADLY_PUBLIC_SITE_ORIGIN`);
-4. the request host matches the configured origin host; and
-5. the page is not the public 404 or an app/private/legacy path.
+2. the page is present and `reviewed:true` (legal/high-stakes pages additionally require
+   the applicable owner/counsel sign-off);
+3. the page is listed in the release indexability allowlist
+   (`content/indexable.json`, §4.1) — a reviewed flag alone is not enough;
+4. a canonical site origin is configured as an absolute URL (`INSTEADLY_PUBLIC_SITE_ORIGIN`);
+5. the request host matches the configured origin host; and
+6. the page is not the public 404 or an app/private/legacy path.
 
-Otherwise the response is `noindex,nofollow`, has no canonical/hreflang, is omitted from
-sitemaps and is not linked from navigation. With no origin configured, the default is
+Availability of a page in the source, `reviewed:true`, and the release allowlist are
+separate gates: validation fails if the allowlist names a missing or unreviewed page, so a
+draft cannot be indexed by flipping one flag. Otherwise the response is `noindex,nofollow`,
+has no canonical/hreflang, is omitted from sitemaps and is not linked from navigation. With
+no origin configured, the default is
 fail-closed: noindex pages, `robots.txt` disallows all and no sitemap is served. A host
 mismatch (for example a preview/staging host) is likewise noindex/disallowed. This is also
 the emergency indexability kill switch.
@@ -252,6 +259,7 @@ code fork.
 internal/publicsite/
   site.go, content.go, render.go, seo.go   # Go SSR handler, loaders, renderer, metadata
   content/locales.json                     # default locale + {code, dir, reviewed}
+  content/indexable.json                   # explicit Stage 1 indexable page-id allowlist
   content/legal-identity.json              # owner-supplied values; empty until approved
   content/crawler-policy.json              # robots groups
   content/en/messages.json                 # chrome/Ui strings
@@ -486,12 +494,16 @@ numbers live. Values are the only committed commercial facts:
 | `calls-10` | 10 | 699 | EUR | 3 months | `pending_review` | `null` | `2026-12-18.1` | from `2026-12-18T00:00:00Z`, open |
 | `calls-20` | 20 | 1299 | EUR | 6 months | `pending_review` | `null` | `2026-12-18.1` | from `2026-12-18T00:00:00Z`, open |
 
-`market_id` is `null` for all three (market-agnostic default). `enabled:true` means the
-offer is in the active catalogue for display; a later checkout must still require an
-enabled market, a non-empty Stripe Price ID and approved tax treatment. `tax_treatment`
+`market_id` is `null` for all three (market-agnostic default). Validity months are
+interpreted by the deterministic expiry contract in §3.6; no expiry instant exists until a
+purchase instant exists. `enabled:true` means the offer is in the active catalogue for
+display; a later checkout must still require an enabled market, a non-empty Stripe Price ID
+and approved tax treatment. `tax_treatment`
 is deliberately `pending_review`; the public page must not print an inclusive/exclusive tax
-claim until the owner/tax review sets a final value. The seed does not contain VAT rates,
-refunds, credit-consumption terms or any other unconfirmed commercial information.
+claim until the owner/tax review sets a final value. The seed contains no VAT rate, refund
+or credit-rule values; the documented default credit-consumption rule is reviewed page copy
+(§4.1), not a price/validity value. Do not add any other unconfirmed commercial
+information.
 
 The embedded seed also contains one candidate market record:
 
@@ -628,26 +640,111 @@ Stage 3/later can add database-backed catalogue/market tables seeded from this d
 swap the adapter without changing the public pages/API. Rollback of Stage 1 is a code/data
 revert; no persisted state is created.
 
+### 3.6 Deterministic pack expiry contract (catalogue/validity foundation)
+
+The brief's default rule in §2.1 is now a specified Stage 1 foundation, not an open question.
+New pure-core package `internal/core/validity` (stdlib only):
+
+```go
+// ExpiresAt returns the exclusive UTC expiry instant for a pack purchased at
+// purchasedAt in marketTimezone, valid for validityMonths calendar months.
+func ExpiresAt(purchasedAt time.Time, marketTimezone string, validityMonths int) (time.Time, error)
+```
+
+Algorithm, in order:
+
+1. Require a positive `validityMonths` and load the market's IANA timezone
+   (`time.LoadLocation`; invalid zone/month is an error). The instant `purchasedAt` is
+   converted to that location; it is never truncated to UTC.
+2. Take the **local calendar date** `Y/M/D` of the purchase instant in the market timezone.
+3. Add `validityMonths` calendar months to `Y/M`, clamping `D` to the last day of the target
+   month (`min(D, daysInMonth(targetY, targetM))`). Do not use UTC day arithmetic or
+   month-length approximations; explicit clamping handles Jan 31 → Feb 28/29, Aug 31 → Feb
+   28/29, and shorter months.
+4. The pack is valid through the end of that clamped local calendar day. The expiry instant
+   is the **first instant in the market timezone whose local calendar date is the following
+   day** (equivalently, the start of the next local calendar day, resolved with the zone's
+   DST rules), converted to UTC. The expiry is exclusive; a reservation/credit rule later
+   must respect it. A zone whose local midnight is skipped is resolved by that "first
+   instant of the next local date" definition, not by assuming 24 hours.
+5. Zone data comes from the IANA database available to Go; the binary may blank-import
+   `time/tzdata` so production does not depend on host zone files. No client/browser may
+   compute expiry.
+
+This function does not create a credit lot, purchase, reservation, ledger or checkout and
+does not grant entitlement. It is the catalogue/validity foundation that the later credit-
+lot code must call and persist (expiry stored in UTC, displayed in the user's locale/market
+timezone). The product-default rule is fixed for implementation; final consumer/legal terms
+and their wording remain subject to review (see §7.2).
+
+Fixed-fixture tests (no sleeps, no current clock; expected values are UTC instants):
+
+| Purchase (local, market) | Months | Clamped target local date | Expiry (UTC) | Proves |
+|---|---:|---|---|---|
+| 2026-01-31 12:00 Europe/Vienna | 1 | 2026-02-28 | `2026-02-28T23:00:00Z` (2026-03-01 00:00 CET) | month-end clamp |
+| 2024-01-31 12:00 Europe/Vienna | 1 | 2024-02-29 | `2024-02-29T23:00:00Z` (2024-03-01 00:00 CET) | leap year |
+| 2026-08-31 12:00 Europe/Vienna | 6 | 2027-02-28 | `2027-02-28T23:00:00Z` (2027-03-01 00:00 CET) | short-month clamp |
+| 2026-03-15 12:00 Europe/Vienna | 1 | 2026-04-15 | `2026-04-15T22:00:00Z` (2026-04-16 00:00 CEST) | DST spring offset |
+| 2026-10-15 12:00 Europe/Vienna | 1 | 2026-11-15 | `2026-11-15T23:00:00Z` (2026-11-16 00:00 CET) | DST fall offset |
+| 2026-01-31 12:00 America/New_York | 1 | 2026-02-28 | `2026-03-01T05:00:00Z` (2026-03-01 00:00 EST) | non-UTC zone |
+| 2026-01-31T23:30:00Z Australia/Sydney | 1 | 2026-03-01 | `2026-03-01T13:00:00Z` (2026-03-02 00:00 AEDT) | local date, not UTC date |
+| 2026-01-31 00:01 and 23:59 Europe/Vienna | 1 | 2026-02-28 | both `2026-02-28T23:00:00Z` | time-of-day independence |
+
+Also assert errors for an unknown timezone and non-positive months, and that the returned
+value has UTC location and no dependence on the caller's location. Test both a DST-start and
+a DST-end zone date so offset changes cannot silently shift the expiry by an hour.
+
 ---
 
 ## 4. Public pages, content source, consent and locale decisions
 
 ### 4.1 Stage 1 page set (English)
 
-| Page | Path | Content / behaviour | Review state |
+| Page | Path | Content / behaviour | Stage 1 review/indexable state |
 |---|---|---|---|
-| Home | `/en/` | What Insteadly is, who it is for, process, AI disclosure, limitations, links to how/pricing/markets/safety/help; no unconfirmed pack numbers hardcoded | English content review required |
-| How it works | `/en/how-it-works` | Call card → consent → call → live translated transcript → outcome described as the product process; no availability guarantee | English content review |
-| Pricing | `/en/pricing` | Server-rendered pack table from the catalogue: credits, price, 1/3/6-month validity, no purchase button, no unapproved credit/refund/tax claim | Page review plus D11/D4 content gate where terms are missing |
-| Markets | `/en/markets` | Availability from the market projection; Austria/Vienna candidate shown as not yet available/no ordering; no child market pages for disabled markets | English content review; no order CTA |
-| Safety | `/en/safety` | Not medical advice/emergency service; AI disclosure; no guaranteed booking/availability; limitations | English content review; medical/legal wording review |
-| Help | `/en/help` | FAQ/answer-orientated content, support and data-rights paths only when owner supplies contact/legal details | English content review; owner contact gate |
-| About/trust | `/en/about` | What Insteadly is, how AI is used, legal identity/contact only from approved data; no invented team/credentials/reviews | Owner/legal identity gate |
-| Legal — privacy | `/en/legal/privacy` | Versioned policy; review-gated placeholders | Legal owner/counsel required |
-| Legal — terms | `/en/legal/terms` | Includes pricing, validity, credit/expiry/proposed refund sections only when approved | Legal owner/counsel; D11/D4 gate |
-| Legal — cookies | `/en/legal/cookies` | Accurate cookie/consent description; required before any GA4 enablement | Legal owner/counsel |
-| Legal — imprint | `/en/legal/imprint` | Conditional on market/counsel requirement; owner supplies entity/address | Legal owner/counsel |
-| Legal — subprocessors | `/en/legal/subprocessors` | Draft inventory only when owner/counsel approves; no invented vendors | Legal owner/counsel |
+| Home | `/en/` | What Insteadly is, who it is for, process, AI disclosure, limitations, links to currently reviewed pages only (how/pricing/markets/safety); no unconfirmed pack numbers hardcoded | `reviewed:true`; **indexable** |
+| How it works | `/en/how-it-works` | Call card → consent → call → live translated transcript → outcome described as the product process; no availability guarantee | `reviewed:true`; **indexable** |
+| Pricing | `/en/pricing` | Server-rendered pack table from the catalogue: credits, price, 1/3/6-month validity, documented default credit-consumption rule (below), no purchase/tax/refund claim | `reviewed:true`; **indexable**; final consumer/legal wording review-gated |
+| Markets | `/en/markets` | Availability from the market projection; Austria/Vienna candidate shown as not yet available/no ordering; no child market pages for disabled markets | `reviewed:true`; **indexable**; no order CTA |
+| Safety | `/en/safety` | Not medical advice/emergency service; AI disclosure; no guaranteed booking/availability; limitations | `reviewed:true`; **indexable** |
+| Help | `/en/help` | FAQ/answer-orientated content and support/data-rights paths only when owner supplies contact/legal details | `reviewed:false`; **noindex now**; requires owner contact/legal identity |
+| About/trust | `/en/about` | What Insteadly is, how AI is used, legal identity/contact only from approved data; no invented team/credentials/reviews | `reviewed:false`; **noindex now**; requires owner legal identity |
+| Legal — privacy | `/en/legal/privacy` | Versioned policy; review-gated placeholders | `reviewed:false`; **noindex**; legal owner/counsel required |
+| Legal — terms | `/en/legal/terms` | Final consumer terms including pricing, validity, credit/expiry and refund only when approved | `reviewed:false`; **noindex**; legal owner/counsel; final terms review-gated |
+| Legal — cookies | `/en/legal/cookies` | Accurate cookie/consent description; required before any GA4 enablement | `reviewed:false`; **noindex**; legal owner/counsel required |
+| Legal — imprint | `/en/legal/imprint` | Conditional on market/counsel requirement; owner supplies entity/address | `reviewed:false`; **noindex**; legal owner/counsel required |
+| Legal — subprocessors | `/en/legal/subprocessors` | Draft inventory only when owner/counsel approves; no invented vendors | `reviewed:false`; **noindex**; legal owner/counsel required |
+
+**Stage 1 indexable page set (exact):** `home`, `how-it-works`, `pricing`, `markets`, `safety`.
+These five pages are `reviewed:true` in the content and are the only page IDs listed in
+`content/indexable.json`; all other pages are `reviewed:false` and remain noindex/unlinked/
+outside sitemaps and hreflang. This set is a named subset of the seven marketing pages.
+The owner-authored brief is the factual source for this English copy, and the Stage 1 PR
+review is the editorial review; that is **not** a human legal sign-off. Help and About/trust
+are deliberately excluded: indexing them without owner contact/legal identity would make
+them untrustworthy. They can be authored and reviewed later by adding the required owner
+details, setting `reviewed:true` and adding them to the release allowlist in a separate
+reviewed change. Legal, imprint and subprocessors pages remain drafts until owner/counsel
+sign-off. No page can become indexable by flipping a single review flag: the allowlist must
+also name it, and validation rejects an allowlist entry that is missing or unreviewed.
+
+**Pricing-page credit copy (documented product default, from brief §2.1).** The pricing page
+includes, as the current product rule:
+
+- one credit is consumed per connected call to one practice;
+- no-answer, busy, pre-connect-failed and system-failed attempts within the bounded retry
+  policy do not consume a credit;
+- an "any suitable practice" request may spend one credit per connected practice, under a
+  maximum set by the user; and
+- hard per-call duration and retry caps apply.
+
+This is the documented product default, not a final contractual term. The page must label
+it as the current product rule and keep the final consumer/legal wording review-gated; exact
+numeric duration/retry caps are not specified in the brief and must not be invented. It must
+not add purchase, tax or refund claims (no Buy/Checkout, no "VAT included", no refund
+promise). If owner/legal review cannot support a phrase, the affected phrase stays
+review-gated and is not silently omitted from the page plan; the page must not overstate an
+unconfirmed term.
 
 Public 404 is a simple localized page (noindex) and is not in sitemaps. Auth screens are not
 added in Stage 1 (existing cookie-auth screens remain in the app at `/app/`). Specialty
@@ -658,9 +755,10 @@ that are currently reviewed; legal links appear once published.
 **No page may contain an unresolved legal placeholder in reviewed content.** Until the legal
 identity and counsel sign-off exist, legal pages are drafts (noindex, unlinked, visible
 draft notice) and are excluded from hreflang/sitemap. This is intentional and must be
-reported as an open gate, not hidden with fabricated legal text. The pricing page may
-display the confirmed pack facts and validity while detailed credit/refund/tax wording
-remains unreviewed; it must not fill the gap with unapproved terms.
+reported as an open gate, not hidden with fabricated legal text. The pricing page displays
+the confirmed pack facts, validity and the documented default credit-consumption rule;
+final consumer/legal wording and tax/refund/purchase claims remain review-gated and are not
+presented as final terms.
 
 ### 4.2 Content source and authoring workflow
 
@@ -669,9 +767,12 @@ remains unreviewed; it must not fill the gap with unapproved terms.
   `locales.json`/messages/pages and leaving `reviewed:false` until the owner/editor
   approves. A missing page is 404, not a mixed-language fallback. Completeness/validation
   fails in tests/startup if keys/blocks/tokens/IDs are wrong.
-- The content owner reviews rendered pages and sets the review flag through the normal
-  reviewed change process. No auto-published machine translation; machine translation is
-  drafting assistance only.
+- For the five Stage 1 English marketing pages, the owner-authored brief is the factual
+  source and the Stage 1 PR review is the editorial review; the release allowlist records
+  the approved set. That is not human legal sign-off. The content owner/editor must still
+  review legal/high-stakes pages, Help/About once owner contact/legal identity exists, and
+  any future locale/page. No auto-published machine translation; translation is drafting
+  assistance only.
 - Legal documents have an explicit version/effective date when approved. Stage 2 uses those
   versions for consent snapshots; the market config's `legal_document_versions` stays empty
   until the same approved values exist.
@@ -754,13 +855,13 @@ normal review/merge process; do not combine unrelated stages.
 
 | # | Commit intent | Likely files/areas | Tests/evidence |
 |---|---|---|---|
-| 1 | `feat(catalogue): add pack/market domain and effective-date resolver` | `internal/core/domain/catalogue.go`; `internal/core/ports/catalogue.go`; `internal/core/catalogue/service.go` + tests | Unit tests for seed schema/effective windows/market fallback/validation; `go test ./internal/core/...` |
+| 1 | `feat(catalogue): add pack/market domain, effective-date resolver and expiry contract` | `internal/core/domain/catalogue.go`; `internal/core/ports/catalogue.go`; `internal/core/catalogue/service.go`; new `internal/core/validity/expiry.go`; tests | Unit tests for seed schema/effective windows/market fallback/validation; fixed-fixture expiry month-end/leap/DST/non-UTC tests; `go test ./internal/core/...` |
 | 2 | `feat(catalogue): embed the read-only seed and wire it in the app` | new `internal/adapters/catalogue/embedded/{catalogue.json,catalogue.go}` + tests; `internal/app/app.go`/`providers.go`; `go.mod`/`go.sum` only if needed | Adapter load/validation tests; `app.New` wiring test; no route change yet |
 | 3 | `feat(config): add public-site origin, verification and analytics settings` | `internal/core/config/config.go`, `env.go`, tests; README config table later | Env/default/validation tests; strict unknown-env behavior preserved |
 | 4 | `feat(api): expose read-only public catalogue and market endpoints` | `internal/httpapi/public.go` (or equivalent), `internal/httpapi/server.go`; tests | Contract tests: exact pack facts, no internal fields, 404 for disabled market, error envelope, no auth |
 | 5a | `feat(publicsite): add locale/content model and SSR renderer` | new `internal/publicsite/{site,content,render}.go`, templates, content schema, test fixtures | Loader/validation/render tests; synthetic RTL fixture |
-| 5b | `feat(publicsite): add reviewed English marketing pages` | `content/en/pages/*.json`, templates/nav/footer, `assets/site.css`; page tests | Raw-HTML content checks; no-JS readability; links/review gate |
-| 6 | `feat(publicsite): add server-rendered pricing from the catalogue` | pricing content/template block; resolver call; tests | Same resolver as API; exact pack facts; no Buy/checkout; pending tax copy absent |
+| 5b | `feat(publicsite): add reviewed English marketing pages` | `content/en/pages/*.json`, `content/indexable.json`, templates/nav/footer, `assets/site.css`; page tests | Raw-HTML content checks; no-JS readability; links/review gate; exact allowlist/indexable-set tests |
+| 6 | `feat(publicsite): add server-rendered pricing from the catalogue` | pricing content/template block; resolver call; tests | Same resolver as API; exact pack facts; documented default credit-consumption rule present; no Buy/checkout/tax/refund claim; final legal wording review-gated |
 | 7 | `feat(publicsite): add legal/consent page scaffolding and consent UI` | legal page JSON, `legal-identity.json`, `site.js`, templates; tests | Draft/noindex/unlinked legal pages; unreviewed-token validation; keyboard-accessible consent UI |
 | 8 | `feat(publicsite): add SEO artifacts and the indexability gate` | `seo.go`, canonical/hreflang/sitemap/robots/JSON-LD, crawler policy, tests | Origin/host/locale/page gates; XML/JSON-LD parse tests; crawler policy tests |
 | 9 | `feat(analytics): add consent-gated facade and allowlist` | `assets/analytics.js`/allowlist, config injection, CSP hooks, browser/unit tests | No requests before consent; unknown events dropped; no sensitive fields |
@@ -784,7 +885,7 @@ normal review/merge process; do not combine unrelated stages.
 ### 5.1 Possible file/area map
 
 - New: `internal/core/domain/catalogue.go`, `internal/core/ports/catalogue.go`,
-  `internal/core/catalogue/`, `internal/adapters/catalogue/embedded/`,
+  `internal/core/catalogue/`, `internal/core/validity/`, `internal/adapters/catalogue/embedded/`,
   `internal/publicsite/` (Go, content, templates, assets, tests), `docs/public-site.md`,
   `web/playwright.config.ts`, `web/e2e/`.
 - Edited: `internal/core/config/{config.go,env.go}` and tests; `internal/app/app.go` (and
@@ -841,24 +942,33 @@ abort/block any non-loopback request.
   window boundaries (`at < from`, `at == from`, `at == until`), `enabled`/gates; market
   fallback/override; disabled market 404; missing active offers; public projection excludes
   Stripe/internal fields; clock injection. A guard test checks the pack numbers are sourced
-  from the seed and not duplicated in public-site/SPA client code.
+  from the seed and not duplicated in public-site/SPA client code. Validity tests cover the
+  full fixed-fixture matrix in §3.6 (month-end clamping, leap year, DST spring/fall,
+  local-not-UTC date, non-UTC zones, invalid zone/months).
 - **Content/i18n:** JSON schema/block/message validation; unresolved tokens; missing keys/
   pages; duplicate slugs; review flags; adding an RTL fixture emits `lang`/`dir` and no
   indexability; legal identity partial/empty keeps legal pages draft; no placeholder text in
-  a reviewed page.
-- **SSR HTML:** for each reviewed page the raw response contains title/description/H1/main
+  a reviewed page. The release allowlist must exactly equal the five-page Stage 1 set in
+  §4.1; naming an unreviewed/missing page fails validation, and a page with `reviewed:true`
+  but absent from the allowlist is still noindex. Help/About/legal remain non-indexable.
+- **SSR HTML:** for each of the five Stage 1 indexable pages (`home`, `how-it-works`,
+  `pricing`, `markets`, `safety`) the raw response contains title/description/H1/main
   content/navigation/footer in the initial HTML, with correct canonical/hreflang/x-default;
   no JS required. `Content-Type` is HTML/charset; `Cache-Control` is correct; 404/redirects
-  are status-correct. Pricing HTML uses the same resolved pack facts as the API and contains
-  no purchase/checkout action. Page with no active packs shows the neutral state.
+  are status-correct. Pricing HTML uses the same resolved pack facts as the API, contains
+  the documented default credit-consumption rule (both credit and no-credit cases plus the
+  user maximum and hard caps), and contains no purchase/checkout/tax/refund claim. Page with
+  no active packs shows the neutral state.
 - **SEO artifacts:** robots group/policy output; host-root robots with per-locale sitemaps;
   sitemap XML/index parse and inclusion/exclusion; `lastmod`; noindex pages absent; hreflang
   only to indexable versions; JSON-LD parses and contains only truthful fields; no
-  `Product`/`Offer`, ratings or invented legal identity while not applicable.
-- **Indexability/noindex:** origin unset, host mismatch, locale/page `reviewed:false`, legal
-  draft, public 404 and app/legacy paths all produce noindex and no sitemap/hreflang; app
-  responses carry `X-Robots-Tag`; root/app/legacy route behavior; `robots.txt` does not
-  block app noindex paths; API/webhook JSON 404 precedence.
+  `Product`/`Offer`, ratings or invented legal identity while not applicable. Sitemap and
+  hreflang contain exactly the five-page allowlist; Help/About/legal records are absent.
+- **Indexability/noindex:** origin unset, host mismatch, locale/page `reviewed:false`,
+  allowlist exclusion, legal draft, public 404 and app/legacy paths all produce noindex and
+  no sitemap/hreflang; a reviewed page missing from the allowlist and a draft present in it
+  both fail closed; app responses carry `X-Robots-Tag`; root/app/legacy route behavior;
+  `robots.txt` does not block app noindex paths; API/webhook JSON 404 precedence.
 - **Security/privacy:** no public response leaks internal catalogue fields; no query
   strings in canonical/analytics payloads; no third-party script before consent; unknown
   analytics events/properties dropped; no request/response logs containing secret values;
@@ -871,8 +981,9 @@ abort/block any non-loopback request.
 Playwright against the embedded binary built by `make build` (local loopback only; block
 all non-loopback requests; no real GA4/Firebase/Stripe/telephony):
 
-- content visible with JavaScript disabled on home/how/pricing/safety/help/about and the
-  reviewed legal pages; no content hidden behind a consent/login wall;
+- content visible with JavaScript disabled on the five reviewed pages
+  (home/how-it-works/pricing/markets/safety); Help/About/legal drafts, if previewed, show
+  noindex and are not linked; no content hidden behind a consent/login wall;
 - consent: with analytics off no tracker/banner request; with a fake/test GA4 config, zero
   analytics requests before a choice, reject yields none after reload, accept yields only
   the allowlisted script/events (intercepted, no network); footer settings reopens it;
@@ -880,8 +991,9 @@ all non-loopback requests; no real GA4/Firebase/Stripe/telephony):
   readable focus states; keyboard tab/Enter/Escape path; skip link;
 - RTL: synthesized direction/dir fixture and CSS logical-layout check (no overflow); no
   unreviewed locale is served/indexable;
-- automated axe checks on home, pricing, safety and legal/consent pages (fail on serious/
-  critical issues); manual keyboard/screen-reader review recorded in the PR;
+- automated axe checks on the five reviewed pages and the consent UI (plus draft pages when
+  previewed); fail on serious/critical issues; manual keyboard/screen-reader review recorded
+  in the PR;
 - pricing/consent screenshots for desktop/mobile and RTL evidence; browser console/network
   failure checks.
 
@@ -892,8 +1004,9 @@ Run from `/Users/q/Insteadly-mvp`:
 ```bash
 # Go: dependency guard, full suite and race tests
 make verify
-go test -race -count=1 ./internal/core/catalogue/... ./internal/adapters/catalogue/... \
-  ./internal/publicsite/... ./internal/httpapi/... ./internal/core/config/... ./internal/app/...
+go test -race -count=1 ./internal/core/catalogue/... ./internal/core/validity/... \
+  ./internal/adapters/catalogue/... ./internal/publicsite/... ./internal/httpapi/... \
+  ./internal/core/config/... ./internal/app/...
 
 # SPA build/tests (unchanged SPA, no new runtime deps)
 cd web && npm ci && npm test && npm run build
@@ -926,7 +1039,9 @@ baseline are external gates and must be reported separately, not inferred from t
 | Public SSR becomes a second app/framework | Small data-driven renderer, shared Go binary, no JS framework; page set capped; content is data, layout code only. |
 | Root URL change breaks the prototype entry/checkout returns | Keep legacy `/dashboard`/`/orders` serving the SPA; update README and add `/app` app link; test checkout return paths; document the change. |
 | Pack facts leak/hardcode into client code | Seed is the only source; contract/guard tests; public page SSR via resolver; no Buy/checkout in Stage 1. |
-| Unreviewed legal/locale content gets indexed | Fail-closed page/locale/origin/host gates; legal drafts unlinked/noindex; tests; origin kill switch; no auto-translation publish. |
+| Pricing/credit wording is read as final contractual terms | Page labels the rule as the documented product default; final consumer/legal wording stays review-gated; no purchase/tax/refund claims; Terms page remains draft. |
+| Expiry differs across month-end/DST/timezone boundaries | Single pure-core contract §3.6 with explicit clamping, local-date semantics and fixed-fixture tests; no client calculation; later ledger must persist its UTC result. |
+| Unreviewed legal/locale content gets indexed | Fail-closed page/locale/origin/host gates plus an explicit release allowlist; legal/Help/About drafts unlinked/noindex; tests; origin kill switch; no auto-translation publish. |
 | Search Console/Bing/Google/AI visibility claimed without evidence | External gates tracked; Stage 1 reports only artifacts/tests; no rank/citation guarantees. |
 | GA4/consent privacy failure | Off by default; no script before consent; allowlist/no IDs; legal cookie policy prerequisite; browser request assertions. |
 | Host/origin misconfiguration causes wrong canonical or staging indexation | Configured origin controls canonical; host mismatch noindex/disallow; domain/DNS owner gate; tests. |
@@ -939,18 +1054,22 @@ baseline are external gates and must be reported separately, not inferred from t
 - **D1/D2/D9/D10:** approved initial market/call language, locale codes/variants, Firebase
   plan/Apple setup, production telephony provider — open; Stage 1 remains market-agnostic
   and English-only, with AT/Vienna disabled.
-- **D4/D11/D12:** tax treatment, credit-consumption/retry/refund rules, exact expiry
-  day-boundary/timezone semantics and Stripe Price IDs — open. Pack facts/validity periods
-  are recorded; unapproved terms are not published. Stripe CLI test access is unavailable
-  now (expired key/no MCP); configure it only in the later payment stage.
+- **D4/D11/D12:** tax treatment, refund/chargeback policy, exact numeric duration/retry
+  caps, final consumer/legal wording and Stripe Price IDs remain open. The brief's default
+  expiry rule is now the implemented contract (§3.6); the documented credit-consumption
+  default is shown on pricing (§4.1); pack facts/validity periods are recorded. Legal/
+  consumer wording is still review-gated; no payment path exists. Stripe CLI test access is
+  unavailable now (expired key/no MCP); configure it only in the later payment stage.
 - **D13:** final crawler/training policy, Search Console/Bing ownership/verification, GA4
   property and prompt-panel baseline — open; Stage 1 provides hooks/provisional data only.
 - **D5/D6/D7/D8:** directory source, AI provider/data-protection decision, transcript/audio
   policy, notifications — later phases; not block Stage 1 code.
 - **Legal/content:** legal entity/registered address/contact, counsel review, imprint
-  requirement, English page sign-off, legal document versions, DPIA/DPA/subprocessor
-  approval — owner/counsel gates. No legal details may be invented. Legal pages remain
-  drafts/noindex until approved.
+  requirement, legal document versions, DPIA/DPA/subprocessor approval — owner/counsel
+  gates. The five Stage 1 English marketing pages use the owner-authored brief as factual
+  source and the Stage 1 PR review as editorial review; that is not human legal sign-off.
+  Help/About and legal/imprint/subprocessors remain drafts/noindex/unlinked until owner
+  details and (where needed) counsel sign-off exist. No legal details may be invented.
 - **Production:** canonical origin, domain/DNS, deployment region, secret-manager choice,
   staging protection/Search Console/Bing access. Without an origin the site is fail-closed
   noindex.
@@ -976,20 +1095,29 @@ baseline are external gates and must be reported separately, not inferred from t
 - The Stage 1 commits are independently reviewable and `make verify`, the full race tests,
   `npm test`/`npm run build`, embedded `make build` and the browser/axe suite pass without
   live providers/credentials; `make check-deps` is green; no Postgres/live test is required.
-- Public reviewed pages return meaningful content in the initial HTML without JS; raw-HTML
-  tests cover every page; no indexable page is client-only; noindex/app boundaries are
-  tested; public 404/redirect behavior and API/webhook precedence are covered.
+- The public reviewed pages return meaningful content in the initial HTML without JS;
+  raw-HTML tests cover every page; no indexable page is client-only; noindex/app boundaries
+  are tested; public 404/redirect behavior and API/webhook precedence are covered.
+- The exact Stage 1 indexable set is `home`, `how-it-works`, `pricing`, `markets`, `safety`;
+  these are the only entries in `content/indexable.json`. Help, About/trust and the legal
+  pages (privacy, terms, cookies, imprint, subprocessors) remain `reviewed:false`, noindex
+  and unlinked. The five indexable pages use the owner-authored brief for facts and the
+  Stage 1 PR review for editorial review; no human legal sign-off is claimed.
 - English is the only locale present/indexable; RTL infrastructure is tested with a
   synthetic fixture; language switching/fallback/review gates work; adding another locale is
   data+review, not a code fork.
 - Canonical/self-canonical, hreflang/x-default, per-locale sitemaps, host-root robots,
-  metadata, truthful JSON-LD, crawler policy and the origin/review/host indexability gate
-  are implemented and tested. Legal pages remain draft/noindex/unlinked until owner and
-  counsel supply/approve identity and text; no legal values are invented.
-- The server-owned catalogue/market model, exact seed facts, read-only public API and SSR
-  pricing page are implemented and tested. The client never hardcodes pack facts; no Stripe
-  ID/internal gates leak; AT/Vienna is unavailable for ordering; no checkout/payment path
-  is added.
+  metadata, truthful JSON-LD, crawler policy and the origin/review/host/allowlist
+  indexability gate are implemented and tested. A review flag alone cannot index a page;
+  the allowlist must name it, and drafts in the allowlist fail validation. Legal pages
+  remain draft/noindex/unlinked until owner and counsel supply/approve identity and text; no
+  legal values are invented.
+- The server-owned catalogue/market model, exact seed facts, deterministic expiry contract
+  (§3.6) and read-only public API are implemented and tested. The SSR pricing page shows the
+  pack facts, validity and documented default credit-consumption rule (both credit and
+  no-credit cases, user maximum, hard caps), with final legal wording review-gated and no
+  purchase/tax/refund claim. The client never hardcodes pack facts; no Stripe ID/internal
+  gates leak; AT/Vienna is unavailable for ordering; no checkout/payment path is added.
 - Consent UI gates optional analytics; the facade has no-op/GA4 adapters, no tracker is on
   by default, the event/property allowlist is tested, and no personal/health data, query
   strings or user IDs appear in analytics/URLs/logs. Public responses have the stated
@@ -1002,7 +1130,8 @@ baseline are external gates and must be reported separately, not inferred from t
   phone qualified, Search Console verified, legal sign-off, market enabled) is made.
 - Stage 1 code is complete but **not a Phase 0 exit or production launch**: real phone,
   legal/provider, Firebase/Apple, Stripe test-mode, directory, deployment, Search Console/
-  Bing, content/legal sign-off and GA4 remain open external gates.
+  Bing, legal sign-off and owner content for Help/About/legal pages, and GA4 remain open
+  external gates.
 
 ### 7.5 Changed assumptions from the brief/recommended shape
 
@@ -1019,11 +1148,15 @@ baseline are external gates and must be reported separately, not inferred from t
    analytics and consent records are Stage 2. GA4 is off and no property/ID is configured.
 5. Legal pages are staged as review-gated drafts because no legal entity/address/contact or
    counsel approval exists in this run; Stage 1 records that gate rather than inventing
-   legal facts. English is the only eligible/indexable locale; legal/high-stakes pages
-   require their own review flags.
+   legal facts. English is the only eligible/indexable locale. The exact Stage 1 indexable
+   marketing set is `home`, `how-it-works`, `pricing`, `markets`, `safety`; Help/About are
+   excluded until owner contact/legal identity exists, and legal/high-stakes pages need
+   their own review flags.
 6. No `Product`/`Offer` JSON-LD is emitted until purchasing exists; the Stage 1 pricing
-   page shows confirmed pack facts via `Service`/content but is not a sales offer. Detailed
-   credit/refund/tax wording waits for D4/D11/D12.
+   page shows confirmed pack facts via `Service`/content but is not a sales offer. The
+   documented default credit-consumption rule from the brief is included as product copy;
+   the deterministic expiry rule from brief §2.1 is implemented/tested now (§3.6). Final
+   consumer/legal wording, exact numeric caps, tax and refund claims remain review-gated.
 7. Austria/Vienna is listed only as an unavailable candidate; no child market, specialty or
    practice pages are generated without directory/legal gates. No ordering in Stage 1.
 8. The site origin is a new explicit env gate; if unset, indexing is fail-closed. Search
@@ -1047,7 +1180,7 @@ baseline are external gates and must be reported separately, not inferred from t
 | WEB-10 accessibility/keyboard/screen-reader/contrast/RTL/mobile | Public templates/consent tested in Stage 1; manual review recorded; app surfaces Stage 2 |
 | API-1 Firebase token verification/exchange | **Stage 2** |
 | API-2 markets/cities/directory | Read-only market projection now; directory later |
-| PAY-1 server price catalogue | Read-only versioned catalogue, public API/SSR page; checkout/credits later |
+| PAY-1 server price catalogue | Read-only versioned catalogue, public API/SSR page, documented default credit-consumption rule on pricing, deterministic expiry contract (§3.6); checkout/credits later |
 | PAY-2..6 Stripe Checkout/webhooks/credits/tax/refunds | Not in Stage 1; no Stripe access assumed |
 | GROW-1 initial-HTML public content/private noindex | Stage 1 |
 | GROW-2 canonical/hreflang/sitemaps/robots/reviewed-only | Stage 1; verification/submission external |
