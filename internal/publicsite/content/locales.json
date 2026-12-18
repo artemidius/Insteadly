@@ -1,0 +1,11 @@
+{
+  "default": "en",
+  "locales": [
+    {
+      "code": "en",
+      "name": "English",
+      "dir": "ltr",
+      "reviewed": true
+    }
+  ]
+}

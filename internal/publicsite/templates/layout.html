@@ -1,0 +1,67 @@
+{{define "layout"}}<!doctype html>
+<html lang="{{.Lang}}" dir="{{.Dir}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.DocumentTitle}}</title>
+<meta name="description" content="{{.Description}}">
+<meta name="robots" content="{{.RobotsMeta}}">
+{{if .GoogleVerification}}<meta name="google-site-verification" content="{{.GoogleVerification}}">{{end}}
+{{if .BingVerification}}<meta name="msvalidate.01" content="{{.BingVerification}}">{{end}}
+{{if .Canonical}}<link rel="canonical" href="{{.Canonical}}">{{end}}
+{{range .Hreflangs}}<link rel="alternate" hreflang="{{.Code}}" href="{{.Href}}">{{end}}
+{{if .Canonical}}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{{.SiteName}}">
+<meta property="og:title" content="{{.DocumentTitle}}">
+<meta property="og:description" content="{{.Description}}">
+<meta property="og:url" content="{{.Canonical}}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{{.DocumentTitle}}">
+<meta name="twitter:description" content="{{.Description}}">
+{{end}}
+<link rel="icon" href="/site/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site/assets/site.css">
+{{if .JSONLD}}<script type="application/ld+json" nonce="{{.Nonce}}">{{.JSONLD}}</script>{{end}}
+<script type="application/json" id="insteadly-site-config" nonce="{{.Nonce}}">{{.ConfigJSON}}</script>
+</head>
+<body>
+<a class="skip-link" href="#main">{{.Msg "skip_link"}}</a>
+<header class="site-header">
+<a class="site-name" href="{{.HomeHref}}">{{.SiteName}}</a>
+<nav aria-label="{{.Msg "nav_label"}}">
+<ul>{{range .Nav}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
+</nav>
+<div class="language-switcher">
+<span>{{.Msg "language_label"}}:</span>
+{{range .Languages}}{{if .Href}}<a href="{{.Href}}" lang="{{.Code}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>{{else}}<span lang="{{.Code}}">{{.Name}}</span>{{end}} {{end}}
+</div>
+</header>
+<main id="main">
+{{if .NotFound}}{{template "not_found_content" .}}{{else}}{{template "page_content" .}}{{end}}
+</main>
+<footer class="site-footer" aria-label="{{.Msg "footer_label"}}">
+<p>{{.Msg "footer_note"}}</p>
+<nav aria-label="{{.Msg "footer_label"}}"><ul>
+{{range .Footer}}<li><a href="{{.Href}}">{{.Label}}</a></li>{{end}}
+<li><a href="/app/" data-cta-id="open-app">{{.Msg "app_link"}}</a></li>
+</ul></nav>
+<button type="button" id="consent-open-footer" data-consent-open aria-haspopup="dialog" aria-controls="consent-dialog">{{.Msg "cookie_settings"}}</button>
+</footer>
+<dialog class="consent" id="consent-dialog" aria-labelledby="consent-title" aria-describedby="consent-body">
+<h2 id="consent-title">{{.Msg "consent_title"}}</h2>
+<p id="consent-body">{{.Msg "consent_body"}}</p>
+<p id="consent-message" data-accepted="{{.Msg "consent_accepted"}}" data-rejected="{{.Msg "consent_rejected"}}" hidden></p>
+<p id="consent-status" role="status" aria-live="polite"></p>
+<p class="note">{{.Msg "consent_privacy_note"}}</p>
+{{if not .AnalyticsConfigured}}<p id="consent-off-note">{{.Msg "consent_off"}}</p>{{end}}
+<div class="button-row consent-actions">
+<button type="button" id="consent-accept">{{.Msg "consent_accept"}}</button>
+<button type="button" id="consent-reject">{{.Msg "consent_reject"}}</button>
+<button type="button" id="consent-close">{{.Msg "consent_close"}}</button>
+</div>
+</dialog>
+<script src="/site/assets/analytics.js" defer></script>
+<script src="/site/assets/site.js" defer></script>
+</body>
+</html>{{end}}

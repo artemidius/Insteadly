@@ -44,6 +44,62 @@ Liveness plus the wired providers. Never contains secrets.
 }
 ```
 
+## Public catalogue and markets (MVP Stage 1)
+
+These read-only endpoints need no authentication, accept `GET`/`HEAD`, and return
+`Cache-Control: no-store`. They never expose `stripe_price_id`, market gates, legal
+document versions, directory source, data region or payment configuration. Errors use the
+same envelope; a supplied market that is unknown or not enabled is `404`.
+
+### `GET /api/v1/public/catalogue`
+
+Optional query `market={market-id}` (no market = the market-agnostic default). Only active,
+enabled offers are returned. `tax_treatment` is `pending_review` in the Stage 1 seed; the
+SSR pricing page suppresses tax wording while it is pending. `market` is `null` without a
+query. There is no purchase/checkout endpoint in this stage.
+
+```json
+{
+  "catalogue_version": "2026-12-18.1",
+  "market": null,
+  "packs": [
+    {
+      "offer_id": "calls-5",
+      "credits": 5,
+      "price": { "amount_minor": 399, "currency": "EUR" },
+      "validity_months": 1,
+      "tax_treatment": "pending_review",
+      "version": "2026-12-18.1",
+      "effective_from": "2026-12-18T00:00:00Z",
+      "effective_until": null
+    }
+  ]
+}
+```
+
+The seed has `calls-5`/5 credits/€3.99/1 month, `calls-10`/10/€6.99/3 months and
+`calls-20`/20/€12.99/6 months, all in EUR with the tax treatment above. An empty active set
+returns `"packs": []`, never an invented price.
+
+### `GET /api/v1/public/markets`
+
+Lists the public market projection; disabled candidate markets stay listed with
+`available:false`. `available` means enabled with every market gate true.
+
+```json
+{
+  "markets": [
+    {
+      "id": "at-vienna", "country_code": "AT", "city": "Vienna", "city_slug": "vienna",
+      "timezone": "Europe/Vienna", "phone_country_code": "+43", "currency": "EUR",
+      "call_languages": [], "available": false
+    }
+  ]
+}
+```
+
+The Stage 1 seed contains only this disabled candidate; ordering is unavailable.
+
 ## Authentication (C6)
 
 User auth is **opt-in**. With the default `INSTEADLY_AUTH_MODE=off`, every order route

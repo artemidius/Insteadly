@@ -22,6 +22,9 @@ func TestPlaceholderHandlerWhenNotBuilt(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "web app not built") {
 		t.Errorf("placeholder body = %q", rec.Body.String())
 	}
+	if !strings.Contains(rec.Body.String(), `content="noindex,nofollow"`) {
+		t.Error("placeholder is missing the noindex meta tag")
+	}
 }
 
 func TestSPAHandlerServesFilesAndFallsBackToIndex(t *testing.T) {
@@ -55,5 +58,16 @@ func TestSPAHandlerServesFilesAndFallsBackToIndex(t *testing.T) {
 				t.Errorf("content-type = %q, want it to contain %q", ct, tc.wantCTParts)
 			}
 		})
+	}
+}
+
+func TestSPAIndexIsNoindex(t *testing.T) {
+	fsys := fstest.MapFS{
+		"index.html": {Data: []byte(`<!doctype html><html><head><meta name="robots" content="noindex,nofollow"></head><body>app</body></html>`)},
+	}
+	rec := httptest.NewRecorder()
+	spaHandler(fsys).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(rec.Body.String(), `name="robots" content="noindex,nofollow"`) {
+		t.Errorf("SPA index is missing the noindex meta tag: %s", rec.Body.String())
 	}
 }

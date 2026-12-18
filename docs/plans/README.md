@@ -37,3 +37,31 @@ MP3 decoder required for the Giggy Fast TTS mode.
 | 6 | Giggy TTS mode switch + batch STT fast — `INSTEADLY_GIGGY_TTS_MODE` fast(default)/streaming; fast via MP3 (pure-Go decode), streaming via PCM; STT `TranscribeFile` mode=fast | `feat/giggy-tts-modes` | `docs/plans/giggy-tts-modes.md` | ✅ merged PR #24 (2dd31ec) |
 | 7 | Retire Mistral + provider switch — remove Mistral adapters/env/config/live tests/targets/docs; add `deepseek` dialogue provider; phone/no-phone live harnesses → Giggy+DeepSeek gates; docs + PROGRESS | `feat/provider-switch` | `docs/plans/provider-switch.md` | ✅ merged PR #25 (5ac2560) |
 | 8 | **Live-gate robustness (from the first real runs)** — STT handshake buffer (64→~10 s) so Giggy's 10 s STT handshake can't overflow the listener; M0 live harness paced feeding; DeepSeek live-smoke script asks to finish | `feat/live-gate-fixes` | `docs/plans/live-gate-fixes.md` | ✅ merged PR #26 (cb8ea5c) |
+
+## Insteadly MVP (2026-12-18)
+
+Kickoff: the user asked for autonomous end-to-end delivery of the MVP using this team process.
+Repo `artemidius/Insteadly`, base `main` (`5dd7f5d`). Merge authority: granted for this run
+(squash, delete branch after merge). External gates that need a human or live provider remain
+explicit gates; no live calls, live payments, real credentials or real health data are used.
+
+**Boundaries:** preserve the pre-existing uncommitted Stripe Billing/Invoicing expansion in
+the primary checkout; do not make subscriptions, WhatsApp/Telegram, native apps, clinic portals
+or other out-of-MVP features; do not rewrite the Go hexagon or existing call engine; no real
+clinic calls or live charges; no internal commercial analysis in the repository. The pack
+numbers in `docs/mvp/agent-team-brief.md` are the only committed commercial facts. Use the
+documented defaults: market-agnostic configuration; English is the only reviewed/indexable
+locale until owner review; Austria/Vienna from the existing project README is the initial
+market candidate but cannot be enabled for ordering until every Phase 0 market gate passes;
+Stripe test mode and Firebase emulators/fakes for normal verification.
+
+| # | Stage | Branch | Plan | Status |
+|---|---|---|---|---|
+| 1 | Phase 1A — public SSR/SSG site, i18n/RTL, legal/consent, SEO/LLM foundation, server-side pricing catalogue and public pricing page | `feat/mvp-phase1` | `docs/plans/mvp-phase1.md` | 🔵 in review — PR #28 open |
+| 2 | Phase 1B — Firebase Auth (email/Google/Apple), server-side token exchange, phone verification, account/consent/deletion request | TBD | TBD | ⬜ planned |
+| 3 | Phase 2 — directory/search, call-card form and assistant, Stripe test-mode call packs, expiring credit ledger and balance | TBD | TBD | ⬜ planned |
+| 4 | Phase 3 — request scheduling, calls, appointments, live translated transcript, credit reserve/consume/release | TBD | TBD | ⬜ planned |
+| 5 | Phase 4 — pilot readiness: notifications, support/audit, retention/export/delete, ops/runbooks, SEO/LLM launch | TBD | TBD | ⬜ planned |
+
+The stage list is a budgeted roadmap; a stage may be split into separately reviewed PRs if its
+plan shows it cannot be reviewed safely as one increment.

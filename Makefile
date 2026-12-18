@@ -1,7 +1,7 @@
 BIN      := bin/insteadly
 VERSION  ?= dev
 
-.PHONY: build build-go web web-build run test test-postgres live-test live-test-giggy live-test-deepseek live-test-m0 live-test-m0-phone live-test-m1 live-test-m1-phone lint fmt check-deps verify cover clean clean-data
+.PHONY: build build-go web web-build web-e2e run test test-postgres live-test live-test-giggy live-test-deepseek live-test-m0 live-test-m0-phone live-test-m1 live-test-m1-phone lint fmt check-deps verify cover clean clean-data
 
 # Release build: the real SPA is embedded. Requires Node/npm.
 build: web-build
@@ -17,6 +17,11 @@ web:
 
 web-build:
 	cd web && npm ci && npm run build
+
+# Browser/accessibility checks against the embedded binary. The Playwright chromium
+# browser is a one-time local install: (cd web && npx playwright install chromium).
+web-e2e: build
+	cd web && npm run test:e2e
 
 run:
 	go run ./cmd/insteadly

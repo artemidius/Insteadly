@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/app"
+	"github.com/artemidius/insteadly/internal/core/catalogue"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/events"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -44,6 +45,10 @@ type API struct {
 	idem *idempotencyCache
 	// heartbeat is the SSE comment interval; overridden by tests.
 	heartbeat time.Duration
+	// catalogue resolves the read-only public pack/market projection.
+	catalogue *catalogue.Service
+	// now is the injectable clock for effective-dated catalogue windows.
+	now func() time.Time
 }
 
 // New builds the HTTP server, including middleware. The listener address comes from
@@ -83,6 +88,10 @@ func (a *API) routes() *http.ServeMux {
 	// is deliberately not the user payment path.
 	mux.HandleFunc("POST /api/v1/orders/{id}/call", a.apiKeyAuth(a.callOrder))
 
+	// Read-only public catalogue/market projections. No auth, no writes, no CORS.
+	mux.HandleFunc("GET /api/v1/public/catalogue", a.publicCatalogue)
+	mux.HandleFunc("GET /api/v1/public/markets", a.publicMarkets)
+
 	// Provider webhooks are mounted only when the selected adapter has them. They are
 	// not part of the JSON API: Twilio posts form-encoded requests and expects TwiML.
 	if a.app != nil && a.app.Webhooks != nil {
@@ -98,10 +107,24 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /webhooks/", notFound)
 	mux.HandleFunc("POST /webhooks/", notFound)
 
-	// The SPA is registered last and only for GET: /api/v1, /webhooks, and /healthz always
-	// win, while a wrong method on an API route still gets 405 (not the SPA). Unknown
-	// /api and /webhooks paths are 404, never index.html.
-	mux.Handle("GET /", spaFallback())
+	// The authenticated SPA lives under /app/ (Stage 1 entry change), with the legacy
+	// /dashboard and /orders checkout return paths. Every app response is noindex.
+	appHandler := noIndex(web.Handler())
+	mux.Handle("GET /app", appHandler)
+	mux.Handle("GET /app/", appHandler)
+	mux.Handle("GET /dashboard", appHandler)
+	mux.Handle("GET /dashboard/", appHandler)
+	mux.Handle("GET /orders", appHandler)
+	mux.Handle("GET /orders/", appHandler)
+	mux.Handle("GET /assets/", appHandler)
+
+	// Everything else GET reaches the public SSR site. /api/, /webhooks/, /healthz and
+	// explicit routes win above; unknown API/webhook paths stay JSON 404 in that handler.
+	if a.app != nil && a.app.PublicSite != nil {
+		mux.Handle("GET /", a.app.PublicSite.Handler())
+	} else {
+		mux.Handle("GET /", publicNotFound())
+	}
 	return mux
 }
 
@@ -109,15 +132,26 @@ func notFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
 }
 
-// spaFallback serves the SPA for browser routes but never masks an API/webhook miss.
-func spaFallback() http.Handler {
-	handler := web.Handler()
+// noIndex marks every SPA response noindex,nofollow, including the app assets.
+func noIndex(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		handler.ServeHTTP(w, r)
+	})
+}
+
+// publicNotFound is the fallback for a hand-built test App without a public site. It
+// keeps unknown API/webhook paths on the JSON envelope and never serves the SPA at /.
+func publicNotFound() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/webhooks/") {
 			writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
 			return
 		}
-		handler.ServeHTTP(w, r)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("not found\n"))
 	})
 }
 
@@ -142,7 +176,13 @@ func newAPI(cfg config.Config, a *app.App, version string) *API {
 		log:       a.Log,
 		idem:      newIdempotencyCache(cfg.API.IdempotencyTTL),
 		heartbeat: sseHeartbeat,
+		now:       time.Now,
 	}
+	var source ports.CatalogueSource
+	if a != nil {
+		source = a.Catalogue
+	}
+	api.catalogue = &catalogue.Service{Source: source}
 	if a.Events != nil {
 		api.hub = a.Events
 	}

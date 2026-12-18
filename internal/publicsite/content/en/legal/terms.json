@@ -1,0 +1,46 @@
+{
+  "id": "terms",
+  "slug": "legal/terms",
+  "locale": "en",
+  "title": "Terms of service (draft)",
+  "description": "Draft terms of service for Insteadly, pending owner and legal review.",
+  "reviewed": false,
+  "updated": "2026-12-18",
+  "blocks": [
+    {
+      "type": "note",
+      "text": "This is a draft legal document. It is not published, not linked and not indexed. Final consumer terms are not approved."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Packs and validity"
+    },
+    {
+      "type": "paragraph",
+      "text": "Pack facts are shown on the pricing page from the server-side catalogue. Validity is measured in calendar months in the market timezone. The expiry is the start of the local day after the validity period ends, with month-end clamping. Final wording is under review."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Credits"
+    },
+    {
+      "type": "paragraph",
+      "text": "The current product rule for using credits is shown on the pricing page. Final contractual wording is under review and no purchase is available in this stage."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Operator and contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Operator: {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "note",
+      "text": "This document is a draft and must not be treated as final terms."
+    }
+  ]
+}

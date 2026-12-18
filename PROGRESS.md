@@ -56,6 +56,22 @@
   `finish_call` aborted); `TestLiveM0NoPhone` PASS (`outcome=aborted attempts=1 outbound=536
   hangups=1`); `TestLiveM1NoPhone` PASS (`outcome=aborted attempts=1 clears=1
   outbound_frames=203`).
+- **MVP Phase 1 Stage 1 (Phase 1A): code complete, PR review pending** on
+  `feat/mvp-phase1`. Adds the Go SSR public site at `/en/...`, the reviewed English set
+  (`home`, `how-it-works`, `pricing`, `markets`, `safety`) behind the review +
+  release-allowlist + origin/host indexability gate, Help/About and legal drafts noindex/
+  unlinked, i18n/RTL infrastructure, consent UI + off-by-default public analytics facade,
+  host-root robots/per-locale sitemaps/JSON-LD, server-owned read-only pack/market catalogue,
+  deterministic calendar-month expiry contract, public read-only catalogue/markets API, and
+  the SPA move to `/app/` with legacy `/dashboard`/`/orders` return paths. Local verification:
+  `make verify`, the Stage 1 Go race target, `cd web && npm ci && npm test && npm run build`,
+  embedded `make build`, and `make web-e2e` (Playwright/axe, loopback only). **No external
+  gate is closed:** legal identity/counsel and document review, owner contact for Help/About,
+  final consumer/tax/credit wording, GA4 property/privacy review, Search Console/Bing
+  verification/submission, canonical origin/domain/DNS/deployment, Firebase/Apple, Stripe
+  test mode, directory data and the real-phone M0/M1 gates remain open. Stage 1 adds no
+  purchase/checkout, Firebase, directory/call-card or call/transcript behavior. See
+  `docs/public-site.md` and `docs/plans/mvp-phase1.md`.
 - **Current chunk:** none. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). The
   remaining work is the real-phone M0/M1 exits and the documented C8 hardening seams.
 - **First action of the next session:** run the real-phone gates with the operator ready —

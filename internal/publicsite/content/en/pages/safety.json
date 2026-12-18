@@ -1,0 +1,83 @@
+{
+  "id": "safety",
+  "slug": "safety",
+  "locale": "en",
+  "title": "Safety and limitations",
+  "description": "Insteadly is not an emergency service and does not give medical advice. Read how AI disclosure, consent, booking confirmation and data limits work.",
+  "reviewed": true,
+  "updated": "2026-12-18",
+  "nav": {
+    "label": "Safety",
+    "order": 5
+  },
+  "blocks": [
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What Insteadly is"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is an AI voice assistant that makes phone calls to medical practices to request appointments. A person creates and confirms a call card, and the assistant uses only that call card."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Medical and emergency limits"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Insteadly does not provide medical advice, diagnosis or treatment.",
+        "Insteadly is not an emergency service. If you need urgent medical help, contact your local emergency services now.",
+        "Insteadly does not replace advice from a qualified health professional.",
+        "Insteadly does not call emergency numbers or handle urgent clinical questions."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "AI disclosure"
+    },
+    {
+      "type": "paragraph",
+      "text": "The assistant tells the practice that it is an AI at the start of the call. A practice can ask the assistant to stop, and the call ends."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "No guaranteed booking"
+    },
+    {
+      "type": "paragraph",
+      "text": "A call may reach a practice that has no appointment available. Insteadly records an appointment only after the practice confirms it. A callback request is not a booking, and a failed call is not a booking."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Consent and data"
+    },
+    {
+      "type": "paragraph",
+      "text": "The call happens only after you confirm the call card and consent to the call and its transcript. Insteadly works from the approved card and does not add unconfirmed medical details. Privacy and cookie policies are published only after owner and legal review."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Limitations"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Calls happen only during the practice's opening hours and within configured calling windows.",
+        "Call languages and markets are enabled only after review.",
+        "Insteadly does not guarantee real-time practice availability.",
+        "Insteadly does not provide a substitute for the practice's own instructions or official emergency guidance."
+      ]
+    },
+    {
+      "type": "note",
+      "text": "If you need urgent medical help, contact local emergency services now."
+    }
+  ]
+}

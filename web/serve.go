@@ -61,7 +61,7 @@ func serveIndex(w http.ResponseWriter, fsys fs.FS) {
 func placeholderHandler() http.Handler {
 	const page = `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Insteadly — web app not built</title>
+<head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Insteadly — web app not built</title>
 <style>body{font-family:system-ui,sans-serif;max-width:42rem;margin:4rem auto;padding:0 1rem;line-height:1.6;color:#1f2933}code{background:#eef2f7;padding:.15rem .35rem;border-radius:.25rem}</style>
 </head>
 <body>

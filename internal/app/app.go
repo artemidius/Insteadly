@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/runner"
 	"github.com/artemidius/insteadly/internal/core/scheduler"
+	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
 // App is the fully wired object graph. It is the ONLY type that knows concrete
@@ -54,6 +56,12 @@ type App struct {
 	// Nil when the selected provider has none. internal/httpapi mounts it; the core
 	// never sees it.
 	Webhooks http.Handler
+
+	// Catalogue is the read-only pack/market source (embedded seed in Stage 1).
+	Catalogue ports.CatalogueSource
+
+	// PublicSite is the server-rendered public site (nil for hand-built test Apps).
+	PublicSite *publicsite.Site
 
 	// notifyWorker turns terminal outcomes into outbound notifications. It is nil when
 	// notifications are off (the default). Start/Close own its lifecycle.
@@ -105,6 +113,15 @@ func New(cfg config.Config) (*App, error) {
 		return nil, fmt.Errorf("payments: %w", err)
 	}
 	authService := coreauth.New(authStore, hasher, cfg.Auth.SessionTTL)
+
+	catalogueSource, err := catalogueembedded.New()
+	if err != nil {
+		return nil, fmt.Errorf("catalogue: %w", err)
+	}
+	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource)
+	if err != nil {
+		return nil, fmt.Errorf("public site: %w", err)
+	}
 
 	notifier, err := buildNotifier(cfg.Notify, log)
 	if err != nil {
@@ -191,6 +208,8 @@ func New(cfg config.Config) (*App, error) {
 		Scheduler:     sched,
 		Events:        hub,
 		Webhooks:      webhooks,
+		Catalogue:     catalogueSource,
+		PublicSite:    publicSite,
 		notifyWorker:  notifyWorker,
 		storageCloser: storageCloser,
 	}, nil

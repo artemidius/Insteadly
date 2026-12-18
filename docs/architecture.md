@@ -33,6 +33,12 @@ project exists — see `make check-deps` and [../DESIGN.md](../DESIGN.md).
   `config` or an adapter. `internal/core/notify` (C7) imports `domain`/`ports`/`events` +
   stdlib. Both are covered by `make check-deps`.
 - `internal/core/config` stays stdlib-only (it never imports pgx, stripe-go, or bcrypt).
+- `internal/core/catalogue` resolves effective-dated pack/market snapshots through
+  `ports.CatalogueSource`; `internal/core/validity` is stdlib-only expiry arithmetic.
+- `internal/publicsite` (MVP Stage 1) renders the public site from embedded JSON content
+  and receives only the catalogue source/port and public-site config. It never imports
+  `internal/app` or an adapter. `internal/adapters/catalogue/embedded` is the only place
+  the committed pack numbers live.
 - Adapters import `ports` + `domain` only (plus vetted third-party libraries used entirely
   inside the adapter); they never import each other or `app`.
 - `internal/httpapi` talks to ports through `*app.App`; it contains no business rules.
@@ -110,6 +116,7 @@ the port boundary.
 | `Payments` | `ports/payments.go` | API/webhook (C6) | Checkout redirect + signed webhook; `stub` (dev) or `stripe` adapter |
 | `AuthStore` / `PasswordHasher` | `ports/auth.go` | core auth service (C6) | users/sessions persistence + password hashing; local/Postgres + bcrypt adapters |
 | `Notifier` | `ports/notify.go` | `core/notify` worker (C7) | terminal outcome → one notification; `log`/`webhook` adapters, `off` by default |
+| `CatalogueSource` | `ports/catalogue.go` | `core/catalogue` (MVP Stage 1) | read-only pack/market snapshot; embedded seed now, DB-backed later |
 
 Sentinel errors shared by adapters: `ports.ErrNotFound`, `ports.ErrConflict`,
 `ports.ErrNotImplemented`, `ports.ErrNotEligible`. Channel closure and backpressure rules
@@ -144,6 +151,10 @@ are written in the interface doc comments and must be honored by every adapter.
   `App.CloseStorage()` releases the Postgres pool **last**, after HTTP shutdown.
 - `App.Webhooks` carries the telephony adapter's HTTP surface (nil for stub);
   `internal/httpapi` mounts it, so the JSON API package never imports an adapter.
+- `App.Catalogue` is the embedded read-only catalogue source; `App.PublicSite` is the
+  SSR handler built from it. `httpapi` mounts the public site at `/` and the SPA at
+  `/app/`; `app.New` fails fast if embedded content validation fails. Hand-built
+  `&app.App{}` fixtures tolerate a nil catalogue/public site.
 
 Adding a provider = one adapter package + one `case` in `internal/app/providers.go`.
 No core changes, by design.
@@ -196,7 +207,16 @@ No core changes, by design.
 | `POST /api/v1/orders/{id}/checkout` | payment redirect URL (owner-scoped) |
 | `GET /api/v1/orders/{id}/checkout/simulate` | stub payments: mark paid + `303` dashboard |
 | `POST /webhooks/payments/stripe` | signed Stripe webhook (mounted only in stripe mode) |
-| `GET /` | embedded SPA + client-side fallback (GET-only; `/api` and `/webhooks` misses are 404) |
+| `GET /api/v1/public/catalogue` | read-only pack projection (no auth, `no-store`) |
+| `GET /api/v1/public/markets` | read-only market availability projection |
+| `GET /` | `302` to the default locale (`/en/`) |
+| `GET /{locale}/...` | Go SSR public pages (`en` only in Stage 1) |
+| `GET /robots.txt`, `/sitemap.xml`, `/sitemaps/{locale}.xml` | SEO artifacts from reviewed content |
+| `GET /site/assets/*` | embedded public CSS/JS/SVG |
+| `GET /app`, `/app/*` | embedded SPA, every response `X-Robots-Tag: noindex, nofollow` |
+| `GET /dashboard`, `/orders` | legacy SPA checkout return paths, also noindex |
+| `GET /assets/*` | SPA build assets (noindex header) |
+| unmatched GET | public noindex HTML 404, except `/api/`/`/webhooks/` JSON 404 |
 
 Middleware order is `recoverer → requestID → logger`; user routes additionally pass through
 `sessionAuth` when `auth.mode=cookie`. `sessionAuth` stores the resolved user in the request
@@ -210,6 +230,48 @@ context; handlers enforce ownership and answer `404` for non-owned orders. In
 `config.Load` validates enums/required fields before adapters are built; the HTTP layer
 adds request-shape validation (required clinic/patient fields, birth-date format,
 preferred-slot ordering) and reports all violations in one 400.
+
+## Public SSR site (MVP Stage 1)
+
+The public pages are rendered by the Go binary from embedded JSON content and
+`html/template`; no Node/SSG step is involved. The route set is the locale-prefixed
+public site (`/{locale}/...`), host-root `robots.txt`, sitemap index/per-locale sitemaps,
+and public assets. The authenticated SPA moved to `/app/`, keeping legacy `/dashboard`
+and `/orders` return paths. API and webhook routes win over the public catch-all, and an
+unknown API/webhook path still returns the JSON error envelope.
+
+The indexability gate is fail-closed and requires all of: review-enabled locale,
+reviewed page, page id in `content/indexable.json`, a configured absolute
+`INSTEADLY_PUBLIC_SITE_ORIGIN`, and a matching request host. Otherwise the response is
+`noindex,nofollow` with no canonical/hreflang and is absent from sitemaps. The release
+allowlist is separate from the `reviewed` flag; validation rejects an allowlist entry
+that is missing or unreviewed. The five Stage 1 indexable ids are `home`, `how-it-works`,
+`pricing`, `markets` and `safety`; Help/About and all legal drafts stay unreviewed,
+noindex and unlinked.
+
+Content is typed (heading/paragraph/list/note/table/links plus catalogue-driven
+`pack_table` and `market_table`); raw HTML/Markdown is not a block type, and text is
+escaped by `html/template`. English (`en`, ltr, reviewed) is the only locale; a synthetic
+RTL fixture proves `lang`/`dir` rendering and the noindex gate. Legal identity fields stay
+empty until the owner/counsel supply them; draft legal pages render a visible draft notice
+and never raw placeholders.
+
+Public analytics is consent-gated and off by default (`INSTEADLY_PUBLIC_ANALYTICS_PROVIDER=off`).
+The framework-agnostic facade is served from `/site/assets/`; GA4 config is refused unless
+privacy and cookie pages are reviewed, no third-party script loads before consent, and
+unknown events/properties are dropped by a versioned allowlist. No user ids, emails, phone
+numbers, query strings or health data are sent. CSP allows self assets plus a per-response
+nonce for JSON-LD/config; GA4 domains are added only when analytics is configured and the
+privacy/cookie prerequisite is reviewed.
+
+The catalogue seed (`internal/adapters/catalogue/embedded/catalogue.json`) is the only
+place the pack facts live. The resolver applies effective windows in UTC, a market-specific
+offer overrides the market-agnostic family, and an active disabled winner suppresses the
+family. `internal/core/validity.ExpiresAt` implements the deterministic calendar-month
+expiry contract with month-end clamping and local-date semantics (DST-safe). Stage 1 adds
+no purchase/checkout, credits ledger, Firebase auth, directory or call changes.
+
+See [public-site.md](public-site.md) for the content, gate, analytics and open-gate detail.
 
 ## Twilio telephony adapter (C1)
 

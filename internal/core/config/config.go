@@ -9,6 +9,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -19,22 +20,23 @@ import (
 
 // Config is the complete, validated configuration of the binary.
 type Config struct {
-	HTTP      HTTP
-	Telephony Telephony
-	STT       STT
-	TTS       TTS
-	Dialogue  Dialogue
-	Storage   Storage
-	Scheduler Scheduler
-	API       API
-	Recording Policy
-	Giggy     Giggy    // speech provider (TTS and STT)
-	OpenAI    OpenAI   // Dialogue alternative provider (C7)
-	DeepSeek  DeepSeek // Dialogue alternative provider
-	Auth      Auth
-	Payments  Payments
-	Notify    Notify
-	Log       Log
+	HTTP       HTTP
+	Telephony  Telephony
+	STT        STT
+	TTS        TTS
+	Dialogue   Dialogue
+	Storage    Storage
+	Scheduler  Scheduler
+	API        API
+	Recording  Policy
+	Giggy      Giggy    // speech provider (TTS and STT)
+	OpenAI     OpenAI   // Dialogue alternative provider (C7)
+	DeepSeek   DeepSeek // Dialogue alternative provider
+	Auth       Auth
+	Payments   Payments
+	Notify     Notify
+	PublicSite PublicSite
+	Log        Log
 }
 
 // HTTP configures the API listener.
@@ -207,6 +209,16 @@ type Stripe struct {
 	PriceID       string // one Stripe Price id for the prototype
 }
 
+// PublicSite configures the server-rendered public site. All values are non-secret.
+// An empty Origin is the fail-closed default: pages are noindex and no sitemap is served.
+type PublicSite struct {
+	Origin                 string // canonical site origin; empty => noindex
+	GoogleSiteVerification string // owner-supplied Search Console meta token; empty allowed
+	BingSiteVerification   string // owner-supplied Bing meta token; empty allowed
+	AnalyticsProvider      string // "off" | "ga4"
+	GA4MeasurementID       string // public id; required only for ga4
+}
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -220,15 +232,17 @@ var (
 	ttsProviders       = []string{"stub", "giggy"}
 	// dialogueProviders is deliberately separate from aiProviders: alternative dialogue
 	// providers stay on the Dialogue port only.
-	dialogueProviders = []string{"stub", "openai", "deepseek"}
-	giggyTTSModes     = []string{"fast", "streaming"}
-	storageProviders  = []string{"local", "postgres"}
-	authModes         = []string{"off", "cookie"}
-	paymentProviders  = []string{"stub", "stripe"}
-	notifyProviders   = []string{"off", "log", "webhook"}
-	notifyChannels    = []string{"email", "sms"}
-	logLevels         = []string{"debug", "info", "warn", "error"}
-	logFormats        = []string{"text", "json"}
+	dialogueProviders        = []string{"stub", "openai", "deepseek"}
+	giggyTTSModes            = []string{"fast", "streaming"}
+	storageProviders         = []string{"local", "postgres"}
+	authModes                = []string{"off", "cookie"}
+	paymentProviders         = []string{"stub", "stripe"}
+	notifyProviders          = []string{"off", "log", "webhook"}
+	notifyChannels           = []string{"email", "sms"}
+	logLevels                = []string{"debug", "info", "warn", "error"}
+	logFormats               = []string{"text", "json"}
+	publicAnalyticsProviders = []string{"off", "ga4"}
+	ga4MeasurementIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 	accountSIDPattern = regexp.MustCompile(`^AC[0-9a-fA-F]{32}$`)
 	e164Pattern       = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
@@ -314,6 +328,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateNotify(); err != nil {
+		return err
+	}
+	if err := c.validatePublicSite(); err != nil {
 		return err
 	}
 	return c.validateGiggy()
@@ -454,6 +471,66 @@ func (c Config) validatePayments() error {
 		return fmt.Errorf("config: http.public_url is required when payments.provider is stripe (checkout redirect URLs)")
 	}
 	return nil
+}
+
+// validatePublicSite checks the public-site origin and analytics selection. An empty
+// provider is treated as "off" so a hand-built zero Config remains valid.
+func (c Config) validatePublicSite() error {
+	p := c.PublicSite
+	if err := validateSiteOrigin(p.Origin); err != nil {
+		return err
+	}
+	provider := p.AnalyticsProvider
+	if provider == "" {
+		provider = "off"
+	}
+	if err := checkEnum("public_site.analytics_provider", provider, publicAnalyticsProviders); err != nil {
+		return err
+	}
+	if provider == "ga4" {
+		id := strings.TrimSpace(p.GA4MeasurementID)
+		if id == "" {
+			return fmt.Errorf("config: public_site.ga4_measurement_id: required when public_site.analytics_provider is ga4")
+		}
+		if !ga4MeasurementIDPattern.MatchString(id) {
+			return fmt.Errorf("config: public_site.ga4_measurement_id: must be a public measurement id (letters, digits, _ or -)")
+		}
+	}
+	return nil
+}
+
+// validateSiteOrigin accepts empty (fail-closed noindex) or an absolute origin without
+// path/query/fragment/credentials. https is required except loopback http for local tests.
+func validateSiteOrigin(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("config: public_site.origin: invalid URL: %w", err)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") || u.Host == "" {
+		return fmt.Errorf("config: public_site.origin: must be an origin without path, query, fragment or credentials")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("config: public_site.origin: host is required")
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if host == "localhost" {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		return fmt.Errorf("config: public_site.origin: http is allowed only for loopback hosts; use https")
+	default:
+		return fmt.Errorf("config: public_site.origin: must be an https origin like https://example.org")
+	}
 }
 
 // validateScheduler rejects zero/negative timing knobs and malformed opening windows.
@@ -687,6 +764,11 @@ func (c Config) Summary() map[string]any {
 		"auth.session_ttl":                      c.Auth.SessionTTL.String(),
 		"auth.cookie_name":                      c.Auth.CookieName,
 		"auth.bcrypt_cost":                      c.Auth.BcryptCost,
+		"public_site.origin":                    c.PublicSite.Origin,
+		"public_site.google_site_verification":  c.PublicSite.GoogleSiteVerification,
+		"public_site.bing_site_verification":    c.PublicSite.BingSiteVerification,
+		"public_site.analytics_provider":        c.PublicSite.AnalyticsProvider,
+		"public_site.ga4_measurement_id":        c.PublicSite.GA4MeasurementID,
 		"payments.provider":                     c.Payments.Provider,
 		"stripe.secret_key":                     redacted(c.Payments.Stripe.SecretKey),
 		"stripe.webhook_secret":                 redacted(c.Payments.Stripe.WebhookSecret),

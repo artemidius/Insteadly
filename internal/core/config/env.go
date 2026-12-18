@@ -98,6 +98,19 @@ var registry = map[string]setter{
 	"INSTEADLY_AUTH_BCRYPT_COST": {
 		apply: intSetter(func(c *Config, v int) { c.Auth.BcryptCost = v }),
 	},
+	"INSTEADLY_PUBLIC_SITE_ORIGIN": {apply: strSetter(func(c *Config, v string) { c.PublicSite.Origin = v })},
+	"INSTEADLY_GOOGLE_SITE_VERIFICATION": {
+		apply: strSetter(func(c *Config, v string) { c.PublicSite.GoogleSiteVerification = v }),
+	},
+	"INSTEADLY_BING_SITE_VERIFICATION": {
+		apply: strSetter(func(c *Config, v string) { c.PublicSite.BingSiteVerification = v }),
+	},
+	"INSTEADLY_PUBLIC_ANALYTICS_PROVIDER": {
+		apply: strSetter(func(c *Config, v string) { c.PublicSite.AnalyticsProvider = v }),
+	},
+	"INSTEADLY_PUBLIC_GA4_MEASUREMENT_ID": {
+		apply: strSetter(func(c *Config, v string) { c.PublicSite.GA4MeasurementID = v }),
+	},
 	"INSTEADLY_PAYMENTS_PROVIDER": {apply: strSetter(func(c *Config, v string) { c.Payments.Provider = v })},
 	"INSTEADLY_STRIPE_SECRET_KEY": {
 		apply:  strSetter(func(c *Config, v string) { c.Payments.Stripe.SecretKey = v }),
@@ -218,8 +231,9 @@ func defaults() Config {
 			CookieName: "insteadly_session",
 			BcryptCost: 12,
 		},
-		Payments: Payments{Provider: "stub"},
-		Notify:   Notify{Provider: "off", Webhook: NotifyWebhook{Channel: "email"}},
+		PublicSite: PublicSite{AnalyticsProvider: "off"},
+		Payments:   Payments{Provider: "stub"},
+		Notify:     Notify{Provider: "off", Webhook: NotifyWebhook{Channel: "email"}},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
@@ -267,6 +281,11 @@ func load(path string, environ []string) (Config, error) {
 	c.Payments.Stripe.SecretKey = strings.TrimSpace(c.Payments.Stripe.SecretKey)
 	c.Payments.Stripe.WebhookSecret = strings.TrimSpace(c.Payments.Stripe.WebhookSecret)
 	c.Payments.Stripe.PriceID = strings.TrimSpace(c.Payments.Stripe.PriceID)
+	c.PublicSite.Origin = strings.TrimRight(strings.TrimSpace(c.PublicSite.Origin), "/")
+	c.PublicSite.GoogleSiteVerification = strings.TrimSpace(c.PublicSite.GoogleSiteVerification)
+	c.PublicSite.BingSiteVerification = strings.TrimSpace(c.PublicSite.BingSiteVerification)
+	c.PublicSite.AnalyticsProvider = strings.TrimSpace(c.PublicSite.AnalyticsProvider)
+	c.PublicSite.GA4MeasurementID = strings.TrimSpace(c.PublicSite.GA4MeasurementID)
 	c.Telephony.Telnyx.APIKey = strings.TrimSpace(c.Telephony.Telnyx.APIKey)
 	c.Telephony.Telnyx.ConnectionID = strings.TrimSpace(c.Telephony.Telnyx.ConnectionID)
 	c.Telephony.Telnyx.FromNumber = strings.TrimSpace(c.Telephony.Telnyx.FromNumber)

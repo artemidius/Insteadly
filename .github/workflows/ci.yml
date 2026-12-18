@@ -140,3 +140,35 @@ jobs:
           name: insteadly-linux-amd64
           path: bin/insteadly
           retention-days: 7
+
+  e2e:
+    name: Web browser & accessibility
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: cd web && npm ci
+
+      - name: Install Playwright chromium
+        run: cd web && npx playwright install --with-deps chromium
+
+      # Builds the embedded binary (make build) and runs the Playwright/axe suite.
+      - name: Browser and accessibility checks
+        run: make web-e2e

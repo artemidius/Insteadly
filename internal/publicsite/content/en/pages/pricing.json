@@ -1,0 +1,58 @@
+{
+  "id": "pricing",
+  "slug": "pricing",
+  "locale": "en",
+  "title": "Pricing",
+  "description": "Current Insteadly call pack facts from the server-side catalogue, including call credits, price, validity in months and the current product rule for using a credit.",
+  "reviewed": true,
+  "updated": "2026-12-18",
+  "nav": {
+    "label": "Pricing",
+    "order": 3
+  },
+  "blocks": [
+    {
+      "type": "paragraph",
+      "text": "This page shows the current call packs from the server-side catalogue. Pricing is shown for information only: the service is not yet orderable in any market."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Call packs"
+    },
+    {
+      "type": "pack_table"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Current product rule for using a credit"
+    },
+    {
+      "type": "paragraph",
+      "text": "The following is the current product rule, not a final contractual term. Final consumer and legal wording is still under review."
+    },
+    {
+      "type": "list",
+      "items": [
+        "One credit is consumed per connected call to one practice.",
+        "No-answer, busy, pre-connect-failed and system-failed attempts within the bounded retry policy do not consume a credit.",
+        "An \"any suitable practice\" request may spend one credit per connected practice, under a maximum set by the user.",
+        "Hard per-call duration and retry caps apply."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Validity"
+    },
+    {
+      "type": "paragraph",
+      "text": "Each pack is valid for its listed number of calendar months from a successful purchase. Validity is measured on the local calendar of the market timezone, with month-end dates clamped to the last day of the target month. The resulting expiry is stored as a UTC instant and is exclusive. No expiry date exists until a purchase exists."
+    },
+    {
+      "type": "note",
+      "text": "Ordering is not available in this stage. Final consumer terms are still under review."
+    }
+  ]
+}
