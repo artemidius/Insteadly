@@ -1,6 +1,6 @@
 # MVP Phase 2 (Stage 3) — directory, call card and paid credits
 
-**Status:** planning · 2026-12-19
+**Status:** approved for implementation · 2026-12-19
 **Branch:** `feat/mvp-phase3`, based on Stage 2 merge `36288b6`; planning commit `68a2337`.
 **Scope:** Phase 2 of the MVP brief, delivered as **two separately reviewed increments**:
 **3A directory/search + call-card form/draft/confirm** and **3B Stripe test-mode packs,
