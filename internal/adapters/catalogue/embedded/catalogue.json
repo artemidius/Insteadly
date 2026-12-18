@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "version": "2026-12-18.1",
+  "packs": [
+    {
+      "offer_id": "calls-5",
+      "market_id": null,
+      "credits": 5,
+      "price_minor": 399,
+      "currency": "EUR",
+      "validity_months": 1,
+      "tax_treatment": "pending_review",
+      "stripe_price_id": null,
+      "version": "2026-12-18.1",
+      "effective_from": "2026-12-18T00:00:00Z",
+      "effective_until": null,
+      "enabled": true
+    },
+    {
+      "offer_id": "calls-10",
+      "market_id": null,
+      "credits": 10,
+      "price_minor": 699,
+      "currency": "EUR",
+      "validity_months": 3,
+      "tax_treatment": "pending_review",
+      "stripe_price_id": null,
+      "version": "2026-12-18.1",
+      "effective_from": "2026-12-18T00:00:00Z",
+      "effective_until": null,
+      "enabled": true
+    },
+    {
+      "offer_id": "calls-20",
+      "market_id": null,
+      "credits": 20,
+      "price_minor": 1299,
+      "currency": "EUR",
+      "validity_months": 6,
+      "tax_treatment": "pending_review",
+      "stripe_price_id": null,
+      "version": "2026-12-18.1",
+      "effective_from": "2026-12-18T00:00:00Z",
+      "effective_until": null,
+      "enabled": true
+    }
+  ],
+  "markets": [
+    {
+      "id": "at-vienna",
+      "country_code": "AT",
+      "city": "Vienna",
+      "city_slug": "vienna",
+      "timezone": "Europe/Vienna",
+      "phone_country_code": "+43",
+      "call_languages": [],
+      "currency": "EUR",
+      "legal_document_versions": {},
+      "directory_source": null,
+      "data_region": null,
+      "gates": {
+        "directory_verified": false,
+        "call_languages_verified": false,
+        "legal_consent_approved": false,
+        "caller_id_ready": false,
+        "data_residency_approved": false,
+        "payment_tax_ready": false,
+        "content_locale_reviewed": false
+      },
+      "enabled": false
+    }
+  ]
+}
