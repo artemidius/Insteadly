@@ -92,7 +92,7 @@ provider/Apple/reCAPTCHA/legal/deployment gates remain open; this stage is not a
 launch. See [docs/identity.md](docs/identity.md) and
 [docs/plans/mvp-phase2.md](docs/plans/mvp-phase2.md).
 
-**MVP Phase 2 Stage 3A** (in review on `feat/mvp-phase3a`) adds the reviewed-directory
+**MVP Phase 2 Stage 3A** (in review, [PR #30](https://github.com/artemidius/Insteadly/pull/30), on `feat/mvp-phase3a`) adds the reviewed-directory
 domain/store/import/search, a clearly synthetic test-only directory fixture, the call-card
 draft/validation/assistant-proposal/explicit-consent/phone-gated confirmation flow, the
 confirmed call-request and candidate snapshot seam, and the appointment schema/domain seam.

@@ -88,7 +88,7 @@
   [docs/identity.md](docs/identity.md). Verification evidence is in the pull request and
   the dated session log below.
 - **MVP Phase 2 Stage 3A (directory/search + call-card form/draft/assistant/confirm): in
-  review/open.** Adds the directory domain/store/import/search, synthetic test-only
+  review/open — [PR #30](https://github.com/artemidius/Insteadly/pull/30).** Adds the directory domain/store/import/search, synthetic test-only
   fixture, call-card drafts/validation/explicit consent/phone-gated confirmation, confirmed
   `CallRequest` + candidate snapshot/policy, appointment seam, authenticated `/api/v1`
   routes and `/app/search`, `/app/call-cards*`, `/app/requests*` screens, migration
