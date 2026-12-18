@@ -1,6 +1,6 @@
 # MVP Phase 0/1 — Stage 1 public foundation (Phase 1A)
 
-**Status:** revised after review · ready for approval · 2026-12-18
+**Status:** approved for implementation · 2026-12-18
 **Branch:** `feat/mvp-phase1`, base `5dd7f5d`; inputs landed as `e93ce31` (stage list) and
 `cce9d84` (`docs/mvp` inputs).
 **Scope:** the whole Phase 0/1 phase, delivered as two separately reviewable stages. This
