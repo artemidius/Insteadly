@@ -184,6 +184,21 @@ var registry = map[string]setter{
 	"INSTEADLY_GIGGY_TTS_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.Giggy.TTS.Mode = v }),
 	},
+	"INSTEADLY_INTAKE_ASSISTANT_PROVIDER": {
+		apply: strSetter(func(c *Config, v string) { c.IntakeAssistant.Provider = v }),
+	},
+	"INSTEADLY_INTAKE_ASSISTANT_HEALTH_DATA_APPROVED": {
+		apply: boolSetter(func(c *Config, v bool) { c.IntakeAssistant.HealthDataApproved = v }),
+	},
+	"INSTEADLY_INTAKE_ASSISTANT_RATE_LIMIT_PER_HOUR": {
+		apply: intSetter(func(c *Config, v int) { c.IntakeAssistant.RateLimitPerHour = v }),
+	},
+	"INSTEADLY_INTAKE_ASSISTANT_TIMEOUT": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.IntakeAssistant.Timeout = v }),
+	},
+	"INSTEADLY_CALL_CARD_MAX_CREDIT_SPEND": {
+		apply: intSetter(func(c *Config, v int) { c.CallCards.MaxCreditSpend = v }),
+	},
 }
 
 func methodsSetter(fn func(*Config, []string)) func(*Config, string) error {
@@ -274,6 +289,12 @@ func defaults() Config {
 		PublicSite: PublicSite{AnalyticsProvider: "off"},
 		Payments:   Payments{Provider: "stub"},
 		Notify:     Notify{Provider: "off", Webhook: NotifyWebhook{Channel: "email"}},
+		IntakeAssistant: IntakeAssistant{
+			Provider:         "off",
+			RateLimitPerHour: 30,
+			Timeout:          20 * time.Second,
+		},
+		CallCards: CallCards{MaxCreditSpend: 1},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
@@ -334,6 +355,7 @@ func load(path string, environ []string) (Config, error) {
 	c.PublicSite.BingSiteVerification = strings.TrimSpace(c.PublicSite.BingSiteVerification)
 	c.PublicSite.AnalyticsProvider = strings.TrimSpace(c.PublicSite.AnalyticsProvider)
 	c.PublicSite.GA4MeasurementID = strings.TrimSpace(c.PublicSite.GA4MeasurementID)
+	c.IntakeAssistant.Provider = strings.TrimSpace(c.IntakeAssistant.Provider)
 	c.Telephony.Telnyx.APIKey = strings.TrimSpace(c.Telephony.Telnyx.APIKey)
 	c.Telephony.Telnyx.ConnectionID = strings.TrimSpace(c.Telephony.Telnyx.ConnectionID)
 	c.Telephony.Telnyx.FromNumber = strings.TrimSpace(c.Telephony.Telnyx.FromNumber)

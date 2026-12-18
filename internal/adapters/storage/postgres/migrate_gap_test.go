@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TestMigrationRunnerHandlesVersionGap starts from the Stage 1 schema, applies 4 while 3
-// is absent, then adds a synthetic 3 and proves only 3 is newly applied.
+// TestMigrationRunnerHandlesVersionGap starts from the Stage 1 schema, applies 4 and 5
+// while 3 is absent, then adds a synthetic 3 and proves only 3 is newly applied.
 func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	dsn := os.Getenv("INSTEADLY_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -42,7 +42,7 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage1 := withoutMigration(full, "0004_firebase_identity.sql")
+	stage1 := withoutMigration(withoutMigration(full, "0004_firebase_identity.sql"), "0005_directory_call_cards.sql")
 
 	run := func(fsys fs.FS) {
 		t.Helper()
@@ -94,8 +94,8 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		t.Fatalf("after stage 1 = %v, want [1 2]", got)
 	}
 	run(full)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4}) {
-		t.Fatalf("after Stage 2 = %v, want [1 2 4]", got)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5}) {
+		t.Fatalf("after Stage 3A = %v, want [1 2 4 5]", got)
 	}
 	var appliedAt4 time.Time
 	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&appliedAt4); err != nil {
@@ -108,8 +108,8 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		Data: []byte("CREATE TABLE synthetic_three (id integer);"),
 	}
 	run(withSynthetic)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4}) {
-		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4]", got)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5]", got)
 	}
 	var after time.Time
 	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&after); err != nil {

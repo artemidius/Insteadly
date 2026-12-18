@@ -465,3 +465,189 @@ button.danger:hover:enabled {
   margin-block-start: 0.25rem;
   flex: 0 0 auto;
 }
+
+/* Stage 3A directory, call-card and request surfaces. Layout uses logical properties so
+   the same screens remain usable under a synthetic RTL test without a new locale. */
+textarea {
+  font: inherit;
+  width: 100%;
+  min-block-size: 5rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+  background: #fff;
+}
+
+.page {
+  min-block-size: 100vh;
+}
+
+.page-body {
+  padding-block: 1.25rem 3rem;
+  padding-inline: 1.5rem;
+  display: grid;
+  gap: 1rem;
+  max-inline-size: 72rem;
+  margin-inline: auto;
+}
+
+.card-form {
+  display: grid;
+  gap: 0.6rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  padding-block: 1rem;
+  padding-inline: 1rem;
+}
+
+.card-form-wrap {
+  display: grid;
+  gap: 1rem;
+}
+
+.field label,
+fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.field {
+  display: grid;
+}
+
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding-block: 0.75rem;
+  padding-inline: 0.85rem;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+}
+
+legend {
+  padding-inline: 0.25rem;
+  font-weight: 700;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.result-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.result-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  padding-block: 1rem;
+  padding-inline: 1rem;
+}
+
+.result-card h2,
+.result-card h3 {
+  margin-block: 0 0.35rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+.result-card dl,
+.confirm-panel dl,
+.page-body dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, auto) 1fr;
+  gap: 0.2rem 0.8rem;
+}
+
+.result-card dt {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.result-card dd {
+  margin-inline-start: 0;
+}
+
+.notice-warning {
+  margin-block: 0.5rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.75rem;
+  border-inline-start: 0.25rem solid #b7791f;
+  border-radius: 0.4rem;
+  background: #fff7e6;
+  overflow-wrap: anywhere;
+}
+
+.hours-day {
+  display: block;
+}
+
+.assistant-panel,
+.confirm-panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  padding-block: 1rem;
+  padding-inline: 1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.suggestion-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.suggestion-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.time-window {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  inline-size: 100%;
+}
+
+.consent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+}
+
+@media (max-width: 640px) {
+  .page-body {
+    padding-inline: 0.85rem;
+  }
+
+  .result-card dl,
+  .confirm-panel dl,
+  .page-body dl {
+    grid-template-columns: 1fr;
+  }
+}

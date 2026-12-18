@@ -1,0 +1,94 @@
+{
+  "specialties": [
+    {"market_id": "at-vienna", "code": "general_medicine", "label": "General medicine", "version": "fixture-2026-12-18", "active": true},
+    {"market_id": "at-vienna", "code": "dermatology", "label": "Dermatology", "version": "fixture-2026-12-18", "active": true},
+    {"market_id": "at-vienna", "code": "pediatrics", "label": "Pediatrics", "version": "fixture-2026-12-18", "active": true}
+  ],
+  "practices": [
+    {
+      "id": "11111111111111111111111111111111",
+      "market_id": "at-vienna",
+      "name": "Synthetic Practice One",
+      "phone_e164": "+99900000001",
+      "address": {"line1": "1 Synthetic Street", "postal_code": "1010", "city": "Test City", "district": "Test District", "country_code": "AT"},
+      "languages": ["de", "en"],
+      "specialty_codes": ["general_medicine", "pediatrics"],
+      "opening_hours": {"timezone": "Europe/Vienna", "days": [
+        {"day": 1, "ranges": [{"open": "09:00", "close": "12:00"}]},
+        {"day": 2, "ranges": [{"open": "09:00", "close": "12:00"}]},
+        {"day": 3, "ranges": [{"open": "13:00", "close": "16:00"}]}
+      ]},
+      "provenance": {
+        "source_name": "Synthetic test directory fixture",
+        "source_url": "https://example.invalid/synthetic-directory",
+        "source_license": "Test fixture only - synthetic data, not a real directory",
+        "source_record_id": "SYN-P-001",
+        "last_verified_at": "2026-12-18T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-18T09:00:00Z",
+      "updated_at": "2026-12-18T09:00:00Z"
+    },
+    {
+      "id": "22222222222222222222222222222222",
+      "market_id": "at-vienna",
+      "name": "Synthetic Practice Two",
+      "phone_e164": "+99900000002",
+      "address": {"line1": "2 Fixture Road", "postal_code": "1020", "city": "Sample Town", "district": "Example District", "country_code": "AT"},
+      "languages": ["en"],
+      "specialty_codes": ["dermatology"],
+      "opening_hours": {"timezone": "Europe/Vienna", "days": [
+        {"day": 4, "ranges": [{"open": "08:00", "close": "11:30"}]},
+        {"day": 5, "ranges": [{"open": "08:00", "close": "11:30"}]}
+      ]},
+      "provenance": {
+        "source_name": "Synthetic test directory fixture",
+        "source_url": "https://example.invalid/synthetic-directory",
+        "source_license": "Test fixture only - synthetic data, not a real directory",
+        "source_record_id": "SYN-P-002",
+        "last_verified_at": "2026-12-18T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-18T09:00:00Z",
+      "updated_at": "2026-12-18T09:00:00Z"
+    }
+  ],
+  "doctors": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "practice_id": "11111111111111111111111111111111",
+      "display_name": "Synthetic Doctor One",
+      "specialty_codes": ["general_medicine"],
+      "languages": ["de", "en"],
+      "provenance": {
+        "source_name": "Synthetic test directory fixture",
+        "source_url": "https://example.invalid/synthetic-directory",
+        "source_license": "Test fixture only - synthetic data, not a real directory",
+        "source_record_id": "SYN-D-001",
+        "last_verified_at": "2026-12-18T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "practice_id": "22222222222222222222222222222222",
+      "display_name": "Synthetic Doctor Two",
+      "specialty_codes": ["dermatology"],
+      "languages": ["en"],
+      "provenance": {
+        "source_name": "Synthetic test directory fixture",
+        "source_url": "https://example.invalid/synthetic-directory",
+        "source_license": "Test fixture only - synthetic data, not a real directory",
+        "source_record_id": "SYN-D-002",
+        "last_verified_at": "2026-12-18T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    }
+  ]
+}

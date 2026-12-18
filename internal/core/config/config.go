@@ -20,25 +20,27 @@ import (
 
 // Config is the complete, validated configuration of the binary.
 type Config struct {
-	Environment string
-	HTTP        HTTP
-	Telephony   Telephony
-	STT         STT
-	TTS         TTS
-	Dialogue    Dialogue
-	Storage     Storage
-	Scheduler   Scheduler
-	API         API
-	Recording   Policy
-	Giggy       Giggy    // speech provider (TTS and STT)
-	OpenAI      OpenAI   // Dialogue alternative provider (C7)
-	DeepSeek    DeepSeek // Dialogue alternative provider
-	Auth        Auth
-	Firebase    Firebase
-	Payments    Payments
-	Notify      Notify
-	PublicSite  PublicSite
-	Log         Log
+	Environment     string
+	HTTP            HTTP
+	Telephony       Telephony
+	STT             STT
+	TTS             TTS
+	Dialogue        Dialogue
+	Storage         Storage
+	Scheduler       Scheduler
+	API             API
+	Recording       Policy
+	Giggy           Giggy    // speech provider (TTS and STT)
+	OpenAI          OpenAI   // Dialogue alternative provider (C7)
+	DeepSeek        DeepSeek // Dialogue alternative provider
+	Auth            Auth
+	Firebase        Firebase
+	Payments        Payments
+	Notify          Notify
+	PublicSite      PublicSite
+	IntakeAssistant IntakeAssistant
+	CallCards       CallCards
+	Log             Log
 }
 
 // HTTP configures the API listener.
@@ -236,6 +238,23 @@ type PublicSite struct {
 	GA4MeasurementID       string // public id; required only for ga4
 }
 
+// IntakeAssistant configures the optional AI draft assistant. Provider "off" is the
+// default: no assistant adapter is built and no health data can leave the server. A real
+// provider requires an explicit health-data approval and that provider's existing config.
+type IntakeAssistant struct {
+	Provider           string // "off" | "openai" | "deepseek"
+	HealthDataApproved bool
+	RateLimitPerHour   int
+	Timeout            time.Duration
+}
+
+// CallCards configures the call-card limits. MaxCreditSpend is the hard cap for an
+// "any suitable practice" maximum; a specific practice always uses 1. Changing the
+// default cap is a product-review decision.
+type CallCards struct {
+	MaxCreditSpend int
+}
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -255,6 +274,7 @@ var (
 	authModes                = []string{"off", "cookie", "firebase"}
 	paymentProviders         = []string{"stub", "stripe"}
 	notifyProviders          = []string{"off", "log", "webhook"}
+	intakeAssistantProviders = []string{"off", "openai", "deepseek"}
 	notifyChannels           = []string{"email", "sms"}
 	logLevels                = []string{"debug", "info", "warn", "error"}
 	logFormats               = []string{"text", "json"}
@@ -359,6 +379,12 @@ func (c Config) Validate() error {
 	if err := c.validatePublicSite(); err != nil {
 		return err
 	}
+	if err := c.validateIntakeAssistant(); err != nil {
+		return err
+	}
+	if c.CallCards.MaxCreditSpend < 1 {
+		return fmt.Errorf("config: call_cards.max_credit_spend: must be at least 1")
+	}
 	return c.validateGiggy()
 }
 
@@ -453,6 +479,40 @@ func (c Config) validateNotify() error {
 	}
 	if c.Notify.Provider == "webhook" && strings.TrimSpace(c.Notify.Webhook.URL) == "" {
 		return fmt.Errorf("config: notify.webhook.url: required when notify.provider is webhook")
+	}
+	return nil
+}
+
+// validateIntakeAssistant enforces the D6 gate: a selected provider requires explicit
+// health-data approval and that existing provider's configured credentials. The provider
+// "off" default never constructs an adapter.
+func (c Config) validateIntakeAssistant() error {
+	if err := checkEnum("intake_assistant.provider", c.IntakeAssistant.Provider, intakeAssistantProviders); err != nil {
+		return err
+	}
+	if c.IntakeAssistant.RateLimitPerHour <= 0 {
+		return fmt.Errorf("config: intake_assistant.rate_limit_per_hour: must be positive")
+	}
+	if c.IntakeAssistant.Timeout <= 0 {
+		return fmt.Errorf("config: intake_assistant.timeout: must be positive")
+	}
+	switch c.IntakeAssistant.Provider {
+	case "off", "":
+		return nil
+	case "openai":
+		if !c.IntakeAssistant.HealthDataApproved {
+			return fmt.Errorf("config: intake_assistant.health_data_approved: required when intake_assistant.provider is openai")
+		}
+		if strings.TrimSpace(c.OpenAI.APIKey) == "" {
+			return fmt.Errorf("config: openai.api_key: required when intake_assistant.provider is openai")
+		}
+	case "deepseek":
+		if !c.IntakeAssistant.HealthDataApproved {
+			return fmt.Errorf("config: intake_assistant.health_data_approved: required when intake_assistant.provider is deepseek")
+		}
+		if strings.TrimSpace(c.DeepSeek.APIKey) == "" {
+			return fmt.Errorf("config: deepseek.api_key: required when intake_assistant.provider is deepseek")
+		}
 	}
 	return nil
 }
@@ -854,5 +914,10 @@ func (c Config) Summary() map[string]any {
 		"giggy.tts.voice":                       c.Giggy.TTS.DefaultVoice,
 		"giggy.tts.mode":                        c.Giggy.TTS.Mode,
 		"giggy.api_key":                         redacted(c.Giggy.APIKey),
+		"intake_assistant.provider":             c.IntakeAssistant.Provider,
+		"intake_assistant.health_data_approved": c.IntakeAssistant.HealthDataApproved,
+		"intake_assistant.rate_limit_per_hour":  c.IntakeAssistant.RateLimitPerHour,
+		"intake_assistant.timeout":              c.IntakeAssistant.Timeout.String(),
+		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
 	}
 }

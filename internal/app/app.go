@@ -16,8 +16,11 @@ import (
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
+	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/config"
+	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/events"
+	"github.com/artemidius/insteadly/internal/core/intake"
 	corenotify "github.com/artemidius/insteadly/internal/core/notify"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/runner"
@@ -62,6 +65,15 @@ type App struct {
 	// Catalogue is the read-only pack/market source (embedded seed in Stage 1).
 	Catalogue ports.CatalogueSource
 
+	// Stage 3A services. Directory is fail-closed: it serves only a market whose
+	// catalogue gate is enabled and verified records; the shipping market stays disabled.
+	// CallCards has no shipping call-consent source, so confirmation fails closed until
+	// counsel supplies the reviewed scope. Assistant is off unless explicitly gated.
+	Directory   *directory.Service
+	CallCards   *callcard.Service
+	Assistant   *intake.Service
+	CallConsent ports.CallConsentSource
+
 	// PublicSite is the server-rendered public site (nil for hand-built test Apps).
 	PublicSite *publicsite.Site
 
@@ -85,7 +97,7 @@ func New(cfg config.Config) (*App, error) {
 	log := newLogger(cfg.Log)
 	hub := events.NewHub(events.DefaultBuffer)
 
-	storage, schedulerStore, authStore, identityStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
+	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
@@ -118,6 +130,37 @@ func New(cfg config.Config) (*App, error) {
 	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource)
 	if err != nil {
 		return nil, fmt.Errorf("public site: %w", err)
+	}
+	reviewedLocales := []string{"en"}
+	if site := publicSite; site != nil {
+		locales := site.ReviewedLocales()
+		if len(locales) > 0 {
+			reviewedLocales = make([]string, 0, len(locales))
+			for _, l := range locales {
+				reviewedLocales = append(reviewedLocales, l.Code)
+			}
+		}
+	}
+	directoryService := &directory.Service{Reader: directoryStore, Catalogue: catalogueSource}
+	// The shipping call-consent scope is deliberately absent in production composition;
+	// only the test-only fixture supplies fixture consent versions.
+	callCardService := &callcard.Service{
+		Store:           callCardStore,
+		Directory:       directoryService,
+		Catalogue:       catalogueSource,
+		Legal:           nil,
+		MaxCreditSpend:  cfg.CallCards.MaxCreditSpend,
+		ReviewedLocales: reviewedLocales,
+	}
+	assistantPort, err := buildIntakeAssistant(cfg.IntakeAssistant, cfg.OpenAI, cfg.DeepSeek)
+	if err != nil {
+		return nil, fmt.Errorf("intake assistant: %w", err)
+	}
+	assistantService := &intake.Service{
+		Assistant:        assistantPort,
+		Validator:        callCardService,
+		RateLimitPerHour: cfg.IntakeAssistant.RateLimitPerHour,
+		Timeout:          cfg.IntakeAssistant.Timeout,
 	}
 
 	var (
@@ -234,6 +277,10 @@ func New(cfg config.Config) (*App, error) {
 		Events:        hub,
 		Webhooks:      webhooks,
 		Catalogue:     catalogueSource,
+		Directory:     directoryService,
+		CallCards:     callCardService,
+		Assistant:     assistantService,
+		CallConsent:   nil,
 		PublicSite:    publicSite,
 		notifyWorker:  notifyWorker,
 		storageCloser: storageCloser,

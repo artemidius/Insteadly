@@ -25,3 +25,33 @@ func newID() string {
 	}
 	return hex.EncodeToString(b)
 }
+
+// Directory, call-card and request identifiers. They follow the same 32-lowercase-hex
+// convention as OrderID and are deliberately separate types so an order ID can never be
+// passed where a directory/card/request ID is expected.
+type PracticeID string
+type DoctorID string
+type CallCardID string
+type CallRequestID string
+type AppointmentID string
+
+// NewPracticeID returns a fresh random practice identifier.
+func NewPracticeID() PracticeID { return PracticeID(newID()) }
+
+// NewDoctorID returns a fresh random doctor identifier.
+func NewDoctorID() DoctorID { return DoctorID(newID()) }
+
+// NewCallCardID returns a fresh random call-card identifier.
+func NewCallCardID() CallCardID { return CallCardID(newID()) }
+
+// NewCallRequestID returns a fresh random call-request identifier.
+func NewCallRequestID() CallRequestID { return CallRequestID(newID()) }
+
+// NewAppointmentID returns a fresh random appointment identifier (seam only in 3A).
+func NewAppointmentID() AppointmentID { return AppointmentID(newID()) }
+
+// NewCallRequestCandidateID returns a fresh random candidate identifier.
+func NewCallRequestCandidateID() string { return newID() }
+
+// NewDirectoryImportRunID returns a fresh random import-run identifier.
+func NewDirectoryImportRunID() string { return newID() }

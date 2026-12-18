@@ -92,6 +92,20 @@ provider/Apple/reCAPTCHA/legal/deployment gates remain open; this stage is not a
 launch. See [docs/identity.md](docs/identity.md) and
 [docs/plans/mvp-phase2.md](docs/plans/mvp-phase2.md).
 
+**MVP Phase 2 Stage 3A** (in review on `feat/mvp-phase3a`) adds the reviewed-directory
+domain/store/import/search, a clearly synthetic test-only directory fixture, the call-card
+draft/validation/assistant-proposal/explicit-consent/phone-gated confirmation flow, the
+confirmed call-request and candidate snapshot seam, and the appointment schema/domain seam.
+Migration `0005_directory_call_cards` is additive; the applied set is `{1,2,4,5}` and
+version 3 remains absent. The shipping market/directory gates and the separate shipping
+call-consent scope remain unavailable in production, so search and confirmation fail
+closed. Assistant provider selection defaults to `off` and requires explicit health-data
+approval plus existing provider configuration; test fakes are composition-only and no live
+LLM, payment, phone or real directory data is used. No Stripe/credits/purchase/call/
+scheduler/appointment-creation behavior is included. All G1/G2/D6/phone/Firebase and
+deployment gates remain open. See
+[docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
+
 Design of record: [DESIGN.md](DESIGN.md). Chunk plans live in [`plans/`](plans/).
 
 ## Quickstart
