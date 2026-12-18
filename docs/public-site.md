@@ -113,10 +113,15 @@ canonical site origin. Content locale/review flags live in content JSON, not env
 - Web: `cd web && npm ci && npm test && npm run build` (SPA unchanged).
 - Embedded build and browser suite: `make build` then `make web-e2e` (Playwright chromium
   is a one-time local install; the suite blocks all non-loopback requests and covers
-  no-JS content, consent, analytics allowlist, keyboard path, axe serious/critical, mobile
-  overflow and a synthesized RTL direction). Tests use only loopback and embedded
-  fixtures; no live provider, credential, Stripe, Firebase, telephony or Search Console
-  access is used.
+  no-JS content, consent, analytics allowlist, a fake-GA4 fixture with reviewed legal pages
+  driven through the real consent/analytics JS, keyboard path, axe serious/critical, mobile
+  overflow and a synthesized RTL direction). The fake-GA4 fixture is a `_test.go` server
+  only; production still refuses GA4 while the shipped privacy/cookie pages are drafts.
+  Tests use only loopback and embedded fixtures; no live provider, credential, Stripe,
+  Firebase, telephony or Search Console access is used.
+- Pack-number guard: `internal/publicsite/pack_guard_test.go` scans `internal/publicsite`
+  and `web/src` production source for offer ids, credit counts and minor/decimal prices
+  derived from the seed, excluding the seed and test/fixture files.
 
 ## Open gates (not closed by Stage 1)
 

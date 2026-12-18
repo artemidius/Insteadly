@@ -57,7 +57,7 @@ Stripe test mode and Firebase emulators/fakes for normal verification.
 
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
-| 1 | Phase 1A — public SSR/SSG site, i18n/RTL, legal/consent, SEO/LLM foundation, server-side pricing catalogue and public pricing page | `feat/mvp-phase1` | `docs/plans/mvp-phase1.md` | 🔵 planning |
+| 1 | Phase 1A — public SSR/SSG site, i18n/RTL, legal/consent, SEO/LLM foundation, server-side pricing catalogue and public pricing page | `feat/mvp-phase1` | `docs/plans/mvp-phase1.md` | 🔵 in review — PR #28 open |
 | 2 | Phase 1B — Firebase Auth (email/Google/Apple), server-side token exchange, phone verification, account/consent/deletion request | TBD | TBD | ⬜ planned |
 | 3 | Phase 2 — directory/search, call-card form and assistant, Stripe test-mode call packs, expiring credit ledger and balance | TBD | TBD | ⬜ planned |
 | 4 | Phase 3 — request scheduling, calls, appointments, live translated transcript, credit reserve/consume/release | TBD | TBD | ⬜ planned |
