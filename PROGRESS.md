@@ -72,8 +72,8 @@
   test mode, directory data and the real-phone M0/M1 gates remain open. Stage 1 adds no
   purchase/checkout, Firebase, directory/call-card or call/transcript behavior. See
   `docs/public-site.md` and `docs/plans/mvp-phase1.md`.
-- **MVP Phase 1 Stage 2 (Phase 1B): code complete on `feat/mvp-phase2`** (PR pending/
-  open; see the stage register). Adds Firebase Web/Admin identity, server-side ID-token
+- **MVP Phase 1 Stage 2 (Phase 1B): code complete on `feat/mvp-phase2`; [PR #29](https://github.com/artemidius/Insteadly/pull/29)
+  open.** Adds Firebase Web/Admin identity, server-side ID-token
   verification + one-time hash exchange for the existing opaque session, UID-only user
   mapping, server-authoritative phone sync/verification with a future-route enforcement
   seam, versioned legal acceptance, account/logout/deletion request (immediate provider
@@ -193,7 +193,7 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 - Open gates remain exactly those in [docs/identity.md](docs/identity.md), including
   Firebase project/providers/authorized domains, Google/Apple/phone/reCAPTCHA, Admin
   credentials/secret manager, legal/counsel versions, GA4 review, production deployment
-  and rate limiting. No live gate was closed; PR link is in `docs/plans/README.md`.
+  and rate limiting. No live gate was closed; PR: https://github.com/artemidius/Insteadly/pull/29.
 
 ### 2026-12-17 — Live-gate robustness (Stage 8) session (Europe/Vienna)
 

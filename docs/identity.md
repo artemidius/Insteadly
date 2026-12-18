@@ -1,6 +1,6 @@
 # Identity, consent and account (MVP Stage 2, Phase 1B)
 
-**Status:** Stage 2 implementation on `feat/mvp-phase2`; see the pull request. This is
+**Status:** Stage 2 implementation on `feat/mvp-phase2`; [PR #29](https://github.com/artemidius/Insteadly/pull/29) open. This is
 **not** a production launch and closes **no** external gate. The approved contract is
 [plans/mvp-phase2.md](plans/mvp-phase2.md).
 
