@@ -234,30 +234,42 @@ func (s *FirebaseService) AcceptLegal(ctx context.Context, userID domain.UserID,
 	return nil
 }
 
-// RequestDeletion requires a fresh token for the same UID, deletes the provider identity
-// first, then atomically scrubs and revokes local state. It never deletes orders/calls.
-func (s *FirebaseService) RequestDeletion(ctx context.Context, userID domain.UserID, idToken string) error {
+// RequireFreshIdentity verifies a fresh (<=10 minute) provider token for the same
+// Firebase UID and returns the verified identity. It is the shared reauth rule for
+// account deletion and the synchronous owner export; it never deletes anything.
+func (s *FirebaseService) RequireFreshIdentity(ctx context.Context, userID domain.UserID, idToken string) (domain.VerifiedIdentity, error) {
 	identity, err := s.verify(ctx, idToken)
 	if err != nil {
-		return err
+		return domain.VerifiedIdentity{}, err
 	}
 	user, err := s.sessions.GetUser(ctx, userID)
 	if err != nil {
 		if errors.Is(err, ports.ErrNotFound) {
-			return ErrUnauthenticated
+			return domain.VerifiedIdentity{}, ErrUnauthenticated
 		}
-		return fmt.Errorf("get user: %w", err)
+		return domain.VerifiedIdentity{}, fmt.Errorf("get user: %w", err)
 	}
 	if user.FirebaseUID == "" || identity.UID != user.FirebaseUID {
-		return ports.ErrIdentityMismatch
+		return domain.VerifiedIdentity{}, ports.ErrIdentityMismatch
 	}
 	if user.Status == domain.UserDeletionRequested {
-		return ports.ErrAccountDeletionPending
+		return domain.VerifiedIdentity{}, ports.ErrAccountDeletionPending
 	}
 	now := s.now()
 	if identity.AuthTime.IsZero() || now.Sub(identity.AuthTime) > 10*time.Minute || now.Before(identity.AuthTime) {
-		return ports.ErrReauthRequired
+		return domain.VerifiedIdentity{}, ports.ErrReauthRequired
 	}
+	return identity, nil
+}
+
+// RequestDeletion requires a fresh token for the same UID, deletes the provider identity
+// first, then atomically scrubs and revokes local state. It never deletes orders/calls.
+func (s *FirebaseService) RequestDeletion(ctx context.Context, userID domain.UserID, idToken string) error {
+	identity, err := s.RequireFreshIdentity(ctx, userID, idToken)
+	if err != nil {
+		return err
+	}
+	now := s.now()
 	if _, err := s.identity.CreateOrGetDeletionRequest(ctx, userID, now); err != nil {
 		return err
 	}

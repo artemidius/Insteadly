@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -33,7 +34,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile> [flags]")
+		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report> [flags]")
 	}
 	switch args[0] {
 	case "grant":
@@ -52,6 +53,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runRelease(args[1:], stdout, stderr)
 	case "reconcile":
 		return runReconcile(args[1:], stdout, stderr)
+	case "report":
+		return runReport(args[1:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -401,4 +404,137 @@ func runReconcile(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "reconciled %d purchases\n", len(items))
 	return nil
+}
+
+// runReport prints read-only, PII-free operation counts. It never calls a payment
+// provider and never prints actor/reason, emails, Stripe identifiers or health data.
+func runReport(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("report", stderr)
+	horizon := fs.Duration("horizon", 30*24*time.Hour, "lot-expiry warning horizon")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var (
+		store  ports.CreditStore
+		closer io.Closer
+	)
+	switch cfg.Storage.Provider {
+	case "local":
+		localStore, err := local.New(cfg.Storage.Local.Dir)
+		if err != nil {
+			return err
+		}
+		store, closer = localStore, nopCloser{}
+	case "postgres":
+		pg, err := postgres.New(ctx, postgres.Config{DSN: cfg.Storage.Postgres.DSN})
+		if err != nil {
+			return err
+		}
+		if err := pg.Migrate(ctx); err != nil {
+			_ = pg.Close()
+			return err
+		}
+		store, closer = pg, pg
+	default:
+		return fmt.Errorf("unsupported storage provider %q", cfg.Storage.Provider)
+	}
+	defer func() { _ = closer.Close() }()
+	purchases, err := store.ListAllPurchases(ctx)
+	if err != nil {
+		return err
+	}
+	lots, err := store.ListAllLots(ctx)
+	if err != nil {
+		return err
+	}
+	ledger, err := store.ListAllLedger(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	statusCounts := map[string]int{}
+	taxCounts := map[string]int{}
+	needsReview := 0
+	refunded := 0
+	disputes := 0
+	for _, p := range purchases {
+		statusCounts[string(p.Status)]++
+		taxCounts[string(p.TaxTreatment)]++
+		if p.Status == domain.PurchaseNeedsReview {
+			needsReview++
+		}
+		if p.RefundedAmountMinor > 0 {
+			refunded++
+		}
+		if p.StripeDisputeStatus != "" {
+			disputes++
+		}
+	}
+	ledgerCounts := map[domain.CreditLedgerKind]int{}
+	ledgerCredits := map[domain.CreditLedgerKind]int{}
+	for _, entry := range ledger {
+		ledgerCounts[entry.Kind]++
+		ledgerCredits[entry.Kind] += entry.Credits
+	}
+	approaching := 0
+	lotState := map[string]int{}
+	hasLot := map[domain.PurchaseID]bool{}
+	for _, lot := range lots {
+		if lot.PurchaseID != nil {
+			hasLot[*lot.PurchaseID] = true
+		}
+		if lot.ExpiresAt.After(now) && !lot.ExpiresAt.After(now.Add(*horizon)) {
+			approaching++
+		}
+		state := "active"
+		if !lot.ExpiresAt.After(now) {
+			state = "expired"
+		}
+		lotState[state]++
+	}
+	mismatches := 0
+	for _, p := range purchases {
+		switch p.Status {
+		case domain.PurchasePaid, domain.PurchasePartiallyRefunded, domain.PurchaseRefunded,
+			domain.PurchaseChargebackOpen, domain.PurchaseChargebackWon, domain.PurchaseChargebackLost:
+			if !hasLot[p.ID] {
+				mismatches++
+			}
+		}
+	}
+	fmt.Fprintf(stdout, "purchases_total=%d needs_review=%d refunded_any=%d disputes=%d\n",
+		len(purchases), needsReview, refunded, disputes)
+	for _, key := range sortedKeys(statusCounts) {
+		fmt.Fprintf(stdout, "purchase_status_%s=%d\n", key, statusCounts[key])
+	}
+	for _, key := range sortedKeys(taxCounts) {
+		fmt.Fprintf(stdout, "purchase_tax_%s=%d\n", key, taxCounts[key])
+	}
+	for _, kind := range []domain.CreditLedgerKind{domain.CreditGrant, domain.CreditReserve,
+		domain.CreditConsume, domain.CreditRelease, domain.CreditExpire, domain.CreditRefund, domain.CreditAdjustment} {
+		fmt.Fprintf(stdout, "ledger_%s_count=%d credits=%d\n", kind, ledgerCounts[kind], ledgerCredits[kind])
+	}
+	fmt.Fprintf(stdout, "lots_total=%d lots_approaching_expiry=%d lots_active=%d lots_expired=%d\n",
+		len(lots), approaching, lotState["active"], lotState["expired"])
+	fmt.Fprintf(stdout, "reconciliation_mismatches=%d\n", mismatches)
+	return nil
+}
+
+type nopCloser struct{}
+
+func (nopCloser) Close() error { return nil }
+
+func sortedKeys(in map[string]int) []string {
+	keys := make([]string, 0, len(in))
+	for key := range in {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }

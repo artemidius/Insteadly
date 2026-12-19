@@ -28,6 +28,8 @@ type NotificationStore interface {
 	SaveNotificationPreference(ctx context.Context, pref domain.NotificationPreference) error
 	ListInAppNotifications(ctx context.Context, userID domain.UserID, limit int, cursor string) ([]domain.InAppNotification, string, error)
 	MarkInAppNotificationRead(ctx context.Context, userID domain.UserID, id string, now time.Time) (domain.InAppNotification, error)
+	// ListNotificationEventsForUser is the owner-scoped read used by the data export.
+	ListNotificationEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.NotificationEvent, error)
 
 	ClaimEmailOutbox(ctx context.Context, now, leaseUntil time.Time, owner string, limit, maxAttempts int) ([]domain.EmailOutboxItem, error)
 	MarkEmailSent(ctx context.Context, id, owner, providerMessageID, recipientHash string, now time.Time) error

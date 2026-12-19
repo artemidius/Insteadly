@@ -242,3 +242,35 @@ deletion. Allowed and denied authenticated reads are audited content-free, and a
 failure fails the read. Production staff accounts, allowlist provisioning, privacy-admin
 operators and credentials remain owner/security gates; support defaults off and is
 refused in production in this increment. See [notifications](notifications.md).
+
+## Account deletion data job, export and restrictions (MVP Stage 5B)
+
+Stage 2 stays the entry point and contract: explicit `confirm:true`, fresh (<=10 minute)
+Firebase ID token for the same UID, provider identity deletion first, tombstone email,
+session revocation and irreversibility. The 5B data worker only runs after
+`identity_deleted_at` exists and never calls the identity provider. It cancels/waits for
+active calls through the existing owner-cancel semantics, then deletes transcript, call
+health and notification data per the owner/counsel policy, honors legal holds and leaves
+the request pending/blocked until resolved. Financial records (`purchases`, `credit_lots`,
+`credit_reservations`, `credit_ledger_entries`, processed Stripe-event fences) are
+retained; deleting a call request detaches only `request_id` (`ON DELETE SET NULL`).
+The tombstoned user row, support audit and deletion proof are retained. Legal acceptances
+follow the policy's explicit `on_account_deletion` choice; no default is invented.
+
+`POST /api/v1/account/exports` is owner-only and requires a fresh token for the same UID
+plus explicit confirmation. It returns a versioned JSON attachment synchronously with
+`Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; no server-side content
+copy is stored, only a content-free audit row (format/size/counts/state). Export scope
+includes owner-visible account, legal, notification, call-card/request/transcript,
+purchase/credit and (only when the reviewed policy allows) support-audit summaries with
+staff identifiers reduced to role. Third-party speech in transcripts is likewise an
+explicit reviewed flag. Secrets, provider payloads, internal actor/reason fields and other
+users' data are excluded. A missing/invalid token or confirm is 400/401/403; an oversized
+export is a bounded 413; a store failure is 503. Pending/deleted accounts cannot export.
+The export UI reuses the existing reauth panel and a confirmation step and stores no copy.
+
+Audited per-user restrictions (`calls`/`checkout`) are operator-only (privacy admin),
+reversible/expiring and never HTTP-writable. See [docs/runbooks/support-access.md](docs/runbooks/support-access.md)
+and [docs/runbooks/retention-deletion.md](docs/runbooks/retention-deletion.md). Live gates
+(legal periods/export scope, production staff/credentials, production backup/monitoring)
+remain open.

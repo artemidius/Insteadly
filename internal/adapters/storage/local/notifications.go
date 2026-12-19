@@ -214,6 +214,38 @@ func (s *Store) ListInAppNotifications(ctx context.Context, userID domain.UserID
 	return append([]domain.InAppNotification(nil), items[start:end]...), next, nil
 }
 
+// ListNotificationEventsForUser is the owner-scoped event read used by the data export.
+func (s *Store) ListNotificationEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.NotificationEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	s.notificationMu.RLock()
+	defer s.notificationMu.RUnlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.NotificationEvent, 0)
+	for _, event := range state.Events {
+		if event.UserID == userID {
+			out = append(out, event)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *Store) MarkInAppNotificationRead(ctx context.Context, userID domain.UserID, id string, now time.Time) (domain.InAppNotification, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.InAppNotification{}, err

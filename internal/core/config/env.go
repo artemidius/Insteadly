@@ -296,6 +296,33 @@ var registry = map[string]setter{
 	"INSTEADLY_SUPPORT_MAX_GRANT_TTL": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Support.MaxGrantTTL = v }),
 	},
+	"INSTEADLY_RETENTION_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Retention.Enabled = v }),
+	},
+	"INSTEADLY_RETENTION_POLICY_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Retention.PolicyFile = v }),
+	},
+	"INSTEADLY_RETENTION_TICK": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Retention.Tick = v }),
+	},
+	"INSTEADLY_RETENTION_BATCH": {
+		apply: intSetter(func(c *Config, v int) { c.Retention.Batch = v }),
+	},
+	"INSTEADLY_ACCOUNT_DELETION_TICK": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Retention.AccountDeletionTick = v }),
+	},
+	"INSTEADLY_METRICS_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Metrics.Enabled = v }),
+	},
+	"INSTEADLY_METRICS_ADDR": {
+		apply: strSetter(func(c *Config, v string) { c.Metrics.Addr = v }),
+	},
+	"INSTEADLY_RATE_LIMITS_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.RateLimits.Enabled = v }),
+	},
+	"INSTEADLY_RATE_LIMITS_JSON": {
+		apply: strSetter(func(c *Config, v string) { c.RateLimits.JSON = v }),
+	},
 	"INSTEADLY_TRANSLATOR_PROVIDER": {
 		apply: strSetter(func(c *Config, v string) { c.Translator.Provider = v }),
 	},
@@ -439,6 +466,12 @@ func defaults() Config {
 			Enabled: false, Tick: 30 * time.Second, EmailProvider: "off",
 		},
 		Support: Support{Enabled: false, MaxGrantTTL: time.Hour},
+		Retention: Retention{
+			Enabled: false, Tick: 30 * time.Second, Batch: 100,
+			AccountDeletionTick: 30 * time.Second,
+		},
+		Metrics:    Metrics{Enabled: false, Addr: "127.0.0.1:9090"},
+		RateLimits: RateLimits{Enabled: false},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",

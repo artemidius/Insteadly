@@ -88,11 +88,17 @@ type LegalAcceptance struct {
 	AcceptedAt    time.Time `json:"accepted_at"`
 }
 
-// AccountDeletionRequest is the durable Phase 4 reconciliation anchor.
+// AccountDeletionRequest is the durable Phase 4 reconciliation anchor. The Stage 5B
+// fields extend it with the data-deletion job state without changing Stage 2 behavior.
 type AccountDeletionRequest struct {
 	UserID            UserID     `json:"-"`
 	RequestedAt       time.Time  `json:"-"`
 	IdentityDeletedAt *time.Time `json:"-"`
+	DataState         string     `json:"-"`
+	DataAttempts      int        `json:"-"`
+	LastErrorClass    string     `json:"-"`
+	PolicyVersion     string     `json:"-"`
+	DataCompletedAt   *time.Time `json:"-"`
 }
 
 // Session is one active login. TokenHash is sha256(hex) of the raw cookie token; the raw

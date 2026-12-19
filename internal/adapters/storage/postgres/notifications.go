@@ -136,6 +136,32 @@ func (s *Store) ListInAppNotifications(ctx context.Context, userID domain.UserID
 	return items, next, nil
 }
 
+// ListNotificationEventsForUser is the owner-scoped event read used by the data export.
+func (s *Store) ListNotificationEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.NotificationEvent, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, kind, subject_type, subject_id, outcome, credit_expires_at,
+		       occurred_at, created_at, dedupe_key
+		FROM notification_events
+		WHERE user_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, string(userID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.NotificationEvent, 0)
+	for rows.Next() {
+		var event domain.NotificationEvent
+		if err := rows.Scan(&event.ID, &event.UserID, &event.Kind, &event.SubjectType, &event.SubjectID,
+			&event.Outcome, &event.CreditExpiresAt, &event.OccurredAt, &event.CreatedAt, &event.DedupeKey); err != nil {
+			return nil, err
+		}
+		out = append(out, event)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) MarkInAppNotificationRead(ctx context.Context, userID domain.UserID, id string, now time.Time) (domain.InAppNotification, error) {
 	var item domain.InAppNotification
 	err := s.pool.QueryRow(ctx, `

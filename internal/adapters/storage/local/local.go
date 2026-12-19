@@ -53,6 +53,9 @@ type Store struct {
 	// supportMu guards the Stage 5A staff/grant state; audit is an append-only file.
 	supportMu sync.RWMutex
 
+	// privacyMu guards the Stage 5B retention/export/restriction state file.
+	privacyMu sync.RWMutex
+
 	// clock is an optional test/fixture clock for the Stage 4A call state. A nil clock
 	// uses the wall clock; production/local development never sets it.
 	clockMu sync.RWMutex
@@ -90,7 +93,7 @@ func New(dir string) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("local storage: dir is required")
 	}
-	for _, sub := range []string{"orders", "blobs", "directory", "callcard", "credits", "notifications", "support"} {
+	for _, sub := range []string{"orders", "blobs", "directory", "callcard", "credits", "notifications", "support", "dataprivacy"} {
 		p := filepath.Join(dir, sub)
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			return nil, fmt.Errorf("local storage: create %s: %w", p, err)

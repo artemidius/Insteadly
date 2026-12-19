@@ -120,13 +120,14 @@ type ReconcileItem struct {
 
 // Service is the Stage 3B credit use-case layer.
 type Service struct {
-	Store      ports.CreditStore
-	Catalogue  ports.CatalogueSource
-	Payments   ports.CallPackPayments
-	Reconciler ports.PackPaymentReconciler
-	Requests   ports.CallCardStore
-	TestMode   bool
-	Now        func() time.Time
+	Store        ports.CreditStore
+	Catalogue    ports.CatalogueSource
+	Payments     ports.CallPackPayments
+	Reconciler   ports.PackPaymentReconciler
+	Requests     ports.CallCardStore
+	Restrictions ports.AccountRestrictionReader
+	TestMode     bool
+	Now          func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -202,6 +203,15 @@ func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, erro
 func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResult, error) {
 	if !s.checkoutEnabled() {
 		return CheckoutResult{}, ports.ErrPaymentsUnavailable
+	}
+	if s.Restrictions != nil {
+		active, found, err := s.Restrictions.FindActiveAccountRestriction(ctx, in.UserID, "checkout", s.now())
+		if err != nil {
+			return CheckoutResult{}, err
+		}
+		if found && active.Active(s.now()) {
+			return CheckoutResult{}, ports.ErrAccountRestricted
+		}
 	}
 	if in.UserID == "" || strings.TrimSpace(in.OfferID) == "" || strings.TrimSpace(in.MarketID) == "" ||
 		strings.TrimSpace(in.IdempotencyKey) == "" || len(in.IdempotencyKey) > 200 {

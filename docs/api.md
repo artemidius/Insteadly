@@ -504,3 +504,25 @@ If the audit append fails, the support read fails closed (`503`/no content). Ope
 staff/grant writes are `cmd/insteadly-support`; notification status/cancel is
 `cmd/insteadly-notify`. Neither command is mounted over HTTP. No live email provider,
 staff credential, real support data or production deployment is claimed.
+
+## MVP Stage 5B — owner export, deletion extension and operations
+
+| Method / path | Auth | Contract |
+|---|---|---|
+| `POST /api/v1/account/exports` | owner account session + strict JSON + fresh (<=10 minute) same-UID ID token + `confirm:true` | Returns the versioned (`format_version` `"1"`) JSON attachment synchronously with `Cache-Control: no-store`, `Content-Disposition: attachment; filename=insteadly-export-<timestamp>.json` and `X-Content-Type-Options: nosniff`. Owner-scoped from the session only; query/body cannot select a user. Missing confirm `400`; invalid/old token `401`/`403`; pending/deleted account `401`/`403`; oversized bounded export `413`; store failure `503`. No content is stored server-side; only a content-free audit row (format/byte size/counts/state) is written. |
+
+`POST /api/v1/account/deletion-requests` keeps its Stage 2 contract (fresh token +
+`confirm:true`, provider deletion first, tombstone, session revocation, `202
+{"deletion":{"status":"requested"}}`). The 5B data job advances only after provider
+deletion, never re-calls the provider, cancels/waits for active calls and preserves
+financial rows with request references detached. `GET` is not used for export/download.
+
+In-process rate limits (default off; `INSTEADLY_RATE_LIMITS_ENABLED`/`_JSON`) apply to
+route classes `auth`, `account`, `intake`, `checkout`, `export`, `support`, `transcript`
+and `general`. A limited request returns `429` with a safe `rate_limited` code and
+`Retry-After`; limits are not an authorization boundary and existing durable call/credit
+caps remain. The loopback metrics listener (`/metrics`, default off) is a separate
+listener, not part of this API. Operator paths remain CLI-only: `cmd/insteadly-retention`
+(plan/run/hold/deletion status), `cmd/insteadly-support` restrict/release/audit list and
+`cmd/insteadly-credits report`. No operator write path, live provider, production
+monitoring/backup or 5C/SEO route is added.

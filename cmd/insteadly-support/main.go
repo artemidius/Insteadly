@@ -31,7 +31,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: insteadly-support <operator add|operator revoke|grant create|grant revoke|grant list> [flags]")
+		return errors.New("usage: insteadly-support <operator add|operator revoke|grant create|grant revoke|grant list|restrict|release|audit list> [flags]")
 	}
 	switch args[0] {
 	case "operator":
@@ -60,6 +60,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 		default:
 			return fmt.Errorf("unknown grant subcommand %q", args[1])
 		}
+	case "restrict":
+		return runRestrict(args[1:], stdout, stderr)
+	case "release":
+		return runRelease(args[1:], stdout, stderr)
+	case "audit":
+		if len(args) < 2 || args[1] != "list" {
+			return errors.New("usage: insteadly-support audit list [flags]")
+		}
+		return runAuditList(args[2:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -92,7 +101,7 @@ func openService() (*support.Service, io.Closer, error) {
 			return nil, nil, err
 		}
 		store, users = localStore, localStore
-		return &support.Service{Store: store, Users: users, MaxGrantTTL: cfg.Support.MaxGrantTTL}, nopCloser{}, nil
+		return &support.Service{Store: store, Users: users, Restrictions: localStore, MaxGrantTTL: cfg.Support.MaxGrantTTL}, nopCloser{}, nil
 	case "postgres":
 		pg, err := postgres.New(ctx, postgres.Config{DSN: cfg.Storage.Postgres.DSN})
 		if err != nil {
@@ -102,7 +111,7 @@ func openService() (*support.Service, io.Closer, error) {
 			_ = pg.Close()
 			return nil, nil, err
 		}
-		return &support.Service{Store: pg, Users: pg, MaxGrantTTL: cfg.Support.MaxGrantTTL}, pg, nil
+		return &support.Service{Store: pg, Users: pg, Restrictions: pg, MaxGrantTTL: cfg.Support.MaxGrantTTL}, pg, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported storage provider %q", cfg.Storage.Provider)
 	}
@@ -242,6 +251,93 @@ func runGrantList(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "grant=%s operator=%s subject_type=%s subject=%s scope=%s expires_at=%s status=%s\n",
 			grant.ID, grant.OperatorUserID, grant.SubjectType, grant.SubjectID, grant.Scope,
 			grant.ExpiresAt.Format(time.RFC3339), status)
+	}
+	return nil
+}
+
+func runRestrict(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("restrict", stderr)
+	user := fs.String("user", "", "target user id (required)")
+	scope := fs.String("scope", "", "calls or checkout (required)")
+	reasonCode := fs.String("reason-code", "", "safe reason code (required)")
+	ticket := fs.String("ticket", "", "ticket reference (required)")
+	until := fs.String("until", "", "optional RFC3339 expiry")
+	actor := fs.String("actor", "", "active privacy-admin actor id (required)")
+	reason := fs.String("reason", "", "audit reason (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var expires *time.Time
+	if strings.TrimSpace(*until) != "" {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(*until))
+		if err != nil {
+			return errors.New("-until must be an RFC3339 instant")
+		}
+		expires = &t
+	}
+	svc, closer, err := openService()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closer.Close() }()
+	restriction, err := svc.Restrict(context.Background(), support.RestrictionInput{
+		ActorID: domain.UserID(strings.TrimSpace(*actor)), TargetID: domain.UserID(strings.TrimSpace(*user)),
+		Scope: strings.TrimSpace(*scope), ReasonCode: strings.TrimSpace(*reasonCode),
+		TicketRef: strings.TrimSpace(*ticket), Actor: strings.TrimSpace(*actor),
+		Reason: strings.TrimSpace(*reason), ExpiresAt: expires,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "restriction user=%s scope=%s reason_code=%s status=active\n",
+		restriction.UserID, restriction.Scope, restriction.ReasonCode)
+	return nil
+}
+
+func runRelease(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("release", stderr)
+	user := fs.String("user", "", "target user id (required)")
+	scope := fs.String("scope", "", "calls or checkout (required)")
+	actor := fs.String("actor", "", "active privacy-admin actor id (required)")
+	reason := fs.String("reason", "", "audit reason (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	svc, closer, err := openService()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closer.Close() }()
+	if err := svc.ReleaseRestriction(context.Background(), domain.UserID(strings.TrimSpace(*actor)),
+		domain.UserID(strings.TrimSpace(*user)), strings.TrimSpace(*scope),
+		strings.TrimSpace(*actor), strings.TrimSpace(*reason)); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "restriction user=%s scope=%s status=released\n",
+		strings.TrimSpace(*user), strings.TrimSpace(*scope))
+	return nil
+}
+
+func runAuditList(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("audit list", stderr)
+	actor := fs.String("actor", "", "active privacy-admin actor id (required)")
+	limit := fs.Int("limit", 50, "max rows")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	svc, closer, err := openService()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closer.Close() }()
+	events, _, err := svc.Audit(context.Background(), domain.UserID(strings.TrimSpace(*actor)), *limit, "")
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		fmt.Fprintf(stdout, "audit=%s occurred_at=%s actor_role=%s action=%s subject_type=%s subject=%s outcome=%s reason_code=%s\n",
+			event.ID, event.OccurredAt.Format(time.RFC3339), event.ActorRole, event.Action,
+			event.SubjectType, event.SubjectID, event.Outcome, event.ReasonCode)
 	}
 	return nil
 }

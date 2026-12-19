@@ -121,6 +121,23 @@ func (f *fakeSupportStore) ListOperatorAudit(_ context.Context, limit int, _ str
 	return append([]domain.OperatorAuditEvent(nil), f.audit[:limit]...), "next", nil
 }
 
+func (f *fakeSupportStore) ListOperatorAuditForUser(_ context.Context, userID domain.UserID, limit int) ([]domain.OperatorAuditEvent, error) {
+	out := make([]domain.OperatorAuditEvent, 0)
+	for _, event := range f.audit {
+		if event.SubjectType == "" || event.SubjectID == "" {
+			continue
+		}
+		if f.owners[event.SubjectType+":"+event.SubjectID] != userID {
+			continue
+		}
+		out = append(out, event)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 type fakeUsers struct {
 	ports.AuthStore
 	users map[domain.UserID]domain.User

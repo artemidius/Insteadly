@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,9 +22,11 @@ import (
 	"github.com/artemidius/insteadly/internal/core/calls"
 	"github.com/artemidius/insteadly/internal/core/config"
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
+	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/events"
 	"github.com/artemidius/insteadly/internal/core/intake"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/notifications"
 	corenotify "github.com/artemidius/insteadly/internal/core/notify"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -74,6 +77,16 @@ type App struct {
 	// (default off). Production staff/credentials remain an owner gate.
 	Support *support.Service
 
+	// DataPrivacy is the Stage 5B retention/account-deletion/export service. It is nil
+	// unless a valid owner/counsel policy file is configured; jobs additionally require
+	// retention.enabled. Production stays refused.
+	DataPrivacy *dataprivacy.Service
+
+	// Metrics is the optional in-repo low-cardinality registry (nil unless enabled).
+	Metrics *metrics.Registry
+	// MetricsAddr is the actual loopback listener address after Start (for tests/ops).
+	MetricsAddr string
+
 	// Scheduler drives due orders through Runner.Run and owns retries/requeues.
 	// App.Start starts it; App.Close stops it before the runner.
 	Scheduler *scheduler.Scheduler
@@ -115,6 +128,12 @@ type App struct {
 	notifyCancel context.CancelFunc
 	notifyDone   chan struct{}
 
+	// Stage 5B background workers and the separate metrics listener.
+	privacyCancel   context.CancelFunc
+	privacyDone     chan struct{}
+	metricsServer   *http.Server
+	metricsListener net.Listener
+
 	// startOnce makes Start idempotent across the scheduler and the notify worker.
 	startOnce sync.Once
 
@@ -134,6 +153,12 @@ func New(cfg config.Config) (*App, error) {
 	}
 	if cfg.Support.Enabled && cfg.Auth.Mode != "firebase" {
 		return nil, fmt.Errorf("support: auth.mode=firebase is required")
+	}
+	if cfg.Environment == "production" && cfg.Retention.Enabled {
+		return nil, fmt.Errorf("retention/account-deletion workers are refused in production; owner deployment/legal gates remain open")
+	}
+	if cfg.Metrics.Enabled && !loopbackAddr(cfg.Metrics.Addr) {
+		return nil, fmt.Errorf("metrics: loopback address is required")
 	}
 	if cfg.Notifications.Enabled && cfg.Notifications.EmailProvider != "" && cfg.Notifications.EmailProvider != "off" {
 		if cfg.Notifications.EmailFrom == "" || cfg.Notifications.EmailHashKey == "" || cfg.PublicSite.Origin == "" {
@@ -156,6 +181,10 @@ func New(cfg config.Config) (*App, error) {
 	var supportStore ports.SupportStore
 	if factory, ok := callFactory.(ports.SupportStoreFactory); ok {
 		supportStore = factory.SupportStore()
+	}
+	var privacyStore ports.DataPrivacyStore
+	if factory, ok := callFactory.(ports.DataPrivacyStoreFactory); ok {
+		privacyStore = factory.DataPrivacyStore()
 	}
 	telephony, webhooks, err := buildTelephony(cfg.Telephony, cfg.HTTP.PublicURL, log)
 	if err != nil {
@@ -225,6 +254,9 @@ func New(cfg config.Config) (*App, error) {
 	}
 	creditsService := &corecredits.Service{
 		Store: creditStore, Catalogue: catalogueSource, Requests: callCardStore,
+	}
+	if privacyStore != nil {
+		creditsService.Restrictions = privacyStore
 	}
 	var packPayments ports.CallPackPayments
 	if cfg.CallPacks.Mode == "test" {
@@ -371,6 +403,9 @@ func New(cfg config.Config) (*App, error) {
 		Profiles: parseCallProfiles(cfg.Calls.LanguageProfilesJSON),
 		Log:      log,
 	}
+	if privacyStore != nil {
+		callsService.Restrictions = privacyStore
+	}
 	var callsAgent *agent.Agent
 	var callsRunner *runner.Runner
 	if cfg.Calls.Enabled {
@@ -464,6 +499,31 @@ func New(cfg config.Config) (*App, error) {
 			Credits: creditsService, Transcript: transcriptStore,
 			MaxGrantTTL: cfg.Support.MaxGrantTTL, Log: log,
 		}
+		if privacyStore != nil {
+			supportService.Restrictions = privacyStore
+		}
+	}
+	var privacyPolicy dataprivacy.Policy
+	if strings.TrimSpace(cfg.Retention.PolicyFile) != "" {
+		privacyPolicy, err = dataprivacy.LoadPolicy(cfg.Retention.PolicyFile)
+		if err != nil {
+			return nil, fmt.Errorf("retention: %w", err)
+		}
+	} else if cfg.Retention.Enabled {
+		return nil, fmt.Errorf("retention: policy file is required when enabled")
+	}
+	var dataPrivacy *dataprivacy.Service
+	if privacyStore != nil && privacyPolicy.Version != "" {
+		dataPrivacy = &dataprivacy.Service{
+			Store: privacyStore, Policy: privacyPolicy, Notifications: notificationStore,
+			Calls: callsService, Support: supportStore, Auth: authStore, Identity: identityStore,
+			CardStore: callCardStore, CallStore: callsService.Store, Transcript: transcriptStore,
+			Credits: creditsService, Batch: cfg.Retention.Batch, Log: log,
+		}
+	}
+	var metricsRegistry *metrics.Registry
+	if cfg.Metrics.Enabled {
+		metricsRegistry = metrics.NewRegistry()
 	}
 	return &App{
 		Config:        cfg,
@@ -487,6 +547,8 @@ func New(cfg config.Config) (*App, error) {
 		Transcript:    transcriptService,
 		Notifications: notificationsService,
 		Support:       supportService,
+		DataPrivacy:   dataPrivacy,
+		Metrics:       metricsRegistry,
 		Events:        hub,
 		Webhooks:      webhooks,
 		Catalogue:     catalogueSource,
@@ -532,6 +594,34 @@ func (a *App) Start(ctx context.Context) {
 		}
 		if a.Scheduler != nil && a.Config.Scheduler.Enabled {
 			a.Scheduler.Start(ctx)
+		}
+		if a.DataPrivacy != nil && a.Config.Retention.Enabled {
+			wctx, cancel := context.WithCancel(ctx)
+			a.privacyCancel = cancel
+			a.privacyDone = make(chan struct{})
+			go a.privacyLoop(wctx)
+		}
+		if a.Metrics != nil && a.Config.Metrics.Enabled {
+			addr := a.Config.Metrics.Addr
+			if strings.TrimSpace(addr) == "" {
+				addr = "127.0.0.1:9090"
+			}
+			if ln, err := net.Listen("tcp", addr); err != nil {
+				if a.Log != nil {
+					a.Log.Warn("metrics listener failed", "error_class", "listen_failed")
+				}
+			} else {
+				a.metricsListener = ln
+				a.MetricsAddr = ln.Addr().String()
+				mux := http.NewServeMux()
+				mux.Handle("/metrics", a.Metrics.Handler())
+				a.metricsServer = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+				go func() {
+					if err := a.metricsServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && a.Log != nil {
+						a.Log.Warn("metrics server stopped", "error_class", "serve_failed")
+					}
+				}()
+			}
 		}
 	})
 }
@@ -583,12 +673,73 @@ func (a *App) Close(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("notify worker: %w", ctx.Err()))
 		}
 	}
+	if a.privacyCancel != nil {
+		a.privacyCancel()
+		select {
+		case <-a.privacyDone:
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("privacy workers: %w", ctx.Err()))
+		}
+	}
+	if a.metricsServer != nil {
+		if err := a.metricsServer.Shutdown(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("metrics server: %w", err))
+		}
+	} else if a.metricsListener != nil {
+		_ = a.metricsListener.Close()
+	}
 	if a.Events != nil {
 		if err := a.Events.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("events: %w", err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// privacyLoop runs the fail-closed retention and account-deletion workers on their
+// configured ticks. Both are in-process and durable-leased; no destructive default.
+func (a *App) privacyLoop(ctx context.Context) {
+	defer close(a.privacyDone)
+	retentionTick := time.NewTicker(a.Config.Retention.Tick)
+	deletionTick := time.NewTicker(a.Config.Retention.AccountDeletionTick)
+	defer retentionTick.Stop()
+	defer deletionTick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-retentionTick.C:
+			if a.DataPrivacy == nil {
+				continue
+			}
+			result, err := a.DataPrivacy.RunRetention(ctx, "system", "scheduled retention tick")
+			if err != nil && ctx.Err() == nil && a.Log != nil {
+				a.Log.Warn("retention run failed", "error_class", "run_failed")
+				if a.Metrics != nil {
+					a.Metrics.Inc("insteadly_retention_jobs_total", map[string]string{"result": "failed"})
+				}
+				continue
+			}
+			if a.Metrics != nil && result.Claimed {
+				a.Metrics.Inc("insteadly_retention_jobs_total", map[string]string{"result": "completed"})
+			}
+		case <-deletionTick.C:
+			if a.DataPrivacy == nil {
+				continue
+			}
+			processed, err := a.DataPrivacy.ProcessDeletions(ctx, 0)
+			if a.Metrics != nil {
+				if err != nil {
+					a.Metrics.Inc("insteadly_deletion_jobs_total", map[string]string{"result": "failed"})
+				} else if processed > 0 {
+					a.Metrics.Inc("insteadly_deletion_jobs_total", map[string]string{"result": "processed"})
+				}
+			}
+			if err != nil && ctx.Err() == nil && a.Log != nil {
+				a.Log.Warn("account deletion pass failed", "error_class", "pass_failed")
+			}
+		}
+	}
 }
 
 // CloseStorage releases the storage handle (the Postgres pool). It must be called last,
@@ -683,4 +834,17 @@ func validatePackPriceBindings(source ports.CatalogueSource) error {
 		}
 	}
 	return nil
+}
+
+// loopbackAddr reports whether a host:port metrics address is loopback-only.
+func loopbackAddr(addr string) bool {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || port == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

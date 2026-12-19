@@ -203,6 +203,46 @@ func (s *Store) AppendOperatorAudit(ctx context.Context, event domain.OperatorAu
 	return err
 }
 
+// ListOperatorAuditForUser returns content-free audit rows whose subject is owned by
+// the user, for the owner data export.
+func (s *Store) ListOperatorAuditForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.OperatorAuditEvent, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, occurred_at, actor_kind, actor_user_id, actor_role, action,
+		       subject_type, subject_id, grant_id, request_id, outcome, reason_code, metadata
+		FROM operator_audit_events e
+		WHERE (e.subject_type = 'call_request' AND e.subject_id IN (
+		          SELECT id FROM call_requests WHERE user_id = $1))
+		   OR (e.subject_type = 'purchase' AND e.subject_id IN (
+		          SELECT id FROM purchases WHERE user_id = $1))
+		   OR (e.subject_type = 'credit_lot' AND e.subject_id IN (
+		          SELECT id FROM credit_lots WHERE user_id = $1))
+		ORDER BY e.occurred_at DESC, e.id DESC LIMIT $2`, string(userID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.OperatorAuditEvent, 0)
+	for rows.Next() {
+		var event domain.OperatorAuditEvent
+		var metadata []byte
+		if err := rows.Scan(&event.ID, &event.OccurredAt, &event.ActorKind, &event.ActorUserID,
+			&event.ActorRole, &event.Action, &event.SubjectType, &event.SubjectID,
+			&event.GrantID, &event.RequestID, &event.Outcome, &event.ReasonCode, &metadata); err != nil {
+			return nil, err
+		}
+		if len(metadata) > 0 {
+			if err := json.Unmarshal(metadata, &event.Metadata); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, event)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListOperatorAudit(ctx context.Context, limit int, cursor string) ([]domain.OperatorAuditEvent, string, error) {
 	args := []any{limit + 1}
 	where := ""

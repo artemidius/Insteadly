@@ -75,7 +75,8 @@ func newTestStore(t *testing.T) *pgstore.Store {
 	}
 	if _, err := conn.Exec(ctx, `TRUNCATE orders, sessions, users,
 		legal_acceptances, account_deletion_requests, identity_token_uses,
-		operator_audit_events CASCADE`); err != nil {
+		operator_audit_events, retention_holds, retention_runs, retention_scheduler_lease,
+		account_restrictions, account_data_exports, account_deletion_steps CASCADE`); err != nil {
 		_ = conn.Close(ctx)
 		store.Close()
 		t.Fatalf("truncate orders: %v", err)

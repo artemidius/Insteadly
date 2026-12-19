@@ -279,6 +279,8 @@ func (a *API) writeCreditsError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
 	case errors.Is(err, ports.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
+	case errors.Is(err, ports.ErrAccountRestricted):
+		writeError(w, http.StatusForbidden, "account_restricted", "this account is restricted for new checkouts")
 	case errors.Is(err, ports.ErrInsufficientCredits):
 		writeError(w, http.StatusConflict, "insufficient_credits", "no eligible credit is available")
 	case errors.Is(err, ports.ErrReservationState):

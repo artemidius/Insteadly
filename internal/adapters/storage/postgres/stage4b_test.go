@@ -137,7 +137,7 @@ func TestStage4BMigrationAppliedSetAndTranscriptConstraints(t *testing.T) {
 		versions = append(versions, version)
 	}
 	rows.Close()
-	if want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10}; !reflect.DeepEqual(versions, want) {
+	if want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11}; !reflect.DeepEqual(versions, want) {
 		t.Fatalf("schema_migrations = %v, want %v (version 3 remains absent)", versions, want)
 	}
 	for _, version := range versions {

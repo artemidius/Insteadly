@@ -1,7 +1,7 @@
 BIN      := bin/insteadly
 VERSION  ?= dev
 
-.PHONY: build build-go web web-build web-e2e run test test-postgres live-test live-test-giggy live-test-deepseek live-test-m0 live-test-m0-phone live-test-m1 live-test-m1-phone lint fmt check-deps verify cover clean clean-data
+.PHONY: build build-go web web-build web-e2e run test test-postgres test-backup-restore live-test live-test-giggy live-test-deepseek live-test-m0 live-test-m0-phone live-test-m1 live-test-m1-phone lint fmt check-deps verify cover clean clean-data
 
 # Release build: the real SPA is embedded. Requires Node/npm.
 build: web-build
@@ -32,6 +32,11 @@ test:
 # Postgres-gated tests (testcontainers). Requires Docker; NOT part of verify.
 test-postgres:
 	CGO_ENABLED=0 go test -tags postgres -count=1 ./...
+
+# Stage 5B local restore drill: Docker/testcontainers dump -> fresh target -> verify.
+# Synthetic local containers/credentials only; requires Docker; NOT part of verify.
+test-backup-restore:
+	CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...
 
 live-test:
 	go test -tags live -count=1 -run TestLiveCall -v ./internal/app
