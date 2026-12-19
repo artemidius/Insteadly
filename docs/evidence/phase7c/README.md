@@ -2,7 +2,7 @@
 
 - **Branch:** `phase7/stripe-live`
 - **Base:** `origin/main` `2a6af35` (includes merged 7A/7B)
-- **Implementation:** this commit / the PR head (see the pull request record for the hash)
+- **Implementation:** `c3f19cc` (PR [#51](https://github.com/artemidius/Insteadly/pull/51))
 - **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4, §5 and §7 PR1
 - **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
 
