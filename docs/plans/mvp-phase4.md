@@ -1,6 +1,6 @@
 # MVP Phase 3 (Stage 4) — call requests, call execution, appointments and live translated transcript
 
-**Status:** revised after plan review; ready for approval · 2026-12-19
+**Status:** approved for implementation · 2026-12-19
 **Revision 3 (credit-source consistency):** a connected abort consumes only for a
 trusted connected source (`consumer`, `far_end`/practice, `agent`, or an
 engine/provider-classified connected abort); an unrecognized/unknown/empty connected
