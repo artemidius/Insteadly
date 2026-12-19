@@ -73,3 +73,6 @@ func NewCallRequestCandidateID() string { return newID() }
 
 // NewDirectoryImportRunID returns a fresh random import-run identifier.
 func NewDirectoryImportRunID() string { return newID() }
+
+// NewTranscriptSegmentID returns a fresh random transcript segment identifier.
+func NewTranscriptSegmentID() string { return newID() }

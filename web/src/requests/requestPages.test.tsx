@@ -154,6 +154,17 @@ function installFetch(request: CallRequest, onCancel: (body: string) => Response
     }
     if (url.endsWith('/api/v1/call-requests')) return json([request])
     if (url.endsWith('/api/v1/call-requests/r1/cancel')) return onCancel(String(init?.body ?? ''))
+    if (url.endsWith('/api/v1/call-requests/r1/transcript')) {
+      return json({
+        request_id: 'r1',
+        call_language: 'de',
+        locale: 'en',
+        generated_at: '2026-12-19T09:04:00Z',
+        calls: [],
+        segments: [],
+        next_seq: 0,
+      })
+    }
     if (url.endsWith('/api/v1/call-requests/r1')) return json(request)
     return json({ error: { code: 'not_found', message: 'missing' } }, 404)
   })
@@ -222,7 +233,7 @@ describe('request pages', () => {
     })
     renderAt('/app/requests/r1', <RequestDetailPage />)
     expect(await screen.findByText('Scheduled')).toBeInTheDocument()
-    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel call request' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText(/Before dialing: no call is made/)).toBeInTheDocument()

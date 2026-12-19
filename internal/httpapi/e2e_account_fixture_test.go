@@ -23,6 +23,7 @@ import (
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
 	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
+	translatorfake "github.com/artemidius/insteadly/internal/adapters/translator/fake"
 	"github.com/artemidius/insteadly/internal/app"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
@@ -33,6 +34,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/intake"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/transcript"
 	"github.com/artemidius/insteadly/internal/httpapi"
 	"github.com/artemidius/insteadly/internal/publicsite"
 	"github.com/stripe/stripe-go/v87/webhook"
@@ -91,8 +93,9 @@ func e2eVerifyToken(raw string) (domain.VerifiedIdentity, error) {
 }
 
 type e2eCallsRunner struct {
-	store *local.Store
-	now   time.Time
+	store      *local.Store
+	now        time.Time
+	transcript *transcript.Service
 }
 
 // Run advances the durable attempt through the engine states and returns a booked
@@ -118,6 +121,25 @@ func (r *e2eCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Ord
 		DateTime: start, EndsAt: func() *time.Time { v := start.Add(30 * time.Minute); return &v }(), Doctor: "Synthetic Doctor One",
 		Practice: attempt.DialPractice.Name, ConfirmationCode: "E2E-SYNTHETIC",
 	}}
+	if r.transcript != nil {
+		// Deterministic fake-runner utterances for the browser transcript journey. The
+		// test-only fixture never records audio and the real agent is not used here.
+		r.transcript.EmitTranscript(ports.TranscriptUtterance{
+			CallID: attemptID, Speaker: domain.SpeakerAssistant,
+			Text: "Guten Tag, ich bin der KI-Assistent.", At: r.now,
+		})
+		r.transcript.EmitTranscript(ports.TranscriptUtterance{
+			CallID: attemptID, Speaker: domain.SpeakerPractice,
+			Text: "Ich hätte gern einen Termin.", At: r.now,
+		})
+		r.transcript.EmitTranscript(ports.TranscriptUtterance{
+			CallID: attemptID, Speaker: domain.SpeakerAssistant,
+			Text: "Einen Moment bitte.", At: r.now,
+		})
+		// Let the browser fixture observe the calling state and live transcript while
+		// the call is still in progress before the run finalizes.
+		time.Sleep(250 * time.Millisecond)
+	}
 	if _, err := r.store.CallStore().UpdateAttempt(ctx, attemptID, func(a *domain.CallAttempt) error {
 		a.Status = domain.AttemptFinished
 		a.Outcome = &outcome
@@ -273,10 +295,22 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	// real telephony, credits provider or LLM is contacted.
 	callsNow := time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
 	store.SetClock(func() time.Time { return callsNow })
+	transcriptService := &transcript.Service{
+		Store: store.TranscriptStore(), Consent: legal, Translator: translatorfake.New(),
+		Events: transcript.NewHub(32), Clock: func() time.Time { return callsNow },
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config: transcript.Config{
+			Enabled: true, Retention: 24 * time.Hour, QueueDepth: 32,
+			PollInterval: 25 * time.Millisecond, TranslationBackoff: time.Second,
+			MaxTranslationAttempts: 3,
+		},
+	}
+	transcriptService.Start(context.Background())
+	t.Cleanup(func() { _ = transcriptService.Close(context.Background()) })
 	callsService := &calls.Service{
 		Store: store.CallStore(), Credits: creditsService, Resolver: directoryService,
 		Catalogue: testCatalogue, Consent: legal, Users: store, Cards: store,
-		Runner: &e2eCallsRunner{store: store, now: callsNow},
+		Runner: &e2eCallsRunner{store: store, now: callsNow, transcript: transcriptService},
 		Events: calls.NewStatusHub(32), Registry: calls.NewActiveRegistry(),
 		Clock: func() time.Time { return callsNow }, Profiles: calls.DefaultProfiles(),
 	}
@@ -293,6 +327,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		CallConsent:  legal,
 		Credits:      creditsService,
 		Calls:        callsService,
+		Transcript:   transcriptService,
 		PackPayments: packAdapter,
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

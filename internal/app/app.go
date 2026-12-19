@@ -28,6 +28,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/runner"
 	"github.com/artemidius/insteadly/internal/core/scheduler"
+	coretranscript "github.com/artemidius/insteadly/internal/core/transcript"
 	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
@@ -57,6 +58,11 @@ type App struct {
 	Calls       *calls.Service
 	CallsAgent  *agent.Agent
 	CallsRunner *runner.Runner
+
+	// Transcript is the Stage 4B owner-only transcript service. It is nil unless
+	// transcript.enabled is true with a reviewed retention value; the shipping
+	// composition leaves it off.
+	Transcript *coretranscript.Service
 
 	// Scheduler drives due orders through Runner.Run and owns retries/requeues.
 	// App.Start starts it; App.Close stops it before the runner.
@@ -110,6 +116,9 @@ type App struct {
 // New validates nothing itself (config.Load does that) but fails when a configured
 // provider has no adapter yet: a clear "not implemented" beats a half-wired binary.
 func New(cfg config.Config) (*App, error) {
+	if cfg.Environment == "production" && cfg.Calls.Enabled && (!cfg.Transcript.Enabled || cfg.Transcript.Retention <= 0) {
+		return nil, fmt.Errorf("calls: production call execution requires transcript capture with a reviewed retention policy")
+	}
 	log := newLogger(cfg.Log)
 	hub := events.NewHub(events.DefaultBuffer)
 
@@ -137,6 +146,10 @@ func New(cfg config.Config) (*App, error) {
 	payments, err := buildPayments(cfg.Payments, cfg.HTTP.PublicURL, log)
 	if err != nil {
 		return nil, fmt.Errorf("payments: %w", err)
+	}
+	translatorPort, err := buildTranslator(cfg.Translator, cfg.OpenAI, cfg.DeepSeek)
+	if err != nil {
+		return nil, fmt.Errorf("translator: %w", err)
 	}
 
 	catalogueSource, err := catalogueembedded.New()
@@ -266,6 +279,37 @@ func New(cfg config.Config) (*App, error) {
 		return nil, fmt.Errorf("runner: %w", err)
 	}
 
+	// Stage 4B owner transcript. It composes only when the feature is enabled with a
+	// reviewed retention value; the consent source is deliberately absent in the
+	// shipping composition, so capture/read stay fail-closed until legal supplies it.
+	var transcriptStore ports.TranscriptStore
+	if factory, ok := callFactory.(ports.TranscriptStoreFactory); ok {
+		transcriptStore = factory.TranscriptStore()
+	}
+	var transcriptService *coretranscript.Service
+	if cfg.Transcript.Enabled {
+		if cfg.Transcript.Retention <= 0 {
+			return nil, fmt.Errorf("transcript: a reviewed retention value is required when transcript capture is enabled")
+		}
+		if transcriptStore == nil {
+			return nil, fmt.Errorf("transcript: storage has no transcript store")
+		}
+		transcriptService = &coretranscript.Service{
+			Store:      transcriptStore,
+			Translator: translatorPort,
+			Log:        log,
+			Config: coretranscript.Config{
+				Enabled:                true,
+				Retention:              cfg.Transcript.Retention,
+				TranslatorTimeout:      cfg.Translator.Timeout,
+				MaxTranslationAttempts: cfg.Translator.MaxAttempts,
+			},
+		}
+	}
+	if cfg.Environment == "production" && cfg.Calls.Enabled && transcriptService == nil {
+		return nil, fmt.Errorf("calls: production call execution requires transcript capture with a reviewed retention policy")
+	}
+
 	// Stage 4A second engine composition: a separate agent and runner over the
 	// call_attempts OrderStore. The legacy runner/agent/scheduler stay untouched.
 	callsService := &calls.Service{
@@ -300,8 +344,13 @@ func New(cfg config.Config) (*App, error) {
 	var callsRunner *runner.Runner
 	if cfg.Calls.Enabled {
 		attemptStore := callFactory.CallAttemptStore()
+		var transcriptSink ports.TranscriptSink
+		if transcriptService != nil {
+			transcriptSink = transcriptService
+		}
 		callsAgent, err = agent.New(agent.Config{
 			STT: stt, TTS: tts, Dialogue: dialogue, Orders: attemptStore, Logger: log,
+			TranscriptSink: transcriptSink,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("calls agent: %w", err)
@@ -364,6 +413,7 @@ func New(cfg config.Config) (*App, error) {
 		Calls:         callsService,
 		CallsAgent:    callsAgent,
 		CallsRunner:   callsRunner,
+		Transcript:    transcriptService,
 		Events:        hub,
 		Webhooks:      webhooks,
 		Catalogue:     catalogueSource,
@@ -398,6 +448,9 @@ func (a *App) Start(ctx context.Context) {
 				}
 			}()
 		}
+		if a.Transcript != nil {
+			a.Transcript.Start(ctx)
+		}
 		if a.Calls != nil && a.Config.Calls.Enabled {
 			a.Calls.Start(ctx)
 		}
@@ -424,6 +477,11 @@ func (a *App) Close(ctx context.Context) error {
 	if a.CallsRunner != nil {
 		if err := a.CallsRunner.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("calls runner: %w", err))
+		}
+	}
+	if a.Transcript != nil {
+		if err := a.Transcript.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("transcript: %w", err))
 		}
 	}
 	if a.Scheduler != nil {

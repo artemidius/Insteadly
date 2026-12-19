@@ -47,11 +47,12 @@ type CallEvent struct {
 // Transcript is the product of batch (post-call) transcription.
 type Transcript struct {
 	Text     string
-	Segments []TranscriptSegment // empty unless timestamps/diarization requested
+	Segments []TranscriptLine // empty unless timestamps/diarization requested
 }
 
-// TranscriptSegment is one timed, optionally speaker-attributed line.
-type TranscriptSegment struct {
+// TranscriptLine is one timed, optionally speaker-attributed batch transcript line.
+// Stage 4B's owner-scoped TranscriptSegment is a separate, non-audio type.
+type TranscriptLine struct {
 	Start   time.Duration
 	End     time.Duration
 	Text    string

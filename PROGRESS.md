@@ -15,10 +15,13 @@
   merged as PR #30 (`3661e64`); Stage 3B Stripe test-mode packs/credits merged as PR #31
   (`920f51c`). Real Stripe test-mode purchase and full refund were verified after merge
   (dispute evidence remains unrun). **Stage 4A scheduling/calls/credits/outcomes/
-  appointments is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`** (migration
-  `0007_call_requests_scheduling.sql`; applied set `{1,2,4,5,6,7}`; no version 3). Stage 4B
-  live transcript/translation and migration 0008 remain not started; real-phone, G3a/b/c,
-  legal/provider and consumer/tax/credit-term gates remain open.
+  appointments is merged as [PR #32](https://github.com/artemidius/Insteadly/pull/32)
+  (`8bf1034`)** (migration `0007_call_requests_scheduling.sql`; applied set
+  `{1,2,4,5,6,7}`; no version 3). **Stage 4B owner-only live translated transcript and
+  migration `0008_transcript_segments.sql` are in review/open as
+  [PR #33](https://github.com/artemidius/Insteadly/pull/33) on `feat/mvp-phase4b`**
+  (applied set `{1,2,4,5,6,7,8}`; no version 3); real-phone, G3a/b/c, legal/provider,
+  live-translation and consumer/tax/credit-term/retention gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -124,13 +127,15 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 3 Stage 4A — scheduling, calls, credit integration,
-  outcomes and appointments is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`. Stage 4B (live
-  translated transcript, translation worker/adapters, transcript storage/SSE/UI,
-  migration 0008) is not implemented. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
-- **First action of the next session:** review/merge 4A, then implement 4B separately; keep
-  the existing call engine and use fake telephony/translation providers. Promote the
-  existing real-phone M0/M1 gates when an operator and controlled destination are ready.
+- **Current chunk:** MVP Phase 3 Stage 4B — live translated transcript, translation
+  worker/adapters, transcript storage/SSE/UI and migration 0008 on `feat/mvp-phase4b`,
+  **in review/open**. Stage 4A is merged. Active stack = Giggy (STT/TTS) + DeepSeek
+  (dialogue). Stage 4B capture/translator default off; the real translator requires the
+  explicit health-data approval flag.
+- **First action of the next session:** review/merge 4B without changing 4A
+  scheduling/credit/outcome/appointment/cancel semantics; keep all live/legal/provider/
+  retention/support gates open. Promote the existing real-phone M0/M1 gates when an
+  operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -181,6 +186,49 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-19 — MVP Stage 4B implemented and in review/open (Europe/Vienna)
+
+- Opened [PR #33](https://github.com/artemidius/Insteadly/pull/33) from `feat/mvp-phase4b`
+  to `main` (in review/open). Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
+  + `Translator`/`TranscriptSink` ports, owner-only `internal/core/transcript` service
+  (bounded queue/overflow marker, per-request sequence, retention read filter, translation
+  lease/retry worker, snapshot-first hub), deterministic test translator fake and
+  provider-gated OpenAI/DeepSeek translator adapter, optional non-blocking agent
+  final-utterance sink (playback-confirmed assistant text and accepted final STT only),
+  `0008_transcript_segments.sql`, local/Postgres stores, owner transcript JSON + SSE routes,
+  and the `/app/requests/:id` transcript panel with machine-translation labels/states.
+- Migration 0008 is additive; current applied set `{1,2,4,5,6,7,8}`, version 3 absent. No
+  4A scheduling/credit/outcome/appointment/cancel semantics changed; no legacy Order rows,
+  no audio/recorder, no transcript text in logs/URLs/storage/analytics, no Stage 5
+  deletion/export/notifications/support work.
+- Stage 4B env uses `INSTEADLY_CALL_TRANSCRIPT_ENABLED`/`INSTEADLY_CALL_TRANSCRIPT_RETENTION`
+  because the plan's `INSTEADLY_TRANSCRIPT_ENABLED` name already controls the legacy C7
+  recording transcript; the plan-named pair is accepted as an alias only when retention is
+  also configured. Translator defaults `off`; real use requires explicit health-data
+  approval plus existing provider configuration. Shipping composition still has capture off
+  and no reviewed retention/call-consent scope.
+- Verification: `make verify` green with CI-pinned golangci-lint v2.15.0 (0 issues), full
+  race suite, dependency guard and Node-free build; 4B targeted race green;
+  `make test-postgres` green (Docker testcontainers); web `npm test` (21 files / 110 tests),
+  `npm run typecheck`, `npm run build` green; `make web-e2e` green (51 Playwright/axe tests,
+  including the 4B transcript journey). All live/provider/real-phone/G3a/b/c/G1/G2/D6/G4
+  and legal/retention/support gates remain open and unrun; no live translation/provider
+  call or real clinic call was made.
+
+### 2026-12-18/19 — MVP Stage 4A merged (Europe/Vienna)
+
+- Stage 4A call-request scheduling, existing-engine reuse through the `call_attempts`
+  composition, credit reserve/consume/release, structured outcomes, tool-confirmed
+  appointments, owner cancellation, durable kill switch, APIs/SSE/UI and migration
+  `0007_call_requests_scheduling.sql` merged as PR #32 (`8bf1034`). The final code passed
+  all four CI jobs and multiple independent review rounds covering provider trust
+  boundaries, durable cancel precedence, crash-safe two-phase finalization, recovery,
+  reservation eligibility, profile/timezone persistence, legacy JSON and no 4B scope.
+- Open gates unchanged: real-phone M0/M1, G3a/b/c, G1 legal/call consent, D6/provider
+  approval, G2 directory, G4 terms/refund/dispute, production auth/deployment,
+  retention/support. Stage 4B live translated transcript and migration 0008 remain to be
+  implemented; no gate is closed by 4A.
 
 ### 2026-12-18/19 — MVP Stages 1–3 merged and Stage 3B real Stripe test-mode verification (Europe/Vienna)
 

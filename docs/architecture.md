@@ -540,8 +540,9 @@ unique payment-reference index. `orders.user_id` references `users(id)`; pre-C6 
 adds Firebase identity/status columns and checks, `legal_acceptances`,
 `identity_token_uses` and `account_deletion_requests`. Version 3 is reserved outside this
 branch. Stage 3A adds `0005_directory_call_cards.sql` and Stage 3B adds
-`0006_purchases_credits.sql`; Stage 3B applied `{1,2,4,5,6}`; Stage 4A adds `0007` for the current set `{1,2,4,5,6,7}` and version 3
-remains absent. The migration runner applies versions independently, so a later reviewed
+`0006_purchases_credits.sql`; Stage 3B applied `{1,2,4,5,6}`; Stage 4A added `0007`
+and Stage 4B adds `0008_transcript_segments.sql` for the current set
+`{1,2,4,5,6,7,8}`; version 3 remains absent. The migration runner applies versions independently, so a later reviewed
 version 3 applies after 4. The identity stores and tests
 cover UID-only mapping, email conflict, one-time token races and deletion/session
 revocation.
@@ -690,7 +691,7 @@ Stage 3B adds a separate payment path without changing the legacy order path:
 - Storage: migration `0006_purchases_credits.sql` adds purchases, credit lots, the ledger,
   reservations and processed Stripe events; local storage persists the equivalent state
   under the existing data directory for development/e2e. Owner row locks serialize credit
-  writes per user in Postgres. Stage 3B's applied set was `{1,2,4,5,6}`; Stage 4A adds `0007`, so the current set is `{1,2,4,5,6,7}`; version 3 stays
+  writes per user in Postgres. Stage 3B's applied set was `{1,2,4,5,6}`; Stage 4A added `0007` and Stage 4B adds `0008`, so the current set is `{1,2,4,5,6,7,8}`; version 3 stays
   absent.
 - Composition: `internal/app` always wires the credit service for reads; pack checkout and
   the pack webhook are wired only when `call_packs.mode=test` in development with the
@@ -737,9 +738,24 @@ credit orchestration, recovery, owner cancellation and the durable dialing switc
   from a connected, tool-confirmed `booked` outcome; failed/aborted/callback never create
   one. Callback is terminal. The operator-only `cmd/insteadly-calls` writes the durable
   `call_control` switch; no HTTP admin route exists.
-- Migration `0007_call_requests_scheduling.sql` is additive; applied set is
-  `{1,2,4,5,6,7}`, version 3 stays absent. Production composition defaults
-  `calls.enabled=false` and has no shipping call-consent scope, so it fails closed. Tests
-  use fake telephony/loopback fixtures only. Real-phone, G3a/b/c, legal/provider and
-  translation gates remain open; live transcript capture/translation is 4B and is not
-  implemented here.
+- Migration `0007_call_requests_scheduling.sql` is additive; applied set after 4A was
+  `{1,2,4,5,6,7}` and after 4B is `{1,2,4,5,6,7,8}`, version 3 stays absent. Production
+  composition defaults `calls.enabled=false` and has no shipping call-consent scope, so it
+  fails closed. Tests use fake telephony/loopback fixtures only. Real-phone, G3a/b/c,
+  legal/provider and translation gates remain open.
+
+## Owner transcript and translation (MVP Stage 4B)
+
+Stage 4B adds `internal/core/transcript` (owner-checked append/read, per-request sequence,
+retention read filter, translation state, bounded queue/overflow marker, async translation
+worker and snapshot-first SSE hub) and `internal/adapters/translator/{fake,llm}`. The
+optional agent final-utterance sink is the only engine change. `transcript_segments` stores
+text only (no audio/BLOB, prompt, tool or reasoning columns) with a per-request sequence
+unique constraint and translation lease fields; `call_attempts` gains a text-free
+`transcript_incomplete` flag. Translation never changes scheduling, credit, outcome,
+appointment or cancel state. Stage 4B shipped composition leaves capture off with no
+reviewed retention/consent configuration; the translator defaults `off`, the fake is
+test-composition only, and the real adapter requires explicit health-data approval plus
+existing provider configuration. No live provider, recording or retention deletion/export
+job is added. See [api.md](api.md), [agent.md](agent.md) and
+[plans/mvp-phase4.md](plans/mvp-phase4.md).

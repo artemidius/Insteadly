@@ -17,7 +17,14 @@ original session and starts no goroutine.
 |---|---|---|
 | `INSTEADLY_RECORDING_ENABLED` | `false` | **master capture gate** |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist call audio as WAV (requires the master gate) |
-| `INSTEADLY_TRANSCRIPT_ENABLED` | `false` | persist a post-call transcript (requires the master gate) |
+| `INSTEADLY_TRANSCRIPT_ENABLED` | `false` | persist a post-call recording transcript (requires the master gate) |
+
+Stage 4B's owner live transcript is a separate feature with its own
+`INSTEADLY_CALL_TRANSCRIPT_ENABLED` / `INSTEADLY_CALL_TRANSCRIPT_RETENTION` gates. The
+plan-named pair `INSTEADLY_TRANSCRIPT_ENABLED=true` + `INSTEADLY_TRANSCRIPT_RETENTION=<d>`
+is also accepted for 4B; the legacy transcript flag alone does not enable it. Stage 4B
+does not enable, wrap or alter the C7 recorder; call requests keep the recorder nil (no
+audio).
 
 Per-order overrides are `domain.Order.Recording` (`*RecordingFlags`): each `*bool` field is
 nil = fall through to the global value. Resolution (`recorder.Resolve`) is:

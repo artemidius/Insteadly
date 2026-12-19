@@ -63,6 +63,12 @@ type Config struct {
 	Orders   ports.OrderStore
 	Logger   *slog.Logger
 
+	// TranscriptSink is the optional Stage 4B non-blocking final-utterance hook. It is
+	// nil for the legacy Order composition and receives only confirmed assistant text or
+	// one accepted final practice STT result — never audio, partials, prompts, tools or
+	// model reasoning.
+	TranscriptSink ports.TranscriptSink
+
 	// NewTools creates the per-call tool executor; nil selects the production booking
 	// executor backed by Orders.
 	NewTools ToolFactory
@@ -292,7 +298,7 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 		order:   order,
 		now:     a.cfg.Now(),
 		control: ctrl,
-		pb:      &playbackState{},
+		pb:      &playbackState{callID: domain.CallID(order.ID)},
 	}
 	if order.Brief != nil {
 		if strings.TrimSpace(order.Brief.TTSVoice) != "" {
@@ -306,6 +312,7 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 		hints = append(hints, name)
 	}
 	l := newListener(a, call, hints)
+	l.callID = domain.CallID(order.ID)
 	if order.Brief != nil && strings.TrimSpace(order.Brief.STTLanguage) != "" {
 		l.language = strings.TrimSpace(order.Brief.STTLanguage)
 	}
@@ -905,6 +912,17 @@ func (a *Agent) newToolExecutor(order domain.Order, now time.Time) ToolExecutor 
 		return a.cfg.NewTools(order)
 	}
 	return newBookingExecutor(order, a.cfg.Orders, func() time.Time { return now })
+}
+
+// emitTranscript forwards one final utterance to the optional sink. Empty text and a
+// missing sink are ignored; the sink is non-blocking by contract.
+func (a *Agent) emitTranscript(callID domain.CallID, speaker domain.TranscriptSpeaker, text string) {
+	if a == nil || a.cfg.TranscriptSink == nil || callID == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	a.cfg.TranscriptSink.EmitTranscript(ports.TranscriptUtterance{
+		CallID: callID, Speaker: speaker, Text: text, At: a.cfg.Now().UTC(),
+	})
 }
 
 func (a *Agent) closeDialogue(ctx context.Context, session ports.DialogueSession, id domain.OrderID) {
