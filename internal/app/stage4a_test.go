@@ -849,43 +849,6 @@ func TestStage4AConcurrentCancelAndReserveLeavesNoReservation(t *testing.T) {
 	}
 }
 
-func TestStage4AStoreFinalizeNeverRequeuesDurableOwnerCancel(t *testing.T) {
-	ctx := context.Background()
-	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
-	h.driveOnce(t)
-	if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
-		t.Fatalf("MarkCalling: %v", err)
-	}
-	if _, err := h.store.CallStore().MarkCancelRequested(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
-		t.Fatalf("MarkCancelRequested: %v", err)
-	}
-	attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
-	if err != nil || len(attempts) != 1 {
-		t.Fatalf("attempts = %+v err=%v", attempts, err)
-	}
-	next := h.clock
-	updated, err := h.store.CallStore().FinalizeAttempt(ctx, domain.AttemptFinalization{
-		AttemptID: attempts[0].ID, RequestID: h.request.ID, UserID: h.user.ID,
-		CandidateID: attempts[0].CandidateID, CandidateStatus: domain.CandidateActive,
-		RequestStatus: domain.RequestNeedsCredits, NextAttemptAt: &next,
-		BlockedReason: "retry_backoff", Now: h.clock,
-	})
-	if err != nil {
-		t.Fatalf("FinalizeAttempt: %v", err)
-	}
-	if updated.Status != domain.RequestCompleted || updated.Outcome == nil ||
-		updated.Outcome.Kind != domain.OutcomeAborted ||
-		updated.Outcome.AbortSource != domain.AbortConsumer {
-		t.Fatalf("store requeued durable cancel: %+v", updated)
-	}
-	if updated.NextAttemptAt != nil || updated.CancelRequestedAt != nil {
-		t.Fatalf("store left retry/cancel state after terminal cancel: %+v", updated)
-	}
-	if err := h.credits.ReleaseOutstandingForRequest(ctx, h.user.ID, h.request.ID, "test", "cleanup"); err != nil {
-		t.Fatalf("cleanup release: %v", err)
-	}
-}
-
 func finishAttemptWithDurableCancel(t *testing.T, h *stage4aHarness, outcome domain.Outcome) {
 	t.Helper()
 	ctx := context.Background()
@@ -1060,9 +1023,16 @@ func TestStage4ACancelCannotCommitBetweenCreditAndFinalization(t *testing.T) {
 			if err := <-runDone; err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
-			cancelErr := <-cancelDone
-			if tc.wantCancelErr != nil && !errors.Is(cancelErr, tc.wantCancelErr) {
-				t.Fatalf("cancel err = %v, want %v", cancelErr, tc.wantCancelErr)
+			firstCancelErr := <-cancelDone
+			if firstCancelErr != nil && !errors.Is(firstCancelErr, ports.ErrConflict) &&
+				!errors.Is(firstCancelErr, ports.ErrNotEligible) && !errors.Is(firstCancelErr, calls.ErrAlreadyCompleted) {
+				t.Fatalf("first cancel err = %v", firstCancelErr)
+			}
+			// A cancel that raced the crediting window was rejected without effect; after
+			// finalization it must observe the real terminal/retry state and act or report it.
+			_, _, secondCancelErr := h.service.Cancel(ctx, h.user.ID, h.request.ID)
+			if tc.wantCancelErr != nil && !errors.Is(secondCancelErr, tc.wantCancelErr) {
+				t.Fatalf("cancel err = %v, want %v", secondCancelErr, tc.wantCancelErr)
 			}
 			detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
 			if err != nil {
@@ -1110,5 +1080,167 @@ func TestStage4AUncertainNotConnectedAttemptIsReleasedAndRescheduled(t *testing.
 	balance, err := h.credits.Balance(ctx, h.user.ID)
 	if err != nil || balance.Available != 2 || balance.Reserved != 0 {
 		t.Fatalf("not-connected failure should release: %+v err=%v", balance, err)
+	}
+}
+
+type commitFailingCreditAPI struct {
+	calls.CreditAPI
+	fail bool
+}
+
+func (f *commitFailingCreditAPI) WithCreditTx(ctx context.Context, userID domain.UserID, fn func(ports.CreditTx) error) error {
+	if !f.fail {
+		return f.CreditAPI.WithCreditTx(ctx, userID, fn)
+	}
+	return f.CreditAPI.WithCreditTx(ctx, userID, func(tx ports.CreditTx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return errors.New("injected credit commit failure")
+	})
+}
+
+type failingFinalizeStore struct {
+	ports.CallStore
+	fail bool
+}
+
+func (s *failingFinalizeStore) FinalizeAttempt(ctx context.Context, in domain.AttemptFinalization) (domain.CallRequest, error) {
+	if s.fail {
+		return domain.CallRequest{}, errors.New("injected store finalization failure")
+	}
+	return s.CallStore.FinalizeAttempt(ctx, in)
+}
+
+func finishConnectedAttempt(t *testing.T, h *stage4aHarness, outcome domain.Outcome) {
+	t.Helper()
+	ctx := context.Background()
+	h.driveOnce(t)
+	if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCalling: %v", err)
+	}
+	attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("attempts = %+v err=%v", attempts, err)
+	}
+	for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+		if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+			a.Status = status
+			return nil
+		}); err != nil {
+			t.Fatalf("advance attempt: %v", err)
+		}
+	}
+	if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+		a.Status = domain.AttemptFinished
+		out := outcome
+		a.Outcome = &out
+		return nil
+	}); err != nil {
+		t.Fatalf("finish attempt: %v", err)
+	}
+}
+
+func ledgerKindCount(t *testing.T, h *stage4aHarness, requestID domain.CallRequestID, kind domain.CreditLedgerKind) int {
+	t.Helper()
+	entries, _, err := h.credits.Ledger(context.Background(), h.user.ID, 100, "")
+	if err != nil {
+		t.Fatalf("Ledger: %v", err)
+	}
+	count := 0
+	for _, e := range entries {
+		if e.RequestID != nil && *e.RequestID == requestID && e.Kind == kind {
+			count++
+		}
+	}
+	return count
+}
+
+func TestStage4ACreditCommitFailureLeavesRecoverablePlan(t *testing.T) {
+	ctx := context.Background()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	start := time.Now().UTC().Add(24 * time.Hour)
+	end := start.Add(30 * time.Minute)
+	finishConnectedAttempt(t, h, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
+		DateTime: start, EndsAt: &end, Doctor: "Dr Synthetic", Practice: "Synthetic Practice One", ConfirmationCode: "FAULT-CONF",
+	}})
+	original := h.service.Credits
+	h.service.Credits = &commitFailingCreditAPI{CreditAPI: original, fail: true}
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status == domain.RequestCompleted || len(detail.Attempts) != 1 ||
+		detail.Attempts[0].FinalizationState != "crediting" || detail.Attempts[0].FinalizationPlan == nil {
+		t.Fatalf("credit failure should leave a recoverable crediting plan: request=%+v attempts=%+v", detail.Request, detail.Attempts)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 1 || balance.Reserved != 1 {
+		t.Fatalf("credit failure must roll back the ledger action: %+v err=%v", balance, err)
+	}
+	h.service.Credits = original
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("recovery RunOnce: %v", err)
+	}
+	detail, err = h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeBooked {
+		t.Fatalf("recovery did not finalize the booked request: %+v", detail.Request)
+	}
+	reserved, consumed, err := h.credits.RequestCreditUsage(ctx, h.user.ID, h.request.ID)
+	if err != nil || reserved != 0 || consumed != 1 {
+		t.Fatalf("recovered credit usage = %d/%d err=%v", reserved, consumed, err)
+	}
+	if n := ledgerKindCount(t, h, h.request.ID, domain.CreditConsume); n != 1 {
+		t.Fatalf("consume ledger entries = %d, want 1", n)
+	}
+}
+
+func TestStage4AStoreFinalizeFailureLeavesRecoverablePlan(t *testing.T) {
+	ctx := context.Background()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	finishConnectedAttempt(t, h, domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted", AbortSource: domain.AbortSystem})
+	original := h.service.Store
+	h.service.Store = &failingFinalizeStore{CallStore: original, fail: true}
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status == domain.RequestCompleted || len(detail.Attempts) != 1 ||
+		detail.Attempts[0].FinalizationState != "crediting" || detail.Attempts[0].FinalizationPlan == nil {
+		t.Fatalf("store failure should leave a recoverable crediting plan: request=%+v attempts=%+v", detail.Request, detail.Attempts)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 2 || balance.Reserved != 0 {
+		t.Fatalf("credit should already be durable before store finalization: %+v err=%v", balance, err)
+	}
+	h.service.Store = original
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("recovery RunOnce: %v", err)
+	}
+	detail, err = h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeAborted ||
+		detail.Request.Outcome.AbortSource != domain.AbortSystem {
+		t.Fatalf("recovery did not finalize the terminal abort: %+v", detail.Request)
+	}
+	reserved, consumed, err := h.credits.RequestCreditUsage(ctx, h.user.ID, h.request.ID)
+	if err != nil || reserved != 0 || consumed != 0 {
+		t.Fatalf("recovered release usage = %d/%d err=%v", reserved, consumed, err)
+	}
+	if n := ledgerKindCount(t, h, h.request.ID, domain.CreditRelease); n != 1 {
+		t.Fatalf("release ledger entries = %d, want 1", n)
 	}
 }

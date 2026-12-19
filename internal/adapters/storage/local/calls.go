@@ -678,17 +678,6 @@ func (c *localCallStore) FinalizeAttempt(ctx context.Context, in domain.AttemptF
 	if in.CandidateID != "" && in.CandidateID != attempt.CandidateID {
 		return domain.CallRequest{}, ports.ErrInvalidInput
 	}
-	if record.Request.CancelRequestedAt != nil && in.RequestStatus == domain.RequestNeedsCredits {
-		// Only the retry/non-terminal path is fenced here. Terminal engine outcomes
-		// (booked/callback/aborted/failed/appointment_invalid) keep their own source and
-		// credit treatment; the service decides that fence atomically before the credit step.
-		in.RequestStatus = domain.RequestCompleted
-		in.RequestOutcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
-		in.Appointment = nil
-		in.NextAttemptAt = nil
-		in.BlockedReason = ""
-		in.CandidateStatus = domain.CandidateExhausted
-	}
 	if in.RequestStatus != "" && !requestTransitionAllowed(record.Request.Status, in.RequestStatus) {
 		return domain.CallRequest{}, fmt.Errorf("local calls: request transition %s -> %s: %w", record.Request.Status, in.RequestStatus, domain.ErrInvalidTransition)
 	}
@@ -792,6 +781,11 @@ func (c *localCallStore) CancelRequestPreDial(ctx context.Context, userID domain
 	if record.Request.Status == domain.RequestCalling {
 		return domain.CallRequest{}, nil, ports.ErrNotEligible
 	}
+	for _, attempt := range state.Attempts {
+		if attempt.RequestID == id && attempt.FinalizationState == "crediting" {
+			return domain.CallRequest{}, nil, ports.ErrConflict
+		}
+	}
 	var reservationID *domain.CreditReservationID
 	for k, attempt := range state.Attempts {
 		if attempt.RequestID != id || !attemptActive(attempt.Status) {
@@ -844,6 +838,11 @@ func (c *localCallStore) MarkCancelRequested(ctx context.Context, userID domain.
 	}
 	if record.Request.Status != domain.RequestCalling {
 		return domain.CallRequest{}, ports.ErrNotEligible
+	}
+	for _, attempt := range state.Attempts {
+		if attempt.RequestID == id && attempt.FinalizationState == "crediting" {
+			return domain.CallRequest{}, ports.ErrConflict
+		}
 	}
 	if record.Request.CancelRequestedAt == nil {
 		record.Request.CancelRequestedAt = &now

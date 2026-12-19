@@ -878,6 +878,12 @@ func (s *Service) recoverAttempt(ctx context.Context, attempt domain.CallAttempt
 	if err != nil {
 		return
 	}
+	if attempt.FinalizationState == "crediting" {
+		if err := s.finalizeAttempt(ctx, attempt, attempt.RunnerError); err != nil {
+			s.Log.Warn("calls: crediting finalization deferred", "request_id", attempt.RequestID, "attempt_id", attempt.ID)
+		}
+		return
+	}
 	// A durable owner cancel wins for every non-terminal attempt state. Never requeue or
 	// redial; the connected-call credit rule is applied by finalizeAttempt.
 	if req.CancelRequestedAt != nil && attempt.Status != domain.AttemptFinished {

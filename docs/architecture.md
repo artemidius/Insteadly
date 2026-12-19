@@ -725,11 +725,13 @@ credit orchestration, recovery, owner cancellation and the durable dialing switc
   fields copied from tool state; `Outcome.AbortSource` plus trusted typed context causes
   identify consumer/far-end/agent/system/operator/runner-shutdown/kill-switch aborts. The
   model cannot supply a source. Legacy nil-brief outcomes stay empty/unchanged.
-- Finalization acquires the credit user lock/transaction before deciding the owner-cancel
-  fence, applying the ledger action and writing the request/attempt finalization, so a
-  cancel committing between credit and store finalization cannot desync the ledger.
-  Terminal outcomes are preserved; only retryable/non-terminal attempts become
-  `completed/aborted/consumer`. See [credits.md](credits.md).
+- Finalization decides the owner-cancel fence under the credit user lock and persists a
+  durable plan (`finalization_state=crediting`) before applying and committing the
+  idempotent ledger action. Only then does it write the request/attempt finalization; a
+  failure at either step leaves a recoverable crediting plan. Owner cancel is refused
+  while the request has a crediting attempt. Terminal outcomes are preserved; only
+  retryable/non-terminal attempts become `completed/aborted/consumer`. See
+  [credits.md](credits.md).
 - `internal/core/calls` uses the Stage 3B credit service as the sole ledger writer. The
   exact consume/release rule is in [credits.md](credits.md). Appointments are created only
   from a connected, tool-confirmed `booked` outcome; failed/aborted/callback never create

@@ -59,6 +59,7 @@ CREATE TABLE call_attempts (
     runner_error         boolean NOT NULL DEFAULT false,
     credit_reservation_id text REFERENCES credit_reservations(id) ON DELETE RESTRICT,
     finalization_state   text NOT NULL DEFAULT 'pending',
+    finalization_plan    jsonb,
     scheduled_for        timestamptz NOT NULL,
     started_at           timestamptz,
     finished_at          timestamptz,
@@ -67,7 +68,7 @@ CREATE TABLE call_attempts (
     updated_at           timestamptz NOT NULL,
     CONSTRAINT call_attempts_status_check
         CHECK (status IN ('preparing', 'scheduled', 'dialing', 'ringing', 'in_call', 'finished', 'cancelled')),
-    CONSTRAINT call_attempts_finalization_check CHECK (finalization_state IN ('pending', 'finalized')),
+    CONSTRAINT call_attempts_finalization_check CHECK (finalization_state IN ('pending', 'crediting', 'finalized')),
     CONSTRAINT call_attempts_request_number_unique UNIQUE (request_id, attempt_number)
 );
 CREATE UNIQUE INDEX call_attempts_one_active_request_idx

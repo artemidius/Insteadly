@@ -118,6 +118,7 @@ type CallAttempt struct {
 	RunnerError         bool                 `json:"runner_error,omitempty"`
 	CreditReservationID *CreditReservationID `json:"credit_reservation_id,omitempty"`
 	FinalizationState   string               `json:"finalization_state"`
+	FinalizationPlan    *AttemptFinalization `json:"finalization_plan,omitempty"`
 	ScheduledFor        time.Time            `json:"scheduled_for"`
 	StartedAt           *time.Time           `json:"started_at,omitempty"`
 	FinishedAt          *time.Time           `json:"finished_at,omitempty"`
@@ -141,6 +142,9 @@ type AttemptFinalization struct {
 	Appointment     *Appointment
 	PostAttempts    int
 	Now             time.Time
+	// ConsumeCredit is the durable credit decision for crash recovery. It is ignored by
+	// the store's request write but is persisted in the attempt's finalization plan.
+	ConsumeCredit bool
 }
 
 // CallControl is the durable operator dialing/kill switch. Absence means disabled.

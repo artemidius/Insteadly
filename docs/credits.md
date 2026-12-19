@@ -248,8 +248,14 @@ call-ID constraints and the scheduler integration. The applied migration set is
   `completed/aborted` with source `consumer`; terminal engine outcomes keep their own
   outcome, source and credit treatment (booked/callback consume; trusted terminal
   system/operator/runner-shutdown/kill-switch/consumer aborts follow the table above;
-  terminal failed and `appointment_invalid` release). A late cancel never rewrites a
-  terminal outcome or desynchronizes the ledger from store finalization. A provably
+  connected terminal non-system failures such as `rejected` on a specific practice
+  consume; system-failed terminals and `appointment_invalid` release). Finalization
+  persists a durable crediting plan before the credit step, commits the idempotent
+  consume/release, and only then writes the request/attempt finalization; owner cancel is
+  blocked while any attempt for the request is crediting. Recovery resumes the plan and
+  re-applies the idempotent credit action, so a failure after the plan or after the credit
+  commit leaves recoverable work and never marks an attempt finalized without its ledger
+  action or double-applies it. A late cancel never rewrites a terminal outcome. A provably
   never-dialed attempt releases its reservation and follows the pre-connect retry policy;
   only an attempt that may have connected terminalizes without retry.
 - Final consumer/tax/refund/credit-term approval remains **open**; the rule above is the

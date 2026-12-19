@@ -7,6 +7,7 @@ package calls
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -394,7 +395,10 @@ func appointmentFromAttempt(req domain.CallRequest, attempt domain.CallAttempt, 
 // finalizeAttempt applies the exact credit rule and the request/candidate terminal or
 // retry transaction. It is idempotent across crash/retry through deterministic keys.
 func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttempt, runnerError bool) error {
-	var published *domain.CallRequest
+	if attempt.FinalizationState == "crediting" {
+		return s.finalizeCreditingAttempt(ctx, attempt)
+	}
+	var plan domain.AttemptFinalization
 	err := s.Credits.WithCreditTx(ctx, attempt.UserID, func(tx ports.CreditTx) error {
 		req, err := s.Store.GetCallRequest(ctx, attempt.UserID, attempt.RequestID)
 		if err != nil {
@@ -464,27 +468,9 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 		if terminalByRetry {
 			outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: retryStatus, Detail: "no further call attempt is allowed"}
 		}
-		// The cancel fence, credit decision and request write all occur under the same
-		// per-user transaction, so owner cancel cannot commit between the decision and
-		// its ledger/store effect.
-		if attempt.CreditReservationID != nil {
-			if consume {
-				if _, err := s.Credits.ConsumeTx(ctx, tx, credits.ConsumeInput{
-					UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID, CallID: &attempt.ID,
-					Actor: "calls", Reason: "connected call completed",
-					IdempotencyKey: "call-consume:" + string(attempt.ID),
-				}); err != nil {
-					return err
-				}
-			} else {
-				if _, err := s.Credits.ReleaseTx(ctx, tx, credits.ReleaseInput{
-					UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID,
-					Actor: "calls", Reason: safeReleaseReason(outcome, runnerError, connected),
-					IdempotencyKey: "call-release:" + string(attempt.ID),
-				}); err != nil {
-					return err
-				}
-			}
+		plan = domain.AttemptFinalization{
+			AttemptID: attempt.ID, RequestID: attempt.RequestID, UserID: attempt.UserID,
+			CandidateID: attempt.CandidateID, Now: s.now(), ConsumeCredit: consume,
 		}
 		if terminal {
 			candidateStatus := domain.CandidateExhausted
@@ -500,37 +486,91 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 			if appointment != nil {
 				appointment.CandidateID = &attempt.CandidateID
 			}
-			updated, err := s.Store.FinalizeAttempt(ctx, domain.AttemptFinalization{
-				AttemptID: attempt.ID, RequestID: attempt.RequestID, UserID: attempt.UserID,
-				CandidateID: attempt.CandidateID, CandidateStatus: candidateStatus,
-				RequestStatus: domain.RequestCompleted, RequestOutcome: outcome,
-				Appointment: appointment, Now: s.now(),
-			})
-			if err != nil {
-				return err
-			}
-			published = &updated
-			return nil
+			plan.CandidateStatus = candidateStatus
+			plan.RequestStatus = domain.RequestCompleted
+			plan.RequestOutcome = outcome
+			plan.Appointment = appointment
+		} else {
+			plan.CandidateStatus = retryCandidateStatus
+			plan.RequestStatus = domain.RequestNeedsCredits
+			plan.NextAttemptAt = &retryNext
+			plan.BlockedReason = retryStatus
 		}
-		updated, err := s.Store.FinalizeAttempt(ctx, domain.AttemptFinalization{
-			AttemptID: attempt.ID, RequestID: attempt.RequestID, UserID: attempt.UserID,
-			CandidateID: attempt.CandidateID, CandidateStatus: retryCandidateStatus,
-			RequestStatus: domain.RequestNeedsCredits, NextAttemptAt: &retryNext,
-			BlockedReason: retryStatus, Now: s.now(),
-		})
-		if err != nil {
+		// Persist the decision and credit choice before touching the ledger. A crash from
+		// here on leaves a durable crediting plan for recovery to finish.
+		planCopy := plan
+		if _, err := s.Store.UpdateAttempt(ctx, attempt.ID, func(a *domain.CallAttempt) error {
+			a.Outcome = outcome
+			a.RunnerError = runnerError
+			a.FinalizationPlan = &planCopy
+			a.FinalizationState = "crediting"
+			return nil
+		}); err != nil {
 			return err
 		}
-		published = &updated
-		return nil
+		return s.applyFinalizationCredit(ctx, tx, attempt, plan, outcome, connected)
 	})
 	if err != nil {
 		return err
 	}
-	if published != nil {
-		s.publish(*published)
+	// The credit transaction has committed. Only now may the request/attempt be
+	// finalized. If this write fails, the crediting plan stays recoverable and the
+	// idempotent credit keys prevent a second consume/release.
+	updated, err := s.Store.FinalizeAttempt(ctx, plan)
+	if err != nil {
+		return err
 	}
+	s.publish(updated)
 	return nil
+}
+
+func (s *Service) finalizeCreditingAttempt(ctx context.Context, attempt domain.CallAttempt) error {
+	latest, err := s.Store.GetAttempt(ctx, attempt.ID)
+	if err != nil {
+		return err
+	}
+	if latest.FinalizationPlan == nil {
+		return fmt.Errorf("calls: attempt %s has no finalization plan", attempt.ID)
+	}
+	plan := *latest.FinalizationPlan
+	if latest.FinalizationState != "crediting" {
+		return nil
+	}
+	if err := s.Credits.WithCreditTx(ctx, latest.UserID, func(tx ports.CreditTx) error {
+		return s.applyFinalizationCredit(ctx, tx, latest, plan, plan.RequestOutcome, latest.ConnectedAt != nil)
+	}); err != nil {
+		return err
+	}
+	updated, err := s.Store.FinalizeAttempt(ctx, plan)
+	if err != nil {
+		return err
+	}
+	s.publish(updated)
+	return nil
+}
+
+func (s *Service) applyFinalizationCredit(ctx context.Context, tx ports.CreditTx, attempt domain.CallAttempt,
+	plan domain.AttemptFinalization, outcome *domain.Outcome, connected bool) error {
+	if attempt.CreditReservationID == nil {
+		return nil
+	}
+	if plan.ConsumeCredit {
+		_, err := s.Credits.ConsumeTx(ctx, tx, credits.ConsumeInput{
+			UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID, CallID: &attempt.ID,
+			Actor: "calls", Reason: "connected call completed",
+			IdempotencyKey: "call-consume:" + string(attempt.ID),
+		})
+		return err
+	}
+	if outcome == nil {
+		outcome = attempt.Outcome
+	}
+	_, err := s.Credits.ReleaseTx(ctx, tx, credits.ReleaseInput{
+		UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID,
+		Actor: "calls", Reason: safeReleaseReason(outcome, attempt.RunnerError, connected),
+		IdempotencyKey: "call-release:" + string(attempt.ID),
+	})
+	return err
 }
 
 func safeReleaseReason(outcome *domain.Outcome, runnerError, connected bool) string {

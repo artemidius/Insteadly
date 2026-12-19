@@ -161,13 +161,29 @@ func TestStage4ACallAttemptStoreLedgerAndAppointmentRoundTrip(t *testing.T) {
 		StartsAt: start, EndsAt: start.Add(30 * time.Minute), Timezone: "Europe/Vienna",
 		ConfirmationReference: "CONF-PG", SourceCallID: &attemptID, Status: "confirmed",
 	}
-	final, err := callsStore.FinalizeAttempt(ctx, domain.AttemptFinalization{
+	finalization := domain.AttemptFinalization{
 		AttemptID: attemptID, RequestID: domain.CallRequestID(requestID), UserID: user.ID,
 		CandidateID: candidateID, CandidateStatus: domain.CandidateBooked,
 		RequestStatus:  domain.RequestCompleted,
 		RequestOutcome: &domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"},
-		Appointment:    appointment, Now: now,
-	})
+		Appointment:    appointment, Now: now, ConsumeCredit: true,
+	}
+	if _, err := callsStore.UpdateAttempt(ctx, attemptID, func(a *domain.CallAttempt) error {
+		a.FinalizationPlan = &finalization
+		a.FinalizationState = "crediting"
+		return nil
+	}); err != nil {
+		t.Fatalf("persist finalization plan: %v", err)
+	}
+	planned, err := callsStore.GetAttempt(ctx, attemptID)
+	if err != nil {
+		t.Fatalf("GetAttempt plan: %v", err)
+	}
+	if planned.FinalizationState != "crediting" || planned.FinalizationPlan == nil ||
+		planned.FinalizationPlan.RequestStatus != domain.RequestCompleted || !planned.FinalizationPlan.ConsumeCredit {
+		t.Fatalf("finalization plan = %+v", planned)
+	}
+	final, err := callsStore.FinalizeAttempt(ctx, finalization)
 	if err != nil {
 		t.Fatalf("FinalizeAttempt: %v", err)
 	}

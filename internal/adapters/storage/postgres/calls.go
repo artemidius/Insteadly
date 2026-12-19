@@ -20,8 +20,8 @@ var _ ports.CallStore = (*Store)(nil)
 
 const attemptColumns = `id, request_id, user_id, candidate_id, practice_id, attempt_number,
 	status, outcome, dial_practice, language_pack, stt_language, tts_voice, market_timezone,
-	connected_at, runner_error, credit_reservation_id, finalization_state, scheduled_for,
-	started_at, finished_at, captured, created_at, updated_at`
+	connected_at, runner_error, credit_reservation_id, finalization_state, finalization_plan,
+	scheduled_for, started_at, finished_at, captured, created_at, updated_at`
 
 // CallStore returns the Stage 4A orchestration store view.
 func (s *Store) CallStore() ports.CallStore { return s }
@@ -31,33 +31,34 @@ func (s *Store) CallAttemptStore() ports.CallAttemptStore { return &attemptEngin
 
 func scanAttempt(row rowScanner) (domain.CallAttempt, error) {
 	var (
-		a              domain.CallAttempt
-		id, reqID      string
-		userID         string
-		candidateID    string
-		practiceID     string
-		number         int32
-		status         string
-		outcome        []byte
-		dialPractice   []byte
-		languagePack   string
-		sttLanguage    string
-		ttsVoice       string
-		marketTimezone string
-		connectedAt    sql.NullTime
-		runnerError    bool
-		reservation    sql.NullString
-		finalization   string
-		scheduledFor   time.Time
-		startedAt      sql.NullTime
-		finishedAt     sql.NullTime
-		captured       []byte
-		createdAt      time.Time
-		updatedAt      time.Time
+		a                domain.CallAttempt
+		id, reqID        string
+		userID           string
+		candidateID      string
+		practiceID       string
+		number           int32
+		status           string
+		outcome          []byte
+		dialPractice     []byte
+		languagePack     string
+		sttLanguage      string
+		ttsVoice         string
+		marketTimezone   string
+		connectedAt      sql.NullTime
+		runnerError      bool
+		reservation      sql.NullString
+		finalization     string
+		finalizationPlan []byte
+		scheduledFor     time.Time
+		startedAt        sql.NullTime
+		finishedAt       sql.NullTime
+		captured         []byte
+		createdAt        time.Time
+		updatedAt        time.Time
 	)
 	if err := row.Scan(&id, &reqID, &userID, &candidateID, &practiceID, &number, &status,
 		&outcome, &dialPractice, &languagePack, &sttLanguage, &ttsVoice, &marketTimezone,
-		&connectedAt, &runnerError, &reservation, &finalization, &scheduledFor, &startedAt,
+		&connectedAt, &runnerError, &reservation, &finalization, &finalizationPlan, &scheduledFor, &startedAt,
 		&finishedAt, &captured, &createdAt, &updatedAt); err != nil {
 		return domain.CallAttempt{}, err
 	}
@@ -81,6 +82,13 @@ func scanAttempt(row rowScanner) (domain.CallAttempt, error) {
 	}
 	if err := json.Unmarshal(dialPractice, &a.DialPractice); err != nil {
 		return domain.CallAttempt{}, fmt.Errorf("postgres: decode attempt dial practice: %w", err)
+	}
+	if len(finalizationPlan) > 0 {
+		var plan domain.AttemptFinalization
+		if err := json.Unmarshal(finalizationPlan, &plan); err != nil {
+			return domain.CallAttempt{}, fmt.Errorf("postgres: decode attempt finalization plan: %w", err)
+		}
+		a.FinalizationPlan = &plan
 	}
 	if len(outcome) > 0 {
 		var out domain.Outcome
@@ -254,11 +262,18 @@ func (s *Store) UpdateAttempt(ctx context.Context, id domain.CallID, fn func(*do
 		v := string(*a.CreditReservationID)
 		reservationID = &v
 	}
+	var planJSON []byte
+	if a.FinalizationPlan != nil {
+		planJSON, err = json.Marshal(a.FinalizationPlan)
+		if err != nil {
+			return domain.CallAttempt{}, fmt.Errorf("postgres: encode finalization plan: %w", err)
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE call_attempts SET status=$2, outcome=$3, dial_practice=$4,
 		connected_at=$5, runner_error=$6, credit_reservation_id=$7, finalization_state=$8,
-		scheduled_for=$9, started_at=$10, finished_at=$11, captured=$12, updated_at=$13
-		WHERE id=$1`, string(id), string(a.Status), outcomeJSON, dialJSON, a.ConnectedAt,
-		a.RunnerError, reservationID, a.FinalizationState, a.ScheduledFor, a.StartedAt,
+		finalization_plan=$9, scheduled_for=$10, started_at=$11, finished_at=$12,
+		captured=$13, updated_at=$14 WHERE id=$1`, string(id), string(a.Status), outcomeJSON, dialJSON, a.ConnectedAt,
+		a.RunnerError, reservationID, a.FinalizationState, planJSON, a.ScheduledFor, a.StartedAt,
 		a.FinishedAt, capturedJSON, now); err != nil {
 		return domain.CallAttempt{}, fmt.Errorf("postgres: update attempt: %w", mapCreditConflict(err))
 	}
@@ -426,11 +441,11 @@ func (s *Store) CreateAttempt(ctx context.Context, a domain.CallAttempt) (domain
 	a.CreatedAt = now
 	a.UpdatedAt = now
 	if _, err := tx.Exec(ctx, `INSERT INTO call_attempts (`+attemptColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
 		string(a.ID), string(a.RequestID), string(a.UserID), a.CandidateID, string(a.PracticeID),
 		a.AttemptNumber, string(a.Status), nil, dialJSON, a.LanguagePack, a.STTLanguage,
 		a.TTSVoice, a.MarketTimezone, a.ConnectedAt, a.RunnerError,
-		nil, a.FinalizationState, a.ScheduledFor, a.StartedAt, a.FinishedAt, []byte("{}"), now, now); err != nil {
+		nil, a.FinalizationState, nil, a.ScheduledFor, a.StartedAt, a.FinishedAt, []byte("{}"), now, now); err != nil {
 		return domain.CallAttempt{}, fmt.Errorf("postgres: create attempt: %w", mapCreditConflict(err))
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -749,16 +764,6 @@ func (s *Store) FinalizeAttempt(ctx context.Context, in domain.AttemptFinalizati
 	if in.CandidateID != "" && in.CandidateID != a.CandidateID {
 		return domain.CallRequest{}, ports.ErrInvalidInput
 	}
-	if req.CancelRequestedAt != nil && in.RequestStatus == domain.RequestNeedsCredits {
-		// Only the retry/non-terminal path is fenced here. Terminal engine outcomes keep
-		// their own source and credit treatment.
-		in.RequestStatus = domain.RequestCompleted
-		in.RequestOutcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
-		in.Appointment = nil
-		in.NextAttemptAt = nil
-		in.BlockedReason = ""
-		in.CandidateStatus = domain.CandidateExhausted
-	}
 	if in.RequestStatus != "" && !requestTransitionAllowed(req.Status, in.RequestStatus) {
 		return domain.CallRequest{}, fmt.Errorf("postgres: request transition %s -> %s: %w", req.Status, in.RequestStatus, domain.ErrInvalidTransition)
 	}
@@ -895,6 +900,14 @@ func (s *Store) CancelRequestPreDial(ctx context.Context, userID domain.UserID, 
 	if req.Status == domain.RequestCalling {
 		return domain.CallRequest{}, nil, ports.ErrNotEligible
 	}
+	var crediting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM call_attempts
+		WHERE request_id=$1 AND finalization_state='crediting')`, string(id)).Scan(&crediting); err != nil {
+		return domain.CallRequest{}, nil, fmt.Errorf("postgres: crediting attempt check: %w", err)
+	}
+	if crediting {
+		return domain.CallRequest{}, nil, ports.ErrConflict
+	}
 	var reservationID *domain.CreditReservationID
 	rows, err := tx.Query(ctx, `SELECT id, status, credit_reservation_id FROM call_attempts
 		WHERE request_id=$1 AND status IN ('preparing','scheduled','dialing','ringing','in_call') FOR UPDATE`, string(id))
@@ -967,6 +980,14 @@ func (s *Store) MarkCancelRequested(ctx context.Context, userID domain.UserID, i
 	}
 	if req.Status != domain.RequestCalling {
 		return domain.CallRequest{}, ports.ErrNotEligible
+	}
+	var crediting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM call_attempts
+		WHERE request_id=$1 AND finalization_state='crediting')`, string(id)).Scan(&crediting); err != nil {
+		return domain.CallRequest{}, fmt.Errorf("postgres: crediting attempt check: %w", err)
+	}
+	if crediting {
+		return domain.CallRequest{}, ports.ErrConflict
 	}
 	if req.CancelRequestedAt == nil {
 		if _, err := tx.Exec(ctx, `UPDATE call_requests SET cancel_requested_at=$2, updated_at=$2
