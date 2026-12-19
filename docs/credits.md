@@ -11,7 +11,7 @@ credit entitlement.
 
 | Env | Default | Contract |
 |---|---|---|
-| `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled`, `test` or `live`. `test` is development-only; `live` is production-only. Each active mode uses its own key, webhook secret and catalogue binding and never falls back to the other. |
+| `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled`, `test` or `live`. `test` is development-only; `live` is production-only. Each active mode uses its own key, webhook secret and catalogue binding and never falls back to the other; `disabled` refuses leftover live-only pack inputs. |
 | `INSTEADLY_CATALOGUE_MODE` | `shipping` | `shipping`, `payment_test` or `live`. `payment_test` is development-only and requires test pack mode with a test key/webhook/public URL and `calls.enabled=false`. `live` is production-only and requires live pack mode; both overlays are refused in the wrong environment. |
 | `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. `test` requires `sk_test_…`; `live` requires `sk_live_…`. Restricted and wrong-mode keys are rejected by both config and the adapter. |
 | `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET` | empty | Separate test pack webhook secret; required in test mode. |

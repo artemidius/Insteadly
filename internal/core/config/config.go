@@ -974,6 +974,9 @@ func (c Config) validateCallPacks() error {
 	}
 	switch c.CallPacks.Mode {
 	case "disabled":
+		if c.hasLiveOnlyPackInputs() {
+			return fmt.Errorf("config: call_packs.mode=disabled refuses live-only pack settings")
+		}
 		return nil
 	case "test":
 		return c.validateTestCallPacks(environment)

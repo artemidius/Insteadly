@@ -123,6 +123,7 @@ func TestLivePackConfigRejectsInvalidCrossCombinations(t *testing.T) {
 		"unknown invoice choice":       setTestEnv(base, "INSTEADLY_CALL_PACKS_INVOICE_CREATION", "true"),
 		"missing tax display":          withoutEnv(base, "INSTEADLY_CALL_PACKS_TAX_DISPLAY"),
 		"test mode with live inputs":   setTestEnv(setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"), "INSTEADLY_CALL_PACKS_MODE", "test"),
+		"disabled with live inputs":    setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "disabled"),
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

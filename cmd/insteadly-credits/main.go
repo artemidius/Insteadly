@@ -413,27 +413,44 @@ func runRelease(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+type reconcileDependencies struct {
+	loadConfig   func() (config.Config, error)
+	openService  func(config.Config) (*credits.Service, error)
+	buildAdapter func(config.Config) (*paymentsstripe.PackAdapter, error)
+}
+
+func defaultReconcileDependencies() reconcileDependencies {
+	return reconcileDependencies{loadConfig: loadConfig, openService: openService, buildAdapter: buildPackAdapter}
+}
+
 func runReconcile(args []string, stdout, stderr io.Writer) error {
+	return runReconcileWithDependencies(args, stdout, stderr, defaultReconcileDependencies())
+}
+
+func runReconcileWithDependencies(args []string, stdout, stderr io.Writer, deps reconcileDependencies) error {
 	fs := newFlagSet("reconcile", stderr)
 	user := fs.String("user", "", "optional owner user id; empty reconciles all purchases")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := loadConfig()
+	cfg, err := deps.loadConfig()
 	if err != nil {
 		return err
 	}
-	if cfg.CallPacks.Mode != "test" {
-		return errors.New("reconcile requires test pack mode (INSTEADLY_CALL_PACKS_MODE=test)")
+	if !packMode(cfg).CheckoutEnabled() {
+		return errors.New("reconcile requires test or live pack mode (INSTEADLY_CALL_PACKS_MODE=test|live)")
 	}
-	svc, err := openService(cfg)
+	svc, err := deps.openService(cfg)
 	if err != nil {
 		return err
 	}
-	adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
-		SecretKey: cfg.Payments.Stripe.SecretKey, WebhookSecret: cfg.CallPacks.StripeCreditsWebhookSecret,
-		PublicURL: cfg.HTTP.PublicURL,
-	})
+	ctx := context.Background()
+	if svc.Mode == domain.PaymentModeLive {
+		if err := svc.ValidateLiveStore(ctx); err != nil {
+			return err
+		}
+	}
+	adapter, err := deps.buildAdapter(cfg)
 	if err != nil {
 		return err
 	}
@@ -443,7 +460,7 @@ func runReconcile(args []string, stdout, stderr io.Writer) error {
 		id := domain.UserID(strings.TrimSpace(*user))
 		userID = &id
 	}
-	items, err := svc.Reconcile(context.Background(), userID)
+	items, err := svc.Reconcile(ctx, userID)
 	if err != nil {
 		return err
 	}

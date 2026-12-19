@@ -37,11 +37,6 @@ type creditsStage struct {
 	packServer *httptest.Server
 }
 
-func newFakePackStripeForHTTP(t *testing.T) *httptest.Server {
-	t.Helper()
-	return newFakePackStripeForHTTPMode(t, false)
-}
-
 func newFakePackStripeForHTTPMode(t *testing.T, live bool) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex

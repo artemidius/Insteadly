@@ -2,7 +2,7 @@
 
 - **Branch:** `phase7/stripe-live`
 - **Base:** `origin/main` `2a6af35` (includes merged 7A/7B)
-- **Implementation:** `c3f19cc` (PR [#51](https://github.com/artemidius/Insteadly/pull/51))
+- **Implementation:** PR [#51](https://github.com/artemidius/Insteadly/pull/51) (initial commit `c3f19cc` plus review-fix commit on the branch)
 - **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4, §5 and §7 PR1
 - **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
 
@@ -29,6 +29,10 @@ checkout and the stale checkout's B2B billing work were not touched.
 | `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed, including migration 0014 backfill/required-mode/constraint coverage |
 | `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with the 0014 expected migration set |
 | `go test ./internal/adapters/payments/stripe -count=1` | Passed (fake Stripe HTTP servers; synthetic signed webhooks; no real provider traffic) |
+| `go test ./cmd/insteadly-credits -run TestCLIReconcile -count=1` | Passed: test and live reconcile against a fake Stripe server, mode-scoped test reads, live-store guard and no local-store mutation |
+| `CGO_ENABLED=0 GOFLAGS= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --timeout=5m` | Passed: 0 issues |
+| `go test -race -count=1 ./...` (review follow-up) | Passed after the reconcile/mode-gate/lint fixes |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` (review follow-up) | Passed |
 | `cd web && npm run typecheck` | Passed |
 | `cd web && npm test` | Passed: 26 test files, 150 tests |
 | `cd web && npm run build` | Passed |
@@ -56,6 +60,15 @@ Stripe/Firebase/telephony/LLM/email/provider request or production host change w
 | An enabled 7D market with all gates including `payment_tax_ready` | **BLOCKED** — the live catalogue enables no market; live pricing renders no Buy action and live Checkout is unavailable. No market was enabled for this PR. |
 | Production notification delivery (7E) | **BLOCKED** — no email confirmation is promised or sent. |
 | Clean production store, retention/backup decisions (7E/7F) | **BLOCKED** — no production store was used. The live composition refuses to start over any store containing a test purchase. |
+
+## Review follow-up
+
+- `insteadly-credits reconcile` now accepts test or live mode, builds the adapter with
+  `PackConfig.Mode` from the configured mode, uses mode-scoped reads and the live-store
+  guard, remains read-only, and has fake-Stripe tests for both modes.
+- Removed the unused `newFakePackStripeForHTTP` test wrapper that failed golangci-lint.
+- A disabled pack mode now refuses leftover live-only pack inputs, and the public tax
+  display is rendered only with `publicsite.Options.Live` plus an explicit value.
 
 ## Explicit non-actions
 

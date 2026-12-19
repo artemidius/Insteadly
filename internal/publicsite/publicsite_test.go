@@ -1133,6 +1133,15 @@ func TestLivePricingHasNoTestPathAndRendersOnlyApprovedTaxDisplay(t *testing.T) 
 	if strings.Contains(noTaxBody, "Approved synthetic") || strings.Contains(noTaxBody, "Added at checkout") {
 		t.Error("pricing rendered an unapproved tax display")
 	}
+	// The approved display is live-only: a non-live composition carrying the same value
+	// must not turn it into a public tax claim.
+	nonLive := siteForOptions(t, embeddedFS, defaultCfg(), nil, Options{
+		CheckoutEnabled: true, TaxDisplay: "Approved synthetic live tax display for tests",
+	})
+	nonLiveBody := bodyOf(request(t, nonLive, http.MethodGet, "/en/pricing", "example.test"))
+	if strings.Contains(nonLiveBody, "Approved synthetic live tax display") {
+		t.Error("non-live pricing rendered the live tax display")
+	}
 	markets := bodyOf(request(t, site, http.MethodGet, "/en/markets", "example.test"))
 	if strings.Contains(markets, "Test market") {
 		t.Error("live markets page rendered a test-market label")
