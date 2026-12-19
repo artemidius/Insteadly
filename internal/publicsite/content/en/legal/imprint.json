@@ -22,6 +22,10 @@
       "type": "provisional_notice"
     },
     {
+      "type": "paragraph",
+      "text": "Information about the provider of the website and Service, provided under applicable Italian e-commerce and company-information law."
+    },
+    {
       "type": "heading",
       "level": 2,
       "text": "Operator"
@@ -51,7 +55,7 @@
     {
       "type": "heading",
       "level": 2,
-      "text": "Tax code"
+      "text": "Tax code (if different)"
     },
     {
       "type": "paragraph",
@@ -78,7 +82,7 @@
     {
       "type": "heading",
       "level": 2,
-      "text": "Share capital"
+      "text": "Share capital (if applicable)"
     },
     {
       "type": "paragraph",

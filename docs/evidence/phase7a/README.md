@@ -1,7 +1,8 @@
 # Phase 7A — local verification and production-blocked evidence
 
-**Branch:** `phase7/legal-decisions` · **Implementation commit:** `a8df2eb` (base
-`main` `6eb362c`)
+**Branch:** `phase7/legal-decisions` · **Branch base:** `6eb362c` · **origin/main base:**
+`8aeb4f9` · **Branch tip at verification:** `048daa3` · **Implementation commit:**
+`a8df2eb`
 **Date:** 2026-12-19 (Europe/Vienna)
 **Environment:** local development/test only. **No host deployment, production flip,
 live provider, real payment, real call, real account or real patient data was used.**

@@ -135,8 +135,32 @@ func legalIdentityFields(l LegalIdentity) []legalIdentityField {
 	}
 }
 
-var legalIdentityPlaceholderMarkers = []string{
-	"{{", "}}", "[", "]", "to be provided", "to-be-provided", "tbd", "tbc", "todo", "placeholder", "n/a",
+var legalIdentityLiteralMarkers = []string{"{{", "}}", "[", "]"}
+
+// Placeholder words must match as whole words: short markers such as "todo" or
+// "tbd" are substrings of legitimate names and addresses (for example "Todor").
+var legalIdentityPlaceholderPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\bto\s+be\s+provided\b`),
+	regexp.MustCompile(`(?i)\bto-be-provided\b`),
+	regexp.MustCompile(`(?i)\btbd\b`),
+	regexp.MustCompile(`(?i)\btbc\b`),
+	regexp.MustCompile(`(?i)\btodo\b`),
+	regexp.MustCompile(`(?i)\bplaceholder\b`),
+	regexp.MustCompile(`(?i)\bn/a\b`),
+}
+
+func hasLegalIdentityPlaceholder(value string) bool {
+	for _, marker := range legalIdentityLiteralMarkers {
+		if strings.Contains(value, marker) {
+			return true
+		}
+	}
+	for _, pattern := range legalIdentityPlaceholderPatterns {
+		if pattern.MatchString(value) {
+			return true
+		}
+	}
+	return false
 }
 
 // IdentityComplete is the single production legal-identity check: name, address,
@@ -150,12 +174,8 @@ func (l LegalIdentity) IdentityComplete() error {
 			invalid = append(invalid, field.name+" (missing)")
 			continue
 		}
-		lower := strings.ToLower(value)
-		for _, marker := range legalIdentityPlaceholderMarkers {
-			if strings.Contains(lower, marker) {
-				invalid = append(invalid, field.name+" (placeholder)")
-				break
-			}
+		if hasLegalIdentityPlaceholder(value) {
+			invalid = append(invalid, field.name+" (placeholder)")
 		}
 	}
 	if len(invalid) > 0 {

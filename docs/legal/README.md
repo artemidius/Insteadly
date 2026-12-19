@@ -130,8 +130,8 @@ These are not optional polish items.
 ## Publishing checklist
 
 - [ ] Final legal identity and all bracketed fields complete
-- [ ] Counsel approval recorded for privacy, terms, cookie, imprint, subprocessors and both
-  call consents
+- [ ] Counsel approval recorded for privacy, terms, cookie, imprint, subprocessors and all
+  three call consents (call, health-data and transcript)
 - [ ] DPIA, DPO assessment, ROPA and processor DPAs/TIAs complete
 - [ ] Retention schedule approved and the retention worker implemented/tested
 - [ ] Clinic-side call notice/consent live in the call opening; local recording law reviewed

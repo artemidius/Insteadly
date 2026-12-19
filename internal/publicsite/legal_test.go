@@ -327,6 +327,15 @@ func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
 			t.Errorf("imprint missing registration field %q", label)
 		}
 	}
+	for _, needle := range []string{
+		"Information about the provider of the website and Service, provided under applicable Italian e-commerce and company-information law.",
+		"Tax code (if different)",
+		"Share capital (if applicable)",
+	} {
+		if !strings.Contains(imprint, needle) {
+			t.Errorf("imprint missing pack wording %q", needle)
+		}
+	}
 	if got := strings.Count(imprint, "To be supplied by the owner"); got < 7 {
 		t.Errorf("imprint rendered %d draft registration markers, want at least seven", got)
 	}
@@ -402,6 +411,20 @@ func TestLegalIdentityCompleteRequiresEveryFieldAndRejectsPlaceholders(t *testin
 		{"pec", func(l *LegalIdentity) *string { return &l.PEC }},
 		{"legal_representative", func(l *LegalIdentity) *string { return &l.LegalRepresentative }},
 	}
+	t.Run("valid value containing a marker substring", func(t *testing.T) {
+		identity := completeLegalIdentity()
+		identity.LegalRepresentative = "Todor Petrov"
+		if err := identity.IdentityComplete(); err != nil {
+			t.Fatalf("valid legal representative rejected: %v", err)
+		}
+	})
+	t.Run("bare placeholder word", func(t *testing.T) {
+		identity := completeLegalIdentity()
+		identity.LegalRepresentative = "TBD"
+		if err := identity.IdentityComplete(); err == nil || !strings.Contains(err.Error(), "legal_representative (placeholder)") {
+			t.Fatalf("bare placeholder err = %v", err)
+		}
+	})
 	for _, field := range fields {
 		t.Run(field.name+"/missing", func(t *testing.T) {
 			identity := completeLegalIdentity()
