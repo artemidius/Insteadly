@@ -510,34 +510,7 @@ func TestDraftLegalHasNoRawPlaceholders(t *testing.T) {
 }
 
 func TestRTLFixtureRendersButIsNeverIndexable(t *testing.T) {
-	fsys := embeddedMap(t)
-	// Add an unreviewed synthetic RTL locale by copying the English documents.
-	for name, file := range fsys {
-		if !strings.HasPrefix(name, "content/en/") {
-			continue
-		}
-		target := "content/ar/" + strings.TrimPrefix(name, "content/en/")
-		data := file.Data
-		if strings.HasPrefix(name, "content/en/pages/") || strings.HasPrefix(name, "content/en/legal/") {
-			var doc map[string]any
-			if err := json.Unmarshal(data, &doc); err != nil {
-				t.Fatal(err)
-			}
-			doc["locale"] = "ar"
-			encoded, err := json.Marshal(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			data = encoded
-		}
-		fsys[target] = &fstest.MapFile{Data: data}
-	}
-	locales := readMapJSON(t, fsys, "content/locales.json")
-	locales["locales"] = append(locales["locales"].([]any), map[string]any{
-		"code": "ar", "name": "Arabic (test)", "dir": "rtl", "reviewed": false,
-	})
-	writeMapJSON(t, fsys, "content/locales.json", locales)
-
+	fsys := unreviewedRTLFixtureFS(t)
 	site := siteFor(t, fsys, defaultCfg(), nil)
 	rec := request(t, site, http.MethodGet, "/ar/", "example.test")
 	if rec.Code != http.StatusOK {
