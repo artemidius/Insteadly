@@ -111,6 +111,7 @@ test('keyboard purchase and public-pricing navigation path', async ({ page }) =>
   await seed(page)
   await page.goto('/app/credits')
   await expect(page.getByRole('heading', { name: 'Call credits' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Buy' }).first()).toBeVisible()
   await tabUntil(page, 'Buy')
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/__e2e\/fake-stripe\/checkout/)
@@ -120,6 +121,7 @@ test('keyboard purchase and public-pricing navigation path', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
 
   await page.goto('/app/credits')
+  await expect(page.getByRole('link', { name: 'Read the public pricing page' })).toBeVisible()
   await tabUntil(page, 'Read the public pricing page')
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/en\/pricing$/)

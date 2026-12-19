@@ -203,6 +203,7 @@ type PackPaymentInspection struct {
 	AmountTotalMinor    int64
 	Currency            string
 	RefundedAmountMinor int64
+	DisputeID           string
 	DisputeStatus       string
 	InvoiceID           string
 	ReceiptURL          string

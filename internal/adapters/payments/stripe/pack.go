@@ -106,6 +106,12 @@ func (a *PackAdapter) CreatePackCheckout(ctx context.Context, in domain.PackChec
 		PaymentIntentData: &stripe.CheckoutSessionCreatePaymentIntentDataParams{
 			Metadata: metadata,
 		},
+		// Test-mode workaround: this Stripe account enables Managed Payments by default,
+		// which rejects catalogue test Prices without a product tax code. Final tax,
+		// Managed Payments and live setup remain open decisions; no tax code is invented.
+		ManagedPayments: &stripe.CheckoutSessionCreateManagedPaymentsParams{
+			Enabled: stripe.Bool(false),
+		},
 	}
 	params.SetIdempotencyKey("pack-checkout:" + string(in.Purchase.ID))
 	session, err := a.client.V1CheckoutSessions.Create(ctx, params)
@@ -267,6 +273,7 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 	if session.PaymentIntent != nil && strings.TrimSpace(session.PaymentIntent.ID) != "" {
 		paymentIntentID = session.PaymentIntent.ID
 	}
+	chargeDisputed := false
 	if paymentIntentID != "" {
 		// Real API responses return payment_intent (and latest_charge) as IDs unless they
 		// were explicitly expanded, so reconcile by retrieving each object explicitly.
@@ -289,14 +296,44 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 			}
 			out.ReceiptURL = charge.ReceiptURL
 			out.RefundedAmountMinor = charge.AmountRefunded
+			chargeDisputed = charge.Disputed
 		}
-	}
-	if strings.TrimSpace(purchase.StripeDisputeID) != "" {
-		dispute, err := a.client.V1Disputes.Retrieve(ctx, purchase.StripeDisputeID, nil)
-		if err != nil {
-			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve dispute: %w", err)
+		if strings.TrimSpace(purchase.StripeDisputeID) != "" {
+			// A locally recorded dispute id is authoritative for this purchase; fetch it
+			// directly instead of listing and double-counting the same dispute.
+			dispute, err := a.client.V1Disputes.Retrieve(ctx, purchase.StripeDisputeID, nil)
+			if err != nil {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve dispute: %w", err)
+			}
+			out.DisputeID = dispute.ID
+			out.DisputeStatus = string(dispute.Status)
+		} else if chargeDisputed {
+			// A missed charge.dispute.created webhook must not reconcile clean. Discover the
+			// provider dispute from the charge/payment-intent and surface its current state.
+			params := &stripe.DisputeListParams{}
+			if paymentIntentID != "" {
+				params.PaymentIntent = stripe.String(paymentIntentID)
+			} else if chargeID != "" {
+				params.Charge = stripe.String(chargeID)
+			}
+			var latest *stripe.Dispute
+			for dispute, err := range a.client.V1Disputes.List(ctx, params).All(ctx) {
+				if err != nil {
+					return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: list disputes: %w", err)
+				}
+				if dispute != nil && (latest == nil || dispute.Created > latest.Created) {
+					latest = dispute
+				}
+			}
+			if latest != nil {
+				out.DisputeID = latest.ID
+				out.DisputeStatus = string(latest.Status)
+			} else {
+				// The charge is marked disputed but the list returned no dispute; surface
+				// the disputed state so reconciliation does not silently pass.
+				out.DisputeStatus = "disputed"
+			}
 		}
-		out.DisputeStatus = string(dispute.Status)
 	}
 	if session.Invoice != nil {
 		out.InvoiceID = session.Invoice.ID

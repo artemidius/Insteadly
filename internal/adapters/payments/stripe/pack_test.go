@@ -115,14 +115,15 @@ func TestCreatePackCheckoutShapeAndIdempotency(t *testing.T) {
 		t.Errorf("Idempotency-Key = %q", got.header.Get("Idempotency-Key"))
 	}
 	wants := map[string]string{
-		"mode":                    "payment",
-		"line_items[0][price]":    "price_test_pack",
-		"line_items[0][quantity]": "1",
-		"metadata[purchase_id]":   string(purchase.ID),
-		"metadata[offer_id]":      "calls-5",
-		"metadata[offer_version]": "v1",
-		"metadata[market_id]":     "at-vienna",
-		"client_reference_id":     string(purchase.ID),
+		"mode":                      "payment",
+		"line_items[0][price]":      "price_test_pack",
+		"line_items[0][quantity]":   "1",
+		"metadata[purchase_id]":     string(purchase.ID),
+		"metadata[offer_id]":        "calls-5",
+		"metadata[offer_version]":   "v1",
+		"metadata[market_id]":       "at-vienna",
+		"client_reference_id":       string(purchase.ID),
+		"managed_payments[enabled]": "false",
 	}
 	for field, want := range wants {
 		if value := got.form.Get(field); value != want {
@@ -326,6 +327,56 @@ func TestInspectPackPaymentReconcilesNonExpandedRefundReceiptAndDispute(t *testi
 		inspection.DisputeStatus != "under_review" ||
 		inspection.InvoiceID != "in_test_reconcile" {
 		t.Errorf("inspection = %+v", inspection)
+	}
+}
+
+func TestInspectPackPaymentDetectsProviderDisputeWithoutLocalID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/checkout/sessions/cs_test_disputed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "cs_test_disputed", "object": "checkout.session",
+				"payment_status": "paid", "amount_total": 399, "currency": "eur",
+				"payment_intent": "pi_test_disputed",
+			})
+		case "/v1/payment_intents/pi_test_disputed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "pi_test_disputed", "object": "payment_intent",
+				"latest_charge": "ch_test_disputed",
+			})
+		case "/v1/charges/ch_test_disputed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "ch_test_disputed", "object": "charge", "amount": 399,
+				"amount_refunded": 0, "disputed": true,
+				"receipt_url": "https://receipt.stripe.test/ch_test_disputed",
+			})
+		case "/v1/disputes":
+			if r.URL.Query().Get("payment_intent") != "pi_test_disputed" {
+				http.Error(w, `{"error":{"message":"missing payment_intent filter"}}`, http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "list", "has_more": false,
+				"data": []map[string]any{{
+					"id": "dp_test_disputed", "object": "dispute", "amount": 399,
+					"currency": "eur", "status": "needs_response", "created": 1700000000,
+				}},
+			})
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	adapter := newPackAdapterForTest(t, srv.URL)
+	inspection, err := adapter.InspectPackPayment(context.Background(), domain.Purchase{
+		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_disputed",
+	})
+	if err != nil {
+		t.Fatalf("InspectPackPayment: %v", err)
+	}
+	if inspection.DisputeID != "dp_test_disputed" || inspection.DisputeStatus != "needs_response" {
+		t.Errorf("inspection = %+v, want provider dispute surfaced without a local id", inspection)
 	}
 }
 

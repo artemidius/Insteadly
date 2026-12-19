@@ -429,8 +429,11 @@ func reconcileMismatches(p domain.Purchase, in domain.PackPaymentInspection) []s
 	if p.RefundedAmountMinor != in.RefundedAmountMinor {
 		mismatches = append(mismatches, "refunded_amount")
 	}
-	if p.StripeDisputeStatus != "" && in.DisputeStatus != "" && p.StripeDisputeStatus != in.DisputeStatus {
+	if !strings.EqualFold(strings.TrimSpace(p.StripeDisputeStatus), strings.TrimSpace(in.DisputeStatus)) {
 		mismatches = append(mismatches, "dispute_status")
+	}
+	if strings.TrimSpace(in.DisputeID) != "" && p.StripeDisputeID != in.DisputeID {
+		mismatches = append(mismatches, "dispute_id")
 	}
 	if p.StripeReceiptURL != "" && in.ReceiptURL != "" && p.StripeReceiptURL != in.ReceiptURL {
 		mismatches = append(mismatches, "receipt_url")

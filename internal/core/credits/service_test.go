@@ -709,7 +709,7 @@ func TestWebhookSignatureErrorAndReconcileMismatch(t *testing.T) {
 	f.svc.Reconciler = &fakeReconciler{inspection: domain.PackPaymentInspection{
 		SessionID: purchase.StripeCheckoutSessionID, PaymentStatus: "paid",
 		Currency: "USD", AmountTotalMinor: purchase.PriceMinor + 1,
-		RefundedAmountMinor: 0,
+		RefundedAmountMinor: 0, DisputeID: "dp_provider", DisputeStatus: "needs_response",
 	}}
 	items, err := f.svc.Reconcile(ctx, nil)
 	if err != nil {
@@ -718,16 +718,20 @@ func TestWebhookSignatureErrorAndReconcileMismatch(t *testing.T) {
 	if len(items) != 1 || len(items[0].Mismatches) == 0 {
 		t.Fatalf("reconcile = %+v", items)
 	}
-	foundCurrency, foundAmount := false, false
+	foundCurrency, foundAmount, foundDispute, foundDisputeID := false, false, false, false
 	for _, mismatch := range items[0].Mismatches {
 		switch mismatch {
 		case "currency":
 			foundCurrency = true
 		case "amount_total":
 			foundAmount = true
+		case "dispute_status":
+			foundDispute = true
+		case "dispute_id":
+			foundDisputeID = true
 		}
 	}
-	if !foundCurrency || !foundAmount {
+	if !foundCurrency || !foundAmount || !foundDispute || !foundDisputeID {
 		t.Errorf("mismatches = %v", items[0].Mismatches)
 	}
 }

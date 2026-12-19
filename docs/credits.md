@@ -94,8 +94,10 @@ insteadly-credits reconcile [-user <id>]
 `reconcile` requires test pack mode and compares local purchases with Stripe test-mode
 state; it retrieves the Checkout Session, its PaymentIntent, latest Charge and any
 recorded Dispute individually, so real non-expanded Stripe responses populate refunded
-amount/receipt/dispute status rather than relying on expanded fixtures. It never mutates
-credits. There is no HTTP admin surface. A stronger
+amount/receipt/dispute status rather than relying on expanded fixtures. When no local
+dispute id is recorded but the provider Charge is disputed, it lists disputes by
+PaymentIntent/Charge and surfaces the provider state, so a missed dispute webhook cannot
+reconcile clean. It never mutates credits. There is no HTTP admin surface. A stronger
 audited support access design, approval workflow and admin console remain Phase 4.
 
 ## Migration and rollback
@@ -104,6 +106,16 @@ Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it see
 and contains no Price IDs or card data. The applied set is `{1,2,4,5,6}`; version 3 stays
 absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
+
+## Managed Payments and tax test-mode gate
+
+The Stripe test account has Managed Payments enabled by default, which rejects the
+catalogue test Prices because the Products do not have a final product tax code. The
+test-mode `PackAdapter` therefore sets `managed_payments[enabled]=false` when creating a
+test Checkout Session. This is a **test-mode account workaround only**: it is not a tax
+decision, no product tax code is invented, and final tax treatment, Managed Payments/live
+mode, receipts and consumer terms remain open gates. The shipping catalogue keeps
+`tax_treatment=pending_review`; production checkout stays disabled.
 
 ## Test-mode evidence (open gate)
 
