@@ -57,6 +57,10 @@ type Order struct {
 	// PaymentReference is the opaque provider id (Stripe checkout session id) that paid
 	// the order. It is unique per order and is what makes webhook replay durable.
 	PaymentReference *string `json:"payment_reference,omitempty"`
+
+	// Brief is the optional call-request context. It is nil for legacy orders; the
+	// legacy prompt/greeting/outcome path stays unchanged when it is nil.
+	Brief *CallBrief `json:"-"`
 }
 
 // AttemptRecord is one completed dial attempt in the order's durable history. It is
@@ -100,18 +104,23 @@ type RecordingFlags struct {
 
 // Outcome is the structured result stored when an order finishes.
 type Outcome struct {
-	Kind       OutcomeKind `json:"kind"`
-	Detail     string      `json:"detail"`
-	BookedSlot *BookedSlot `json:"booked_slot,omitempty"`
-	CallbackAt *time.Time  `json:"callback_at,omitempty"`
-	FailReason string      `json:"fail_reason,omitempty"`
+	Kind        OutcomeKind `json:"kind"`
+	Detail      string      `json:"detail"`
+	BookedSlot  *BookedSlot `json:"booked_slot,omitempty"`
+	CallbackAt  *time.Time  `json:"callback_at,omitempty"`
+	FailReason  string      `json:"fail_reason,omitempty"`
+	AbortSource AbortSource `json:"abort_source,omitempty"`
 }
 
 // BookedSlot is the appointment the clinic confirmed.
 type BookedSlot struct {
 	DateTime time.Time `json:"date_time"`
-	Doctor   string    `json:"doctor"`
-	Practice string    `json:"practice"`
+	// EndsAt and ConfirmationCode are call-request-path additions. Pointers keep legacy
+	// nil-brief JSON free of zero ends_at / empty confirmation_code fields.
+	EndsAt           *time.Time `json:"ends_at,omitempty"`
+	Doctor           string     `json:"doctor"`
+	Practice         string     `json:"practice"`
+	ConfirmationCode string     `json:"confirmation_code,omitempty"`
 }
 
 var (

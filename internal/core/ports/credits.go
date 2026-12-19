@@ -64,6 +64,7 @@ type CreditTx interface {
 
 	GetReservation(id domain.CreditReservationID) (domain.CreditReservation, error)
 	FindReservationByIdempotencyKey(userID domain.UserID, key string) (domain.CreditReservation, bool, error)
+	ListReservations(userID domain.UserID) ([]domain.CreditReservation, error)
 	InsertReservation(r domain.CreditReservation) error
 	UpdateReservation(r domain.CreditReservation) error
 

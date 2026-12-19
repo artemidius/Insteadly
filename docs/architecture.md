@@ -540,7 +540,7 @@ unique payment-reference index. `orders.user_id` references `users(id)`; pre-C6 
 adds Firebase identity/status columns and checks, `legal_acceptances`,
 `identity_token_uses` and `account_deletion_requests`. Version 3 is reserved outside this
 branch. Stage 3A adds `0005_directory_call_cards.sql` and Stage 3B adds
-`0006_purchases_credits.sql`; the current applied set is `{1,2,4,5,6}` and version 3
+`0006_purchases_credits.sql`; Stage 3B applied `{1,2,4,5,6}`; Stage 4A adds `0007` for the current set `{1,2,4,5,6,7}` and version 3
 remains absent. The migration runner applies versions independently, so a later reviewed
 version 3 applies after 4. The identity stores and tests
 cover UID-only mapping, email conflict, one-time token races and deletion/session
@@ -690,7 +690,7 @@ Stage 3B adds a separate payment path without changing the legacy order path:
 - Storage: migration `0006_purchases_credits.sql` adds purchases, credit lots, the ledger,
   reservations and processed Stripe events; local storage persists the equivalent state
   under the existing data directory for development/e2e. Owner row locks serialize credit
-  writes per user in Postgres. The current applied set is `{1,2,4,5,6}`; version 3 stays
+  writes per user in Postgres. Stage 3B's applied set was `{1,2,4,5,6}`; Stage 4A adds `0007`, so the current set is `{1,2,4,5,6,7}`; version 3 stays
   absent.
 - Composition: `internal/app` always wires the credit service for reads; pack checkout and
   the pack webhook are wired only when `call_packs.mode=test` in development with the
@@ -701,3 +701,45 @@ Stage 3B adds a separate payment path without changing the legacy order path:
 - Test-mode evidence: Products/Prices are bound in the server catalogue; the gated real
   Stripe test purchase/refund run and all external tax/legal/consumer gates remain open.
   See [credits.md](credits.md).
+
+## Call requests, scheduling and appointments (MVP Stage 4A)
+
+Stage 4A adds a separate call-request product flow without changing the legacy Order spine,
+legacy scheduler, payment path or order APIs. `internal/core/calls` owns request states
+(`confirmed`, `needs_credits`, `scheduled`, `calling`, `completed`, `cancelled`), candidate
+snapshots, durable attempts, lease-claiming worker coordination, windows/backoff/limits,
+credit orchestration, recovery, owner cancellation and the durable dialing switch.
+
+- The existing runner/agent engine is reused through a **second composition**: a separate
+  agent and runner are built over a `call_attempts` `ports.OrderStore` adapter. That adapter
+  projects one attempt into the engine DTO, persists only engine state/captured overrides,
+  and never reads or writes the `orders` table. The attempt ID is converted to an
+  `OrderID` only at that boundary.
+- A unique partial index permits one active attempt per request; a unique reservation index
+  permits one outstanding reservation per request and one call ID per reservation. A
+  request lease plus the runner's scheduled→dialing fence prevents duplicate calls. Crash
+  recovery finalizes finished-pending attempts idempotently; an uncertain connected attempt
+  is never auto-retried.
+- Additive engine hooks: `domain.CallBrief` (language profile, timezone/preferences,
+  requester/notes) is nil for legacy orders; `BookedSlot` gains optional end/confirmation
+  fields copied from tool state; `Outcome.AbortSource` plus trusted typed context causes
+  identify consumer/far-end/agent/system/operator/runner-shutdown/kill-switch aborts. The
+  model cannot supply a source. Legacy nil-brief outcomes stay empty/unchanged.
+- Finalization decides the owner-cancel fence under the credit user lock and persists a
+  durable plan (`finalization_state=crediting`) before applying and committing the
+  idempotent ledger action. Only then does it write the request/attempt finalization; a
+  failure at either step leaves a recoverable crediting plan. Owner cancel is refused
+  while the request has a crediting attempt. Terminal outcomes are preserved; only
+  retryable/non-terminal attempts become `completed/aborted/consumer`. See
+  [credits.md](credits.md).
+- `internal/core/calls` uses the Stage 3B credit service as the sole ledger writer. The
+  exact consume/release rule is in [credits.md](credits.md). Appointments are created only
+  from a connected, tool-confirmed `booked` outcome; failed/aborted/callback never create
+  one. Callback is terminal. The operator-only `cmd/insteadly-calls` writes the durable
+  `call_control` switch; no HTTP admin route exists.
+- Migration `0007_call_requests_scheduling.sql` is additive; applied set is
+  `{1,2,4,5,6,7}`, version 3 stays absent. Production composition defaults
+  `calls.enabled=false` and has no shipping call-consent scope, so it fails closed. Tests
+  use fake telephony/loopback fixtures only. Real-phone, G3a/b/c, legal/provider and
+  translation gates remain open; live transcript capture/translation is 4B and is not
+  implemented here.

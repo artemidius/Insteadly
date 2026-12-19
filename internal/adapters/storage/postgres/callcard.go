@@ -18,9 +18,11 @@ var _ ports.CallCardStore = (*Store)(nil)
 
 const callCardColumns = `user_id, card`
 
-const callRequestColumns = `id, card_id, user_id, market_id, target_mode, target_practice_id,
+const callRequestColumns = `id, card_id, user_id, market_id, locale, target_mode, target_practice_id,
 	target_specialty_code, target_max_credit_spend, call_language, excluded_practice_ids,
-	authorization_attested, authorized_at, status, confirmed_at, created_at, updated_at`
+	authorization_attested, authorized_at, status, outcome, next_attempt_at, attempt_count,
+	blocked_reason, completed_at, cancel_requested_at, cancelled_at, cancelled_by,
+	lease_owner, lease_until, confirmed_at, created_at, updated_at`
 
 // CreateCallCard inserts a draft card owned by the card's UserID.
 func (s *Store) CreateCallCard(ctx context.Context, card domain.CallCard) (domain.CallCard, error) {
@@ -213,11 +215,11 @@ func (s *Store) ConfirmCallCard(ctx context.Context, userID domain.UserID, id do
 	request.UserID = userID
 	targetPracticeID, specialty := callTargetPointers(request.Target)
 	if _, err := tx.Exec(ctx, `INSERT INTO call_requests
-		(id, card_id, user_id, market_id, target_mode, target_practice_id, target_specialty_code,
+		(id, card_id, user_id, market_id, locale, target_mode, target_practice_id, target_specialty_code,
 		 target_max_credit_spend, call_language, excluded_practice_ids, authorization_attested,
 		 authorized_at, status, confirmed_at, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true,$11,$12,$13,$14,$15)`,
-		string(request.ID), string(request.CardID), string(userID), request.MarketID,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12,$13,$14,$15,$16)`,
+		string(request.ID), string(request.CardID), string(userID), request.MarketID, card.Locale,
 		string(request.Target.Mode), targetPracticeID, specialty, request.Target.MaxCreditSpend,
 		request.CallLanguage, practiceIDStrings(request.ExcludedPracticeIDs), authorizedAt.UTC(),
 		request.Status, request.ConfirmedAt.UTC(), request.CreatedAt.UTC(), request.UpdatedAt.UTC()); err != nil {
@@ -242,6 +244,7 @@ func (s *Store) ConfirmCallCard(ctx context.Context, userID domain.UserID, id do
 				PracticeID:       snapshot.ID,
 				PracticeSnapshot: snapshot,
 				Status:           "selected",
+				Position:         1,
 				CreatedAt:        now.UTC(),
 			}
 		}
@@ -250,10 +253,13 @@ func (s *Store) ConfirmCallCard(ctx context.Context, userID domain.UserID, id do
 			return domain.CallRequest{}, domain.CallCard{}, fmt.Errorf("postgres: encode practice snapshot: %w", err)
 		}
 		candidate.RequestID = request.ID
+		if candidate.Position == 0 {
+			candidate.Position = 1
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO call_request_candidates
-			(id, request_id, practice_id, practice_snapshot, status, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6)`,
-			candidate.ID, string(request.ID), string(candidate.PracticeID), snapshotJSON, candidate.Status, candidate.CreatedAt.UTC()); err != nil {
+			(id, request_id, practice_id, practice_snapshot, status, position, attempt_count, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			candidate.ID, string(request.ID), string(candidate.PracticeID), snapshotJSON, candidate.Status, candidate.Position, candidate.AttemptCount, candidate.CreatedAt.UTC()); err != nil {
 			return domain.CallRequest{}, domain.CallCard{}, fmt.Errorf("postgres: insert candidate: %w", err)
 		}
 		request.Candidates = []domain.CallRequestCandidate{candidate}
@@ -366,15 +372,19 @@ func scanCallCard(row rowScanner) (domain.CallCard, error) {
 
 func scanCallRequest(row rowScanner) (domain.CallRequest, error) {
 	var req domain.CallRequest
-	var id, cardID, userID, marketID, mode, status, language string
+	var id, cardID, userID, marketID, locale, mode, status, language string
 	var practiceID, specialty *string
-	var maxSpend int32
+	var maxSpend, attemptCount int32
 	var excluded []string
 	var authorized bool
 	var authorizedAt, confirmedAt, createdAt, updatedAt time.Time
-	if err := row.Scan(&id, &cardID, &userID, &marketID, &mode, &practiceID, &specialty,
-		&maxSpend, &language, &excluded, &authorized, &authorizedAt, &status,
-		&confirmedAt, &createdAt, &updatedAt); err != nil {
+	var outcome []byte
+	var nextAttempt, completedAt, cancelRequestedAt, cancelledAt, leaseUntil *time.Time
+	var blockedReason, cancelledBy, leaseOwner string
+	if err := row.Scan(&id, &cardID, &userID, &marketID, &locale, &mode, &practiceID, &specialty,
+		&maxSpend, &language, &excluded, &authorized, &authorizedAt, &status, &outcome,
+		&nextAttempt, &attemptCount, &blockedReason, &completedAt, &cancelRequestedAt,
+		&cancelledAt, &cancelledBy, &leaseOwner, &leaseUntil, &confirmedAt, &createdAt, &updatedAt); err != nil {
 		return domain.CallRequest{}, err
 	}
 	req = domain.CallRequest{
@@ -382,6 +392,7 @@ func scanCallRequest(row rowScanner) (domain.CallRequest, error) {
 		UserID:   domain.UserID(userID),
 		CardID:   domain.CallCardID(cardID),
 		MarketID: marketID,
+		Locale:   locale,
 		Target: domain.CallCardTarget{
 			Mode:           domain.TargetMode(mode),
 			PracticeID:     practiceIDValue(practiceID),
@@ -391,9 +402,25 @@ func scanCallRequest(row rowScanner) (domain.CallRequest, error) {
 		CallLanguage:        language,
 		ExcludedPracticeIDs: practiceIDs(excluded),
 		Status:              status,
+		NextAttemptAt:       nextAttempt,
+		Attempts:            int(attemptCount),
+		BlockedReason:       blockedReason,
 		ConfirmedAt:         confirmedAt,
+		CompletedAt:         completedAt,
+		CancelRequestedAt:   cancelRequestedAt,
+		CancelledAt:         cancelledAt,
+		CancelledBy:         cancelledBy,
 		CreatedAt:           createdAt,
 		UpdatedAt:           updatedAt,
+		LeaseOwner:          leaseOwner,
+		LeaseUntil:          leaseUntil,
+	}
+	if len(outcome) > 0 {
+		var out domain.Outcome
+		if err := json.Unmarshal(outcome, &out); err != nil {
+			return domain.CallRequest{}, fmt.Errorf("decode call request outcome: %w", err)
+		}
+		req.Outcome = &out
 	}
 	_ = authorized
 	_ = authorizedAt
@@ -401,8 +428,8 @@ func scanCallRequest(row rowScanner) (domain.CallRequest, error) {
 }
 
 func (s *Store) loadRequestExtras(ctx context.Context, req *domain.CallRequest) error {
-	rows, err := s.pool.Query(ctx, `SELECT id, practice_id, practice_snapshot, status, created_at
-		FROM call_request_candidates WHERE request_id = $1 ORDER BY created_at, id`, string(req.ID))
+	rows, err := s.pool.Query(ctx, `SELECT id, practice_id, practice_snapshot, status, position, attempt_count, created_at
+		FROM call_request_candidates WHERE request_id = $1 ORDER BY position, id`, string(req.ID))
 	if err != nil {
 		return fmt.Errorf("postgres: load candidates: %w", err)
 	}
@@ -411,8 +438,9 @@ func (s *Store) loadRequestExtras(ctx context.Context, req *domain.CallRequest) 
 		var c domain.CallRequestCandidate
 		var id, practiceID, status string
 		var snapshot []byte
+		var position, attemptCount int32
 		var createdAt time.Time
-		if err := rows.Scan(&id, &practiceID, &snapshot, &status, &createdAt); err != nil {
+		if err := rows.Scan(&id, &practiceID, &snapshot, &status, &position, &attemptCount, &createdAt); err != nil {
 			return fmt.Errorf("postgres: scan candidate: %w", err)
 		}
 		if err := json.Unmarshal(snapshot, &c.PracticeSnapshot); err != nil {
@@ -422,6 +450,8 @@ func (s *Store) loadRequestExtras(ctx context.Context, req *domain.CallRequest) 
 		c.RequestID = req.ID
 		c.PracticeID = domain.PracticeID(practiceID)
 		c.Status = status
+		c.Position = int(position)
+		c.AttemptCount = int(attemptCount)
 		c.CreatedAt = createdAt
 		req.Candidates = append(req.Candidates, c)
 	}
@@ -467,8 +497,8 @@ func (s *Store) getCallRequestByCardTx(ctx context.Context, tx pgx.Tx, userID do
 }
 
 func (s *Store) loadRequestExtrasTx(ctx context.Context, tx pgx.Tx, req *domain.CallRequest) error {
-	rows, err := tx.Query(ctx, `SELECT id, practice_id, practice_snapshot, status, created_at
-		FROM call_request_candidates WHERE request_id = $1 ORDER BY created_at, id`, string(req.ID))
+	rows, err := tx.Query(ctx, `SELECT id, practice_id, practice_snapshot, status, position, attempt_count, created_at
+		FROM call_request_candidates WHERE request_id = $1 ORDER BY position, id`, string(req.ID))
 	if err != nil {
 		return fmt.Errorf("postgres: load candidates: %w", err)
 	}
@@ -476,8 +506,9 @@ func (s *Store) loadRequestExtrasTx(ctx context.Context, tx pgx.Tx, req *domain.
 		var c domain.CallRequestCandidate
 		var id, practiceID, status string
 		var snapshot []byte
+		var position, attemptCount int32
 		var createdAt time.Time
-		if err := rows.Scan(&id, &practiceID, &snapshot, &status, &createdAt); err != nil {
+		if err := rows.Scan(&id, &practiceID, &snapshot, &status, &position, &attemptCount, &createdAt); err != nil {
 			rows.Close()
 			return fmt.Errorf("postgres: scan candidate: %w", err)
 		}
@@ -489,6 +520,8 @@ func (s *Store) loadRequestExtrasTx(ctx context.Context, tx pgx.Tx, req *domain.
 		c.RequestID = req.ID
 		c.PracticeID = domain.PracticeID(practiceID)
 		c.Status = status
+		c.Position = int(position)
+		c.AttemptCount = int(attemptCount)
 		c.CreatedAt = createdAt
 		req.Candidates = append(req.Candidates, c)
 	}
@@ -607,6 +640,9 @@ func providedCandidate(request domain.CallRequest, practiceID domain.PracticeID,
 	}
 	if candidate.CreatedAt.IsZero() {
 		candidate.CreatedAt = now.UTC()
+	}
+	if candidate.Position == 0 {
+		candidate.Position = 1
 	}
 	return candidate, true
 }

@@ -328,22 +328,72 @@ export interface CallRequestCandidate {
   practice_id: string
   practice_snapshot: Practice
   status: string
+  position?: number
+  attempt_count?: number
   created_at: string
+}
+
+export interface CallRequestOutcome {
+  kind: 'booked' | 'callback_needed' | 'failed' | 'aborted' | string
+  fail_reason?: string
+  callback_at?: string | null
+  abort_source?: string
+}
+
+export interface CallAttemptSummary {
+  id: string
+  candidate_id: string
+  practice_id: string
+  number: number
+  status: string
+  outcome?: CallRequestOutcome | null
+  connected: boolean
+  started_at?: string | null
+  finished_at?: string | null
+  dial_practice: Practice
+}
+
+export interface Appointment {
+  id: string
+  request_id: string
+  candidate_id?: string | null
+  practice_id: string
+  practice_name?: string
+  doctor_name?: string
+  starts_at: string
+  ends_at: string
+  timezone: string
+  confirmation_reference?: string
+  source_call_id?: string | null
+  status: string
+  created_at: string
+  updated_at: string
 }
 
 export interface CallRequest {
   id: string
   card_id: string
   market_id: string
+  locale?: string
   target: CallCardTarget
   call_language: string
   excluded_practice_ids?: string[]
   status: string
+  outcome?: CallRequestOutcome | null
+  next_attempt_at?: string | null
+  attempt_count?: number
+  blocked_reason?: string
   confirmed_at: string
+  completed_at?: string | null
+  cancel_requested_at?: string | null
+  cancelled_at?: string | null
+  cancelled_by?: string
   created_at: string
   updated_at: string
   candidates?: CallRequestCandidate[]
   consents?: LegalAcceptance[]
+  calls?: CallAttemptSummary[]
+  appointment?: Appointment | null
 }
 
 export interface CallCardConfirmInput {

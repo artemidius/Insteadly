@@ -17,6 +17,9 @@ func TestDecodeFinishCallBooked(t *testing.T) {
 	if out.Kind != domain.OutcomeBooked || out.BookedSlot == nil || out.BookedSlot.Doctor != "Dr. Muster" {
 		t.Errorf("outcome = %+v", out)
 	}
+	if out.BookedSlot.EndsAt != nil || out.BookedSlot.ConfirmationCode != "" || out.AbortSource != "" {
+		t.Errorf("model supplied trusted fields: %+v", out)
+	}
 	if out.CallbackAt != nil || out.FailReason != "" {
 		t.Errorf("booked must not set callback/fail: %+v", out)
 	}
@@ -61,6 +64,9 @@ func TestDecodeFinishCallRejects(t *testing.T) {
 		"blank detail":          `{"kind":"aborted","detail":" "}`,
 		"unknown kind":          `{"kind":"nope","detail":"d"}`,
 		"unknown field":         `{"kind":"aborted","detail":"d","bogus":1}`,
+		"model abort source":    `{"kind":"aborted","detail":"d","abort_source":"consumer"}`,
+		"booked model ends_at":  `{"kind":"booked","detail":"d","booked_slot":{"date_time":"2026-11-20T09:00:00Z","ends_at":"2026-11-20T09:30:00Z"}}`,
+		"booked model code":     `{"kind":"booked","detail":"d","booked_slot":{"date_time":"2026-11-20T09:00:00Z","confirmation_code":"MODEL"}}`,
 		"booked missing slot":   `{"kind":"booked","detail":"d"}`,
 		"booked extra callback": `{"kind":"booked","detail":"d","booked_slot":{"date_time":"2026-11-20T09:00:00Z"},"callback_at":"2026-11-20T09:00:00Z"}`,
 		"booked extra fail":     `{"kind":"booked","detail":"d","booked_slot":{"date_time":"2026-11-20T09:00:00Z"},"fail_reason":"x"}`,

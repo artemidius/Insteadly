@@ -109,6 +109,7 @@ type segmentPlayer struct {
 	pb      *playbackState
 	control *controlRouter
 	gen     uint64
+	voice   string
 
 	mu          sync.Mutex
 	confirmed   []string
@@ -117,7 +118,7 @@ type segmentPlayer struct {
 }
 
 func newSegmentPlayer(a *Agent, call AudioSession, pb *playbackState, control *controlRouter) *segmentPlayer {
-	return &segmentPlayer{agent: a, call: call, pb: pb, control: control, gen: pb.generation()}
+	return &segmentPlayer{agent: a, call: call, pb: pb, control: control, gen: pb.generation(), voice: pb.voice}
 }
 
 // play speaks exactly one bounded segment and returns only after its playback mark was
@@ -132,7 +133,7 @@ func (p *segmentPlayer) play(ctx context.Context, text, marker string) error {
 	if !utf8.ValidString(text) {
 		return fmt.Errorf("agent: assistant segment is not valid UTF-8")
 	}
-	stream, err := p.agent.cfg.TTS.Speak(ctx, ports.SpeakOptions{})
+	stream, err := p.agent.cfg.TTS.Speak(ctx, ports.SpeakOptions{Voice: p.voice})
 	if err != nil {
 		return fmt.Errorf("tts open: %w", err)
 	}

@@ -46,6 +46,30 @@ type Store struct {
 
 	// creditsMu guards the Stage 3B credit JSON state file.
 	creditsMu sync.RWMutex
+
+	// clock is an optional test/fixture clock for the Stage 4A call state. A nil clock
+	// uses the wall clock; production/local development never sets it.
+	clockMu sync.RWMutex
+	clock   func() time.Time
+}
+
+// SetClock installs an optional clock used by the local call-request state. It exists so
+// the test-only browser fixture and deterministic tests can share one clock with the
+// calls scheduler. Production uses the wall clock.
+func (s *Store) SetClock(now func() time.Time) {
+	s.clockMu.Lock()
+	s.clock = now
+	s.clockMu.Unlock()
+}
+
+func (s *Store) now() time.Time {
+	s.clockMu.RLock()
+	fn := s.clock
+	s.clockMu.RUnlock()
+	if fn != nil {
+		return fn().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // lease is one in-memory scheduler claim held by owner until until.

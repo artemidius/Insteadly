@@ -317,3 +317,27 @@ The no-phone harness reads its unprefixed gates directly and never reads `.env` 
 configuration. The phone harness calls `config.Load` (possibly reading `.env`) only after
 every gate passes. Both compile and SKIP without gates. **No live test was run by the C4
 implementation session; the conductor runs the no-phone gate.**
+
+## Stage 4A brief, language profile and trusted abort source
+
+Call requests reuse the same engine with additive, nil-by-default context:
+
+- `domain.Order.Brief *CallBrief` (never JSON) carries the confirmed card's call/UI
+  language, certified profile (`de` pack, STT language and optional TTS voice), practice and
+  market timezones, weekly preferred days/time windows, exclusions, notes and requester.
+  Legacy orders have a nil brief and byte-identical German prompt/greeting/outcome behavior.
+  The STT language/TTS voice come from the profile; the only pack shipped in 4A is the
+  extracted existing German pack in `internal/core/agent/langpack/de.json` (prompt,
+  greeting and bounded recovery text). An unconfigured/uncertified call language is not
+  dialed. The scheduler persists the selected pack/STT/voice and the market timezone on
+  the attempt at scheduling; the attempt→engine projection uses those persisted values,
+  with the practice opening-hours timezone kept separate from the market timezone.
+- Weekly card preferences are appointment preferences and call-contact windows; booking
+  tools reject proposals outside the preferred days/windows. `confirm_booking` canonicalizes
+  `EndsAt` and `ConfirmationCode` from the confirmed tool slot, and `booked` validation
+  copies them only from that tool-confirmed state. No doctor/time/code is invented.
+- The agent labels an explicit dialogue `aborted` outcome with `AbortSource=agent` only on
+  the call-request path. The runner maps trusted caller context causes
+  (`consumer`/`operator`/`runner_shutdown`/`kill_switch`), its own shutdown and the
+  provider `EndAborted` fallback, and never accepts a source from model text. Legacy
+  nil-brief outcomes remain empty/unchanged. Transcript capture is absent in 4A.

@@ -16,6 +16,7 @@ import (
 	directoryfixture "github.com/artemidius/insteadly/internal/adapters/directory/fixture"
 	intakefake "github.com/artemidius/insteadly/internal/adapters/intake/fake"
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
+	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/app"
 	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/config"
@@ -33,6 +34,7 @@ type stage3A struct {
 	}
 	legal *legalfake.Source
 	cfg   config.Config
+	store *local.Store
 }
 
 func newStage3A(t *testing.T, logWriter io.Writer) *stage3A {
@@ -70,7 +72,7 @@ func newStage3A(t *testing.T, logWriter io.Writer) *stage3A {
 	}
 	ts := httptest.NewServer(New(cfg, a, "test-version").Handler)
 	t.Cleanup(ts.Close)
-	return &stage3A{ts: ts, app: a, provider: provider, legal: legal, cfg: cfg}
+	return &stage3A{ts: ts, app: a, provider: provider, legal: legal, cfg: cfg, store: store}
 }
 
 func signInStage3A(t *testing.T, h *stage3A, uid, email, phone string) *http.Cookie {

@@ -88,6 +88,9 @@ const (
 // sttLanguage is the fixed core streaming language; it is not an env surface.
 const sttLanguage = "de-AT"
 
+// defaultSttLanguage is the legacy provider-default language used when no brief is set.
+const defaultSttLanguage = sttLanguage
+
 // ivrDeadEndOutcome returns the direct structured outcome for an unrecoverable menu. The
 // runner still owns hangup and persistence.
 func ivrDeadEndOutcome() domain.Outcome {

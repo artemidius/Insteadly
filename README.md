@@ -34,6 +34,18 @@ the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
 [docs/deepseek.md](docs/deepseek.md)). The original Mistral C2 stack is retired; its adapters
 and protocol doc were removed and remain in git history.
 
+**MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
+appointments) is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`.** It reuses the existing runner/agent
+through a second composition over durable `call_attempts`, adds migration
+`0007_call_requests_scheduling.sql` (applied set `{1,2,4,5,6,7}`; version 3 stays absent),
+credit reserve-before-call plus exact connected-call consume/release, owner cancellation,
+kill-switch control, appointment creation only from a tool-confirmed booking, and owner
+request/appointment APIs with noindex SPA UI. Normal tests remain fake/loopback-only; the
+real-phone, G3a/b/c, legal/provider, real-translation and consumer/tax/credit-term gates
+remain open. Live translated transcript, translation worker/adapters, transcript storage/
+SSE/UI, migration `0008`, notifications and retention jobs are **not** implemented (4B/Stage
+5).
+
 C4's conversation engine is proven credential-free against loopback fake Giggy speech and
 DeepSeek chat servers plus scripted fake telephony, and the full C4 unit/race suite is green,
 plus the historical real-Mistral no-phone live gate (barge-in with clear, deterministic IVR,
@@ -71,7 +83,7 @@ out of scope: River/durable outbox, CSRF/reset/email-verify/rate limiting, a Pos
 store, and the Q5 deployment target. See [docs/architecture.md](docs/architecture.md),
 [docs/recording.md](docs/recording.md), and [docs/notifications.md](docs/notifications.md).
 
-**MVP Phase 1 Stage 1 (Phase 1A)** is implemented on `feat/mvp-phase1`: a server-rendered
+**MVP Phase 1 Stage 1 (Phase 1A)** is merged as [PR #28](https://github.com/artemidius/Insteadly/pull/28) (`46c23a4`): a server-rendered
 public site in the Go binary at `/en/...`, reviewed English page set with the review +
 release-allowlist indexability gate, i18n/RTL infrastructure, review-gated legal drafts,
 consent UI and an off-by-default public analytics facade, SEO artifacts, and a
@@ -83,7 +95,7 @@ Help/About, GA4 property and privacy review, Search Console/Bing verification, c
 origin/domain/DNS/deployment, Firebase/Apple, Stripe test mode, directory data and the
 real-phone gate remain open. No live provider/credential was used.
 
-**MVP Phase 1 Stage 2 (Phase 1B)** adds Firebase Web/Admin identity, server-side ID-token
+**MVP Phase 1 Stage 2 (Phase 1B)** is merged as [PR #29](https://github.com/artemidius/Insteadly/pull/29) (`36288b6`). It adds Firebase Web/Admin identity, server-side ID-token
 verification and opaque-session exchange, server-owned phone verification and sync, account/
 legal acceptance/logout/deletion request, reviewed-legal fail-closed guards, migration
 `0004_firebase_identity` and the minimal SPA router/i18n/RTL/auth/account surfaces. The
@@ -92,7 +104,7 @@ provider/Apple/reCAPTCHA/legal/deployment gates remain open; this stage is not a
 launch. See [docs/identity.md](docs/identity.md) and
 [docs/plans/mvp-phase2.md](docs/plans/mvp-phase2.md).
 
-**MVP Phase 2 Stage 3A** (in review, [PR #30](https://github.com/artemidius/Insteadly/pull/30), on `feat/mvp-phase3a`) adds the reviewed-directory
+**MVP Phase 2 Stage 3A** is merged as [PR #30](https://github.com/artemidius/Insteadly/pull/30) (`3661e64`). It adds the reviewed-directory
 domain/store/import/search, a clearly synthetic test-only directory fixture, the call-card
 draft/validation/assistant-proposal/explicit-consent/phone-gated confirmation flow, the
 confirmed call-request and candidate snapshot seam, and the appointment schema/domain seam.
@@ -106,21 +118,22 @@ scheduler/appointment-creation behavior is included. All G1/G2/D6/phone/Firebase
 deployment gates remain open. See
 [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
 
-**MVP Phase 2 Stage 3B** (in review/open, [PR #31](https://github.com/artemidius/Insteadly/pull/31), `feat/mvp-phase3b`) adds the separate test-mode
+**MVP Phase 2 Stage 3B** is merged as [PR #31](https://github.com/artemidius/Insteadly/pull/31) (`920f51c`). It adds the separate test-mode
 call-pack payment path: server-catalogue test Price bindings, idempotent one-time Checkout,
 a signed separate pack webhook, purchases with exactly one expiring per-purchase credit
 lot, an append-only grant/reserve/consume/release/expire/refund/adjustment ledger,
 market-scoped reservations with earliest-expiring-first and reservation-before-expiry
 rules, derived owner balances/ledger/purchase APIs, the `/app/credits` purchase UI, the
 public pricing CTA and the operator-only `cmd/insteadly-credits` CLI/reconciliation report.
-Migration `0006_purchases_credits` is additive; the applied set is `{1,2,4,5,6}` and
+Migration `0006_purchases_credits` is additive; Stage 3B's applied set was `{1,2,4,5,6}` and
 version 3 remains absent. Production pack checkout stays disabled because the shipping
 market is disabled and tax treatment is still `pending_review`; normal tests use an
 in-repo fake Stripe server. No calls/scheduler/appointments/subscriptions/live payments
-are added and the legacy `Order.MarkPaid` path is untouched. **This stage does not close
-G4, tax/consumer/refund terms, legal/consumer wording, production auth, G1/G2 or the real
-phone gate; the gated real Stripe test-mode purchase/refund evidence is unrun.** See
-[docs/credits.md](docs/credits.md).
+are added and the legacy `Order.MarkPaid` path is untouched. **The gated real Stripe
+test-mode purchase and full refund were run after merge (purchase
+`0ab421796077c18fc68ac867fea36a58`, refund `re_1UoCO6V05U9fZyxlIWZEKi5l`); dispute
+evidence is unrun. G4, tax/consumer/refund terms, legal/consumer wording, production auth,
+G1/G2 and the real phone gate remain open.** See [docs/credits.md](docs/credits.md).
 
 Design of record: [DESIGN.md](DESIGN.md). Chunk plans live in [`plans/`](plans/).
 

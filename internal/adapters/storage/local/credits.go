@@ -464,6 +464,16 @@ func (t *localCreditTx) FindReservationByIdempotencyKey(userID domain.UserID, ke
 	return domain.CreditReservation{}, false, nil
 }
 
+func (t *localCreditTx) ListReservations(userID domain.UserID) ([]domain.CreditReservation, error) {
+	out := make([]domain.CreditReservation, 0)
+	for _, r := range t.state.Reservations {
+		if r.UserID == userID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func (t *localCreditTx) InsertReservation(r domain.CreditReservation) error {
 	if _, ok := t.state.Reservations[r.ID]; ok {
 		return fmt.Errorf("local credits: reservation %s: %w", r.ID, ports.ErrConflict)

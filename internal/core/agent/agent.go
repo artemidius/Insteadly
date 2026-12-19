@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/artemidius/insteadly/internal/core/agent/langpack"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -232,6 +233,14 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 	if err := ctx.Err(); err != nil {
 		return domain.Outcome{}, err
 	}
+	if order.Brief != nil {
+		if order.Brief.LanguagePack == "" {
+			return domain.Outcome{}, errors.New("agent: call language pack is required")
+		}
+		if _, ok := langpack.Get(order.Brief.LanguagePack); !ok {
+			return domain.Outcome{}, fmt.Errorf("agent: unknown call language pack %q", order.Brief.LanguagePack)
+		}
+	}
 
 	callCtx, cancelCall := context.WithTimeout(ctx, a.cfg.MaxCallDuration)
 	defer cancelCall()
@@ -285,6 +294,11 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 		control: ctrl,
 		pb:      &playbackState{},
 	}
+	if order.Brief != nil {
+		if strings.TrimSpace(order.Brief.TTSVoice) != "" {
+			st.pb.voice = strings.TrimSpace(order.Brief.TTSVoice)
+		}
+	}
 	st.tools = a.newToolExecutor(order, st.now)
 
 	hints := make([]string, 0, 1)
@@ -292,6 +306,9 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 		hints = append(hints, name)
 	}
 	l := newListener(a, call, hints)
+	if order.Brief != nil && strings.TrimSpace(order.Brief.STTLanguage) != "" {
+		l.language = strings.TrimSpace(order.Brief.STTLanguage)
+	}
 	l.start()
 	// Each cleanup phase gets a FRESH bounded budget at exit. A context created at Run
 	// entry would already be expired after a call longer than CleanupTimeout, letting the
@@ -404,6 +421,7 @@ func (a *Agent) conversationLoop(ctx context.Context, call AudioSession, l *list
 				"fail_reason", step.outcome.FailReason,
 				"user_turns", st.userTurns,
 			)
+			a.labelAborted(st.order, step.outcome)
 			return *step.outcome, nil
 		case step.hold:
 			if outcome, err := a.holdLoop(ctx, call, l, st); err != nil || outcome != nil {
@@ -431,7 +449,7 @@ func (a *Agent) handleUtterance(ctx context.Context, call AudioSession, l *liste
 		if st.emptyUtterances > 1 {
 			return utteranceStep{}, a.mapError(false, errEmptyTranscript)
 		}
-		res := a.speakFixedInterruptible(ctx, call, l, st, []string{pleaseRepeatPrompt})
+		res := a.speakFixedInterruptible(ctx, call, l, st, []string{languagePack(st.order).PleaseRepeat})
 		if res.err != nil {
 			return utteranceStep{}, res.err
 		}
@@ -557,6 +575,7 @@ func (a *Agent) driveTurn(ctx context.Context, call AudioSession, l *listener,
 				source = next
 				continue
 			}
+			a.labelAborted(st.order, result.Outcome)
 			return utteranceStep{outcome: result.Outcome}, nil
 		}
 
@@ -605,7 +624,7 @@ func (a *Agent) recoverSource(ctx context.Context, session ports.DialogueSession
 	}
 	a.log.Info("agent: outcome recovery", "reason", reason.code(), "used", st.recoveries.used)
 	return func(turnCtx context.Context) (ports.AssistantTurn, error) {
-		return a.recoverOutcome(turnCtx, session, reason)
+		return a.recoverOutcome(turnCtx, session, reason, languagePack(st.order))
 	}, nil
 }
 
@@ -943,6 +962,17 @@ func resetIVRTimer(t **time.Timer, st *callState, cfg Config) <-chan time.Time {
 		resetTimer(*t, d)
 	}
 	return (*t).C
+}
+
+// labelAborted records the trusted agent actor for a call-request outcome. Legacy
+// nil-brief outcomes stay empty and unchanged; the model cannot supply this field.
+func (a *Agent) labelAborted(order domain.Order, out *domain.Outcome) {
+	if out == nil || order.Brief == nil || out.Kind != domain.OutcomeAborted {
+		return
+	}
+	if out.AbortSource == "" {
+		out.AbortSource = domain.AbortAgent
+	}
 }
 
 func outcomeValue(out *domain.Outcome) domain.Outcome {

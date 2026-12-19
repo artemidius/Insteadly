@@ -169,9 +169,10 @@ func (w *utteranceWorker) report(r workerResult) {
 // per-utterance STT workers. It publishes only conversation observations to the agent:
 // final transcripts, barge/hold signals, and operational errors.
 type listener struct {
-	agent *Agent
-	call  AudioSession
-	hints []string
+	agent    *Agent
+	call     AudioSession
+	language string
+	hints    []string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -209,6 +210,7 @@ func newListener(a *Agent, call AudioSession, hints []string) *listener {
 	return &listener{
 		agent:       a,
 		call:        call,
+		language:    defaultSttLanguage,
 		hints:       hints,
 		ctx:         ctx,
 		cancel:      cancel,
@@ -520,7 +522,7 @@ func (l *listener) startWorker(preRoll [][]byte) error {
 	if l.liveWorkers >= maxLiveWorkers {
 		return errUtteranceOverflow
 	}
-	w := newUtteranceWorker(l.agent.cfg.STT, sttLanguage, l.hints, l.agent.cfg.CleanupTimeout, l.workerDone)
+	w := newUtteranceWorker(l.agent.cfg.STT, l.language, l.hints, l.agent.cfg.CleanupTimeout, l.workerDone)
 	l.liveWorkers++
 	l.active = w
 	for _, frame := range preRoll {

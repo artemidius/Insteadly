@@ -98,15 +98,26 @@ type CallRequest struct {
 	UserID              UserID                 `json:"-"`
 	CardID              CallCardID             `json:"card_id"`
 	MarketID            string                 `json:"market_id"`
+	Locale              string                 `json:"locale"`
 	Target              CallCardTarget         `json:"target"`
 	CallLanguage        string                 `json:"call_language"`
 	ExcludedPracticeIDs []PracticeID           `json:"excluded_practice_ids,omitempty"`
 	Status              string                 `json:"status"`
+	Outcome             *Outcome               `json:"outcome,omitempty"`
+	NextAttemptAt       *time.Time             `json:"next_attempt_at,omitempty"`
+	Attempts            int                    `json:"attempt_count"`
+	BlockedReason       string                 `json:"blocked_reason,omitempty"`
 	ConfirmedAt         time.Time              `json:"confirmed_at"`
+	CompletedAt         *time.Time             `json:"completed_at,omitempty"`
+	CancelRequestedAt   *time.Time             `json:"cancel_requested_at,omitempty"`
+	CancelledAt         *time.Time             `json:"cancelled_at,omitempty"`
+	CancelledBy         string                 `json:"cancelled_by,omitempty"`
 	CreatedAt           time.Time              `json:"created_at"`
 	UpdatedAt           time.Time              `json:"updated_at"`
 	Candidates          []CallRequestCandidate `json:"candidates,omitempty"`
 	Consents            []LegalAcceptance      `json:"consents,omitempty"`
+	LeaseOwner          string                 `json:"lease_owner,omitempty"`
+	LeaseUntil          *time.Time             `json:"lease_until,omitempty"`
 }
 
 // CallRequestCandidate is an immutable practice snapshot selected at confirmation. Only
@@ -117,6 +128,8 @@ type CallRequestCandidate struct {
 	PracticeID       PracticeID    `json:"practice_id"`
 	PracticeSnapshot Practice      `json:"practice_snapshot"`
 	Status           string        `json:"status"`
+	Position         int           `json:"position"`
+	AttemptCount     int           `json:"attempt_count"`
 	CreatedAt        time.Time     `json:"created_at"`
 }
 
@@ -124,10 +137,13 @@ type CallRequestCandidate struct {
 // one; Phase 3 owns creation from tool-confirmed call outcomes.
 type Appointment struct {
 	ID                    AppointmentID `json:"id"`
-	UserID                UserID        `json:"-"`
+	UserID                UserID        `json:"user_id,omitempty"`
 	RequestID             CallRequestID `json:"request_id"`
+	CandidateID           *string       `json:"candidate_id,omitempty"`
 	PracticeID            PracticeID    `json:"practice_id"`
 	DoctorID              *DoctorID     `json:"doctor_id,omitempty"`
+	DoctorName            string        `json:"doctor_name,omitempty"`
+	PracticeName          string        `json:"practice_name,omitempty"`
 	StartsAt              time.Time     `json:"starts_at"`
 	EndsAt                time.Time     `json:"ends_at"`
 	Timezone              string        `json:"timezone"`

@@ -149,3 +149,16 @@ binaries ignore its tables. Do not drop card/request/appointment records to roll
 keep them for audit/Phase 4. Disabling the market gate, removing the assistant provider or
 making the call-consent scope unavailable removes the corresponding feature while
 preserving recorded requests/cards.
+
+## Stage 4A request scheduling fields and appointments
+
+`call_requests` now carries `locale`, six-state `status`, safe `outcome`, scheduling
+`next_attempt_at`/`attempt_count`/`blocked_reason`, request lease fields, and owner-cancel
+fields. `call_request_candidates` carries deterministic `position` and `attempt_count`;
+`call_attempts` stores one durable attempt per dial, its public dial-practice snapshot and
+connection/outcome evidence. The owner APIs return additive projections only; leases,
+reservations, raw model detail, captured health fields and runner errors stay internal.
+`GET /api/v1/appointments*` exposes owner appointment read models. No appointment write
+route exists; only a validated tool-confirmed `booked` outcome creates the single
+appointment. The stage remains fixture-only for directory/legal/call execution; no
+production availability or "open now" claim is added.

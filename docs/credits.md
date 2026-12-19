@@ -103,7 +103,8 @@ audited support access design, approval workflow and admin console remain Phase 
 ## Migration and rollback
 
 Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
-and contains no Price IDs or card data. The applied set is `{1,2,4,5,6}`; version 3 stays
+and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A adds
+`0007_call_requests_scheduling.sql` for the current set `{1,2,4,5,6,7}`; version 3 stays
 absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
 
@@ -117,14 +118,23 @@ decision, no product tax code is invented, and final tax treatment, Managed Paym
 mode, receipts and consumer terms remain open gates. The shipping catalogue keeps
 `tax_treatment=pending_review`; production checkout stays disabled.
 
-## Test-mode evidence (open gate)
+## Test-mode evidence
 
-The three test-mode Products/Prices were created and verified by the owner before this PR
+The three test-mode Products/Prices were created and verified by the owner before merge
 (one-time EUR, matching the server catalogue) and their non-secret Price IDs are recorded
-in `internal/adapters/catalogue/embedded/catalogue.json`. **This PR did not run a real
-Stripe Checkout purchase, webhook delivery, refund or dispute test.** That gated operator
-run is required for the Phase 2 exit and is reported as unrun/blocked in the PR. No live
-charge, live key, subscription, coupon or card data is used.
+in `internal/adapters/catalogue/embedded/catalogue.json`.
+
+**Operator test-mode purchase/refund run (post-merge, 2026-12-19):** a real Stripe-hosted
+Checkout test purchase completed for the 5-call pack (€3.99): checkout session
+`cs_test_a0vRHEf6wCYaq3QnJDQWedPJi1Cw2i9ol26YnHWzIrpVJjMyE4vuf0paim`, payment intent
+`pi_1UoCNOV05U9fZyxlYMTQzo4u`, purchase `0ab421796077c18fc68ac867fea36a58`. The forwarded
+signed webhook granted exactly one lot of 5 credits and a grant ledger entry; the UI showed
+the purchase paid, receipt and expiry. A full test refund `re_1UoCO6V05U9fZyxlIWZEKi5l`
+(€399) was then created; the forwarded `charge.refunded` webhook marked the purchase/lot
+refunded, reduced available credits to 0 and added the refund ledger entry. No live mode,
+live charge, real card data or real user was used. **Dispute evidence remains unrun, so G4
+is not fully closed; tax/consumer/refund/credit-expiry terms and legal approval remain
+open.**
 
 ### Gated real test-mode fixture runbook (§9.6)
 
@@ -198,3 +208,55 @@ Open gates that remain open: G4 Stripe test-mode purchase/refund evidence; tax/c
 refund/credit-expiry terms; legal review; production auth/legal identity; G1 call consent;
 G2 real directory; real phone verification provider; AI provider/data-protection approval;
 deployment/secret store/distributed limits. Code completion is not a Phase 2 exit.
+
+## Stage 4A call-request integration
+
+Migration `0007_call_requests_scheduling.sql` adds one-outstanding-reservation and unique
+call-ID constraints and the scheduler integration. The applied migration set is
+`{1,2,4,5,6,7}`; version 3 remains absent and there is no `0008` in this stage.
+
+- The calls scheduler reserves one credit when the next attempt is scheduled (for its
+  stable `CallID`), before the attempt becomes runnable, and holds it through any allowed
+  window wait/backoff. A request that cannot reserve enters `needs_credits` and is retried;
+  it never dials without a durable reservation. `Reserve` accepts only `confirmed` or
+  `needs_credits`, rejects a second outstanding reservation or an already-used call ID, and
+  enforces the card's consumed-credit `max_credit_spend`. The request ownership, eligible status
+  and call-link recheck happen inside the per-user lock/transaction; owner pre-dial cancel uses
+  the same user lock and releases any outstanding request reservation.
+- The scheduler is the sole orchestrator of the existing `Consume`/`Release` primitives and
+  writes no ledger rows itself. Deterministic keys are `call-reserve:<attempt>`,
+  `call-consume:<attempt>` and `call-release:<attempt>`. Finalization and crash recovery
+  are idempotent and use the unique appointment/reservation fences.
+- **Exact charge rule:** one credit per connected call. Connected booked/callback outcomes
+  and connected non-system conversational failures consume. A connected abort consumes only
+  for trusted connected sources `consumer`, `far_end` (practice) or `agent` (or an
+  engine/provider-classified connected abort). Connected aborts with unknown/empty source
+  and trusted `system`/`operator`/`runner_shutdown`/`kill_switch` sources release as a
+  system-failed/unattributed result. Pre-connect failure (busy, no-answer, rejected before
+  answer, dial/provider failure, no usable session), runner operational error,
+  `failed/error`/timeout/abandoned attempt and invalid booked-outcome validation release.
+  No-answer, busy, pre-connect failure and system-failed remain the free classes. There is
+  **no free consumer-abort default**: a connected owner cancellation consumes because the
+  call connected, unless final consumer/legal terms later change this deliberately.
+- Callback is terminal and does not reserve another credit. Owner pre-dial cancellation
+  releases any reservation and places no call. A connected consumer-cancelled in-flight
+  call consumes; a not-connected cancellation releases. The operator switch and all kill-
+  switch/runner-shutdown aborts release.
+- **Late owner cancel precedence:** the cancel fence is decided before the credit step and
+  is serialized with owner cancel under the same per-user lock/transaction. A durable
+  owner cancel converts only a retryable/non-terminal attempt into
+  `completed/aborted` with source `consumer`; terminal engine outcomes keep their own
+  outcome, source and credit treatment (booked/callback consume; trusted terminal
+  system/operator/runner-shutdown/kill-switch/consumer aborts follow the table above;
+  connected terminal non-system failures such as `rejected` on a specific practice
+  consume; system-failed terminals and `appointment_invalid` release). Finalization
+  persists a durable crediting plan before the credit step, commits the idempotent
+  consume/release, and only then writes the request/attempt finalization; owner cancel is
+  blocked while any attempt for the request is crediting. Recovery resumes the plan and
+  re-applies the idempotent credit action, so a failure after the plan or after the credit
+  commit leaves recoverable work and never marks an attempt finalized without its ledger
+  action or double-applies it. A late cancel never rewrites a terminal outcome. A provably
+  never-dialed attempt releases its reservation and follows the pre-connect retry policy;
+  only an attempt that may have connected terminalizes without retry.
+- Final consumer/tax/refund/credit-term approval remains **open**; the rule above is the
+  approved Stage 4A technical default and is not a legal sign-off or a Phase 3 exit.

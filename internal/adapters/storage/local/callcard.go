@@ -30,14 +30,22 @@ type localCallRequest struct {
 }
 
 type callCardState struct {
-	Cards    map[string]localCallCard    `json:"cards"`
-	Requests map[string]localCallRequest `json:"requests"`
+	Cards        map[string]localCallCard      `json:"cards"`
+	Requests     map[string]localCallRequest   `json:"requests"`
+	Attempts     map[string]domain.CallAttempt `json:"attempts"`
+	Appointments map[string]domain.Appointment `json:"appointments"`
+	Control      *domain.CallControl           `json:"control,omitempty"`
 }
 
 func (s *Store) callCardPath() string { return filepath.Join(s.dir, "callcard", "state.json") }
 
 func (s *Store) readCallCardLocked() (callCardState, error) {
-	state := callCardState{Cards: map[string]localCallCard{}, Requests: map[string]localCallRequest{}}
+	state := callCardState{
+		Cards:        map[string]localCallCard{},
+		Requests:     map[string]localCallRequest{},
+		Attempts:     map[string]domain.CallAttempt{},
+		Appointments: map[string]domain.Appointment{},
+	}
 	data, err := os.ReadFile(s.callCardPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
@@ -53,6 +61,12 @@ func (s *Store) readCallCardLocked() (callCardState, error) {
 	}
 	if state.Requests == nil {
 		state.Requests = map[string]localCallRequest{}
+	}
+	if state.Attempts == nil {
+		state.Attempts = map[string]domain.CallAttempt{}
+	}
+	if state.Appointments == nil {
+		state.Appointments = map[string]domain.Appointment{}
 	}
 	return state, nil
 }

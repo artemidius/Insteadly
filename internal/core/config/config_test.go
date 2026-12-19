@@ -214,6 +214,8 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"intake_assistant.rate_limit_per_hour", "intake_assistant.max_concurrent",
 		"intake_assistant.timeout",
 		"call_cards.max_credit_spend", "call_packs.mode", "stripe.credits_webhook_secret",
+		"calls.enabled", "calls.tick", "calls.max_concurrent", "calls.max_candidates",
+		"calls.lease", "calls.window_horizon_days",
 	}
 	for _, k := range wantKeys {
 		if _, ok := summary[k]; !ok {

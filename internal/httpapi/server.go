@@ -97,6 +97,10 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/intake/assistant/drafts", noStore(a.accountWithVerifiedPhone(a.assistantDraft)))
 	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.listCallRequests)))
 	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.getCallRequest)))
+	mux.HandleFunc("POST /api/v1/call-requests/{id}/cancel", noStore(a.accountWithVerifiedPhone(a.cancelCallRequest)))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", noStore(a.accountWithVerifiedPhone(a.callRequestEvents)))
+	mux.HandleFunc("GET /api/v1/appointments", noStore(a.accountWithVerifiedPhone(a.listAppointments)))
+	mux.HandleFunc("GET /api/v1/appointments/{id}", noStore(a.accountWithVerifiedPhone(a.getAppointment)))
 
 	// Stage 3B credit routes: owner account session; checkout also requires verified
 	// phone. Pack facts and prices come from the server catalogue; no Stripe IDs leak.

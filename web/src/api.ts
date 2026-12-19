@@ -12,6 +12,7 @@ import type {
   CallCardFields,
   CallCardRequirements,
   CallRequest,
+  Appointment,
   CheckoutResponse,
   ConsentsResponse,
   DirectorySearchInput,
@@ -245,6 +246,25 @@ export const api = {
 
   getCallRequest(id: string): Promise<CallRequest> {
     return request<CallRequest>(`/api/v1/call-requests/${encodeURIComponent(id)}`)
+  },
+
+  cancelCallRequest(id: string): Promise<CallRequest> {
+    return request<CallRequest>(`/api/v1/call-requests/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  },
+
+  callRequestEventsURL(id: string): string {
+    return `/api/v1/call-requests/${encodeURIComponent(id)}/events`
+  },
+
+  appointments(): Promise<Appointment[]> {
+    return request<Appointment[]>('/api/v1/appointments')
+  },
+
+  appointment(id: string): Promise<Appointment> {
+    return request<Appointment>(`/api/v1/appointments/${encodeURIComponent(id)}`)
   },
 
   // --- Stage 3B ---

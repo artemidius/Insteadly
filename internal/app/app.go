@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
+	"github.com/artemidius/insteadly/internal/core/calls"
 	"github.com/artemidius/insteadly/internal/core/config"
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/directory"
@@ -48,6 +50,13 @@ type App struct {
 	// Agent is the stateless answered-call loop; Runner owns one call attempt.
 	Agent  *agent.Agent
 	Runner *runner.Runner
+
+	// Calls is the Stage 4A request scheduler/use-case service. It is wired even when
+	// disabled so owner cancel and reads work; Runner/CallsAgent are built only when
+	// calls.enabled is true.
+	Calls       *calls.Service
+	CallsAgent  *agent.Agent
+	CallsRunner *runner.Runner
 
 	// Scheduler drives due orders through Runner.Run and owns retries/requeues.
 	// App.Start starts it; App.Close stops it before the runner.
@@ -104,7 +113,7 @@ func New(cfg config.Config) (*App, error) {
 	log := newLogger(cfg.Log)
 	hub := events.NewHub(events.DefaultBuffer)
 
-	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
+	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, callFactory, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
@@ -257,6 +266,56 @@ func New(cfg config.Config) (*App, error) {
 		return nil, fmt.Errorf("runner: %w", err)
 	}
 
+	// Stage 4A second engine composition: a separate agent and runner over the
+	// call_attempts OrderStore. The legacy runner/agent/scheduler stay untouched.
+	callsService := &calls.Service{
+		Store:     callFactory.CallStore(),
+		Credits:   creditsService,
+		Resolver:  directoryService,
+		Catalogue: catalogueSource,
+		Consent:   nil, // shipping call-consent scope is deliberately absent
+		Users:     authStore,
+		Cards:     callCardStore,
+		Events:    calls.NewStatusHub(32),
+		Registry:  calls.NewActiveRegistry(),
+		Config: calls.Config{
+			Tick: cfg.Calls.Tick, MaxConcurrent: cfg.Calls.MaxConcurrent,
+			MaxCandidates:           cfg.Calls.MaxCandidates,
+			MaxAttemptsPerCandidate: cfg.Calls.MaxAttemptsPerCandidate,
+			MaxAttemptsPerRequest:   cfg.Calls.MaxAttemptsPerRequest,
+			Lease:                   cfg.Calls.Lease, BusyBackoff: cfg.Calls.BusyBackoff,
+			NoAnswerBackoff: cfg.Calls.NoAnswerBackoff, ErrorBackoff: cfg.Calls.ErrorBackoff,
+			MaxActivePerUser:              cfg.Calls.MaxActivePerUser,
+			MaxActivePerPractice:          cfg.Calls.MaxActivePerPractice,
+			MaxAttemptsPerUser24h:         cfg.Calls.MaxAttemptsPerUser24h,
+			MaxAttemptsPerUserPractice24h: cfg.Calls.MaxAttemptsPerUserPractice24h,
+			MaxAttemptsPerPractice24h:     cfg.Calls.MaxAttemptsPerPractice24h,
+			WindowHorizonDays:             cfg.Calls.WindowHorizonDays,
+			CreditRetry:                   cfg.Calls.CreditRetry,
+		},
+		Profiles: parseCallProfiles(cfg.Calls.LanguageProfilesJSON),
+		Log:      log,
+	}
+	var callsAgent *agent.Agent
+	var callsRunner *runner.Runner
+	if cfg.Calls.Enabled {
+		attemptStore := callFactory.CallAttemptStore()
+		callsAgent, err = agent.New(agent.Config{
+			STT: stt, TTS: tts, Dialogue: dialogue, Orders: attemptStore, Logger: log,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("calls agent: %w", err)
+		}
+		callsRunner, err = runner.New(runner.Config{
+			Telephony: telephony, Orders: attemptStore, Agent: callsAgent, Logger: log,
+			// Recorder is deliberately nil: call-request audio stays off.
+		})
+		if err != nil {
+			return nil, fmt.Errorf("calls runner: %w", err)
+		}
+		callsService.Runner = callsRunner
+	}
+
 	windowsJSON := cfg.Scheduler.WindowsJSON
 	if strings.TrimSpace(windowsJSON) == "" {
 		// config.Load supplies the default; a hand-built Config (tests, embedders) should
@@ -302,6 +361,9 @@ func New(cfg config.Config) (*App, error) {
 		Agent:         ag,
 		Runner:        run,
 		Scheduler:     sched,
+		Calls:         callsService,
+		CallsAgent:    callsAgent,
+		CallsRunner:   callsRunner,
 		Events:        hub,
 		Webhooks:      webhooks,
 		Catalogue:     catalogueSource,
@@ -336,6 +398,9 @@ func (a *App) Start(ctx context.Context) {
 				}
 			}()
 		}
+		if a.Calls != nil && a.Config.Calls.Enabled {
+			a.Calls.Start(ctx)
+		}
 		if a.Scheduler != nil && a.Config.Scheduler.Enabled {
 			a.Scheduler.Start(ctx)
 		}
@@ -351,6 +416,16 @@ func (a *App) Close(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
+	if a.Calls != nil {
+		if err := a.Calls.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("calls scheduler: %w", err))
+		}
+	}
+	if a.CallsRunner != nil {
+		if err := a.CallsRunner.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("calls runner: %w", err))
+		}
+	}
 	if a.Scheduler != nil {
 		if err := a.Scheduler.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("scheduler: %w", err))
@@ -433,6 +508,24 @@ func validateFirebaseStartupWithLegal(cfg config.Config, legal ports.LegalDocume
 		return fmt.Errorf("auth gate: legacy password users remain; resolve them before enabling firebase mode")
 	}
 	return nil
+}
+
+func parseCallProfiles(raw string) map[string]calls.Profile {
+	var decoded []struct {
+		CallLanguage string `json:"call_language"`
+		PromptPack   string `json:"prompt_pack"`
+		STTLanguage  string `json:"stt_language"`
+		TTSVoice     string `json:"tts_voice"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return calls.DefaultProfiles()
+	}
+	out := make(map[string]calls.Profile, len(decoded))
+	for _, p := range decoded {
+		out[p.CallLanguage] = calls.Profile{CallLanguage: p.CallLanguage, PromptPack: p.PromptPack,
+			STTLanguage: p.STTLanguage, TTSVoice: p.TTSVoice}
+	}
+	return out
 }
 
 // validatePackPriceBindings fails startup when test-mode pack checkout is enabled but

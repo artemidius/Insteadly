@@ -654,6 +654,25 @@ func (t *postgresCreditTx) FindReservationByIdempotencyKey(userID domain.UserID,
 	return r, true, nil
 }
 
+func (t *postgresCreditTx) ListReservations(userID domain.UserID) ([]domain.CreditReservation, error) {
+	rows, err := t.tx.Query(t.ctx,
+		`SELECT `+reservationColumns+` FROM credit_reservations WHERE user_id = $1 ORDER BY reserved_at, id`,
+		string(userID))
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list reservations: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.CreditReservation
+	for rows.Next() {
+		r, err := scanReservation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (t *postgresCreditTx) InsertReservation(r domain.CreditReservation) error {
 	var callID *string
 	if r.CallID != nil {

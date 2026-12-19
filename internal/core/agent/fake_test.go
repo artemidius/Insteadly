@@ -233,11 +233,12 @@ type fakeTTS struct {
 	closes   int
 	aborts   int
 	texts    []string
+	opts     []ports.SpeakOptions
 	streams  []*fakeSpeechStream
 	feedHook func(text string)
 }
 
-func (f *fakeTTS) Speak(ctx context.Context, _ ports.SpeakOptions) (ports.SpeechStream, error) {
+func (f *fakeTTS) Speak(ctx context.Context, opts ports.SpeakOptions) (ports.SpeechStream, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -247,6 +248,7 @@ func (f *fakeTTS) Speak(ctx context.Context, _ ports.SpeakOptions) (ports.Speech
 		return nil, f.script.openErr
 	}
 	f.opens++
+	f.opts = append(f.opts, opts)
 	s := &fakeSpeechStream{owner: f, audio: make(chan domain.AudioChunk, 64)}
 	f.streams = append(f.streams, s)
 	return s, nil

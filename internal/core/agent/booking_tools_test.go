@@ -335,3 +335,38 @@ func TestOptionalToolFieldsRejectNullAndWrongTypes(t *testing.T) {
 		t.Errorf("valid optional doctor rejected: %s", got)
 	}
 }
+
+func TestBookedControlFieldsOnlyOnCallRequestPath(t *testing.T) {
+	now := fixedNow
+	confirm := func(exec *bookingExecutor) {
+		t.Helper()
+		execute(t, exec, ToolProposeSlot, proposeArgsJSON(slotStart, slotEnd))
+		execute(t, exec, ToolConfirmBooking, `{"start":"`+slotStart+`","end":"`+slotEnd+`","confirmation_code":"TEST-123"}`)
+	}
+	start, _ := time.Parse(time.RFC3339, slotStart)
+	end, _ := time.Parse(time.RFC3339, slotEnd)
+
+	legacyOrder := testOrder()
+	legacyExec, _ := newTestExecutor(t, legacyOrder, &now)
+	confirm(legacyExec)
+	legacyOut := domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{DateTime: start}}
+	if err := legacyExec.ValidateOutcome(&legacyOut); err != nil {
+		t.Fatal(err)
+	}
+	if legacyOut.BookedSlot.EndsAt != nil || legacyOut.BookedSlot.ConfirmationCode != "" {
+		t.Fatalf("legacy nil-brief outcome gained call-request fields: %+v", legacyOut.BookedSlot)
+	}
+
+	requestOrder := testOrder()
+	requestOrder.Brief = &domain.CallBrief{LanguagePack: "de", MarketTimezone: "Europe/Vienna"}
+	requestExec, _ := newTestExecutor(t, requestOrder, &now)
+	confirm(requestExec)
+	requestOut := domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{DateTime: start}}
+	if err := requestExec.ValidateOutcome(&requestOut); err != nil {
+		t.Fatal(err)
+	}
+	if requestOut.BookedSlot.EndsAt == nil || !requestOut.BookedSlot.EndsAt.Equal(end) ||
+		requestOut.BookedSlot.ConfirmationCode != "TEST-123" {
+		t.Fatalf("call-request outcome did not carry tool-confirmed fields: %+v", requestOut.BookedSlot)
+	}
+}
