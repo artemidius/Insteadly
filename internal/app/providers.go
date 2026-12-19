@@ -30,6 +30,7 @@ import (
 	translatorllm "github.com/artemidius/insteadly/internal/adapters/translator/llm"
 	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	"github.com/artemidius/insteadly/internal/core/config"
+	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/recorder"
 )
@@ -369,14 +370,24 @@ func buildTranslator(c config.Translator, openai config.OpenAI, deepseek config.
 	}
 }
 
-// buildPackPayments builds the separate test-mode pack adapter. The config gate has
-// already rejected production/live keys; the adapter re-checks the test-key prefix.
-func buildPackPayments(cfg config.Config, log *slog.Logger) (*paymentsstripe.PackAdapter, error) {
+// buildPackPayments builds the separate pack adapter for the explicit mode. The config
+// gate has already rejected cross-mode keys; the adapter re-checks the key prefix and
+// mode-specific live tax/invoice inputs.
+func buildPackPayments(cfg config.Config, mode domain.PaymentMode, log *slog.Logger) (*paymentsstripe.PackAdapter, error) {
+	webhookSecret := cfg.CallPacks.StripeCreditsWebhookSecret
+	if mode == domain.PaymentModeLive {
+		webhookSecret = cfg.CallPacks.StripeCreditsLiveWebhookSecret
+	}
 	adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
-		SecretKey:     cfg.Payments.Stripe.SecretKey,
-		WebhookSecret: cfg.CallPacks.StripeCreditsWebhookSecret,
-		PublicURL:     cfg.HTTP.PublicURL,
-		Logger:        log,
+		Mode:            mode,
+		SecretKey:       cfg.Payments.Stripe.SecretKey,
+		WebhookSecret:   webhookSecret,
+		PublicURL:       cfg.HTTP.PublicURL,
+		AutomaticTax:    cfg.CallPacks.StripeTax == "enabled",
+		InvoiceCreation: cfg.CallPacks.InvoiceCreation == "enabled",
+		ProductTaxCode:  cfg.CallPacks.ProductTaxCode,
+		TaxTreatment:    domain.TaxTreatment(cfg.CallPacks.TaxTreatment),
+		Logger:          log,
 	})
 	if err != nil {
 		return nil, err

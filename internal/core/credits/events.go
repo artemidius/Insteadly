@@ -54,6 +54,11 @@ func (s *Service) ApplyPaymentEvent(ctx context.Context, ev domain.PackPaymentEv
 		// A valid event for an unknown purchase is acknowledged without a retry loop.
 		return nil
 	}
+	// An active test/live service never mutates a purchase stamped for the other mode. A
+	// valid provider event for the other mode is acknowledged, not retried or regranted.
+	if s.Mode.CheckoutEnabled() && purchase.Mode != s.Mode {
+		return nil
+	}
 	now := s.now()
 	applied := ""
 	err = s.Store.WithUserLock(ctx, purchase.UserID, func(tx ports.CreditTx) error {
@@ -205,6 +210,9 @@ func (s *Service) applyEventTx(tx ports.CreditTx, p *domain.Purchase, ev domain.
 		if ev.InvoiceID != "" {
 			p.StripeInvoiceID = ev.InvoiceID
 		}
+		if ev.InvoiceURL != "" {
+			p.StripeInvoiceURL = ev.InvoiceURL
+		}
 		if ev.PaymentIntentID != "" && p.StripePaymentIntentID == "" {
 			p.StripePaymentIntentID = ev.PaymentIntentID
 		}
@@ -224,6 +232,9 @@ func (s *Service) applyPaidTx(tx ports.CreditTx, p *domain.Purchase, ev domain.P
 	}
 	if ev.InvoiceID != "" {
 		p.StripeInvoiceID = ev.InvoiceID
+	}
+	if ev.InvoiceURL != "" {
+		p.StripeInvoiceURL = ev.InvoiceURL
 	}
 	if ev.PaymentIntentID != "" {
 		if p.StripePaymentIntentID != "" && p.StripePaymentIntentID != ev.PaymentIntentID {
@@ -415,6 +426,7 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 	if err != nil {
 		return nil, err
 	}
+	purchases = s.visiblePurchases(purchases)
 	sort.Slice(purchases, func(i, j int) bool {
 		if !purchases[i].CreatedAt.Equal(purchases[j].CreatedAt) {
 			return purchases[i].CreatedAt.After(purchases[j].CreatedAt)

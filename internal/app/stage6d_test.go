@@ -73,7 +73,7 @@ func TestStage6DDefaultShippingCompositionStaysFailClosed(t *testing.T) {
 
 func TestStage6DPaymentTestWiresTestCatalogueAndBuyEntries(t *testing.T) {
 	a := newTestApp(t, paymentTestConfig(t))
-	if !a.Credits.TestMode || a.Credits.Payments == nil || a.PackPayments == nil {
+	if a.Credits.Mode != domain.PaymentModeTest || a.Credits.Payments == nil || a.PackPayments == nil {
 		t.Fatal("payment-test pack payments are not wired")
 	}
 	snapshot, err := a.Catalogue.Snapshot(context.Background())
@@ -157,7 +157,7 @@ func (s staticCatalogueSource) Snapshot(context.Context) (domain.CatalogueSnapsh
 }
 
 func TestStage6DPackPriceBindingStillRequiresTestPriceIDs(t *testing.T) {
-	source, err := buildCatalogue("payment_test")
+	source, err := buildCatalogue("payment_test", config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,13 +165,13 @@ func TestStage6DPackPriceBindingStillRequiresTestPriceIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validatePackPriceBindings(staticCatalogueSource{snapshot: snapshot}); err != nil {
+	if err := validatePackPriceBindings(staticCatalogueSource{snapshot: snapshot}, domain.PaymentModeTest); err != nil {
 		t.Fatalf("valid payment-test bindings rejected: %v", err)
 	}
 	missing := snapshot
 	missing.Packs = append([]domain.PackOffer(nil), snapshot.Packs...)
 	missing.Packs[0].StripePriceID = nil
-	err = validatePackPriceBindings(staticCatalogueSource{snapshot: missing})
+	err = validatePackPriceBindings(staticCatalogueSource{snapshot: missing}, domain.PaymentModeTest)
 	if err == nil || !strings.Contains(err.Error(), "has no test-mode Stripe Price ID") {
 		t.Fatalf("missing Price ID err = %v", err)
 	}

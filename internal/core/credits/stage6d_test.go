@@ -25,7 +25,7 @@ func newCatalogueFixture(t *testing.T, source ports.CatalogueSource) *fixture {
 	payments := &fakePackPayments{sessions: map[domain.PurchaseID]string{}}
 	svc := &Service{
 		Store: store, Catalogue: source, Payments: payments, Requests: requests,
-		TestMode: true, Now: func() time.Time { return now },
+		Mode: domain.PaymentModeTest, Now: func() time.Time { return now },
 	}
 	return &fixture{svc: svc, store: store, requests: requests, payments: payments, now: &now,
 		user:  domain.UserID("11111111111111111111111111111111"),

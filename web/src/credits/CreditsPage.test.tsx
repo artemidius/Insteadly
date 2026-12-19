@@ -78,6 +78,9 @@ function installFetch(
     packs?: (typeof serverPack)[]
     markets?: { id: string; city: string; available: boolean }[]
     phoneVerified?: boolean
+    testMode?: boolean
+    taxDisplay?: string
+    invoiceURL?: string
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -102,11 +105,18 @@ function installFetch(
       if (options.packsStatus) {
         return json({ error: { code: options.packsErrorCode ?? 'payments_unavailable', message: 'unavailable' } }, options.packsStatus)
       }
-      return json({ packs: options.packs ?? [serverPack], test_mode: true, checkout_available: true })
+      return json({
+        packs: options.packs ?? [serverPack],
+        ...(options.testMode === false ? {} : { test_mode: true }),
+        checkout_available: true,
+        ...(options.taxDisplay ? { tax_display: options.taxDisplay } : {}),
+      })
     }
     if (url.endsWith('/api/v1/credits/balance')) return json(balance)
     if (url.endsWith('/api/v1/credits/ledger')) return json(ledger)
-    if (url.endsWith('/api/v1/credits/purchases')) return json([purchase])
+    if (url.endsWith('/api/v1/credits/purchases')) {
+      return json([options.invoiceURL ? { ...purchase, invoice_url: options.invoiceURL } : purchase])
+    }
     if (url.includes('/api/v1/credits/purchases/')) {
       return json({ ...purchase, status: options.purchaseStatus ?? purchase.status })
     }
@@ -238,6 +248,25 @@ describe('CreditsPage', () => {
     renderCredits()
     expect(await screen.findByText(/server-pack — 7 Call credits, 2 months/)).toBeInTheDocument()
     expect(screen.getByText('View receipt')).toHaveAttribute('href', 'https://receipt.test/pur-1')
+  })
+
+  it('renders a live purchase path without test notices or provisional copy and shows provider invoice data', async () => {
+    installFetch({ testMode: false, taxDisplay: 'Approved synthetic live tax display', invoiceURL: 'https://invoice.test/pur-1' })
+    renderCredits()
+    expect(await screen.findByText('Approved synthetic live tax display')).toBeInTheDocument()
+    expect(screen.queryByText(/Test mode: payments use Stripe test mode/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Credit and refund terms are provisional/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Included')).not.toBeInTheDocument()
+    const invoice = await screen.findByRole('link', { name: 'View invoice' })
+    expect(invoice).toHaveAttribute('href', 'https://invoice.test/pur-1')
+    expect(screen.getByRole('link', { name: 'View receipt' })).toHaveAttribute('href', 'https://receipt.test/pur-1')
+  })
+
+  it('does not render an invoice link without provider invoice data', async () => {
+    installFetch({ testMode: false })
+    renderCredits()
+    await screen.findByRole('heading', { name: 'Call credits' })
+    expect(screen.queryByRole('link', { name: 'View invoice' })).not.toBeInTheDocument()
   })
 
   it('shows the disabled state when pack checkout is unavailable', async () => {

@@ -327,6 +327,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		cfg.Payments.Stripe.SecretKey = secretKey
 		cfg.CallPacks.StripeCreditsWebhookSecret = webhookSecret
 		adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+			Mode:      domain.PaymentModeTest,
 			SecretKey: secretKey, WebhookSecret: webhookSecret, PublicURL: base,
 		})
 		if err != nil {
@@ -362,6 +363,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			}
 		}))
 		adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+			Mode:      domain.PaymentModeTest,
 			SecretKey: "sk_test_e2e_fixture", WebhookSecret: "whsec_e2e_fixture",
 			PublicURL: base, BaseURL: fakeStripe.URL,
 		})
@@ -372,7 +374,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	}
 	creditsService := &corecredits.Service{
 		Store: store, Catalogue: testCatalogue, Payments: packAdapter, Reconciler: packAdapter,
-		Requests: store, TestMode: true,
+		Requests: store, Mode: domain.PaymentModeTest,
 	}
 	// Test-only Stage 4A composition. The browser fixture shares one clock with the local
 	// call store, a loopback fake runner and the real scheduler/finalizer. No real
@@ -710,7 +712,11 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			http.Redirect(w, r, base+"/app/credits?checkout=success&purchase="+url.QueryEscape(string(purchase.ID)), http.StatusFound)
 		})
 		mux.HandleFunc("/__e2e/credits", func(w http.ResponseWriter, r *http.Request) {
-			creditsService.TestMode = r.URL.Query().Get("mode") != "disabled"
+			if r.URL.Query().Get("mode") == "disabled" {
+				creditsService.Mode = domain.PaymentModeDisabled
+			} else {
+				creditsService.Mode = domain.PaymentModeTest
+			}
 			w.WriteHeader(http.StatusNoContent)
 		})
 		mux.HandleFunc("/__e2e/fake-stripe/refund", func(w http.ResponseWriter, r *http.Request) {

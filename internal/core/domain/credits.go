@@ -2,6 +2,26 @@ package domain
 
 import "time"
 
+// PaymentMode is the explicit payment mode of a purchase and its checkout. Disabled means
+// no pack checkout is configured; test and live are the only stamped purchase modes.
+type PaymentMode string
+
+const (
+	PaymentModeDisabled PaymentMode = "disabled"
+	PaymentModeTest     PaymentMode = "test"
+	PaymentModeLive     PaymentMode = "live"
+)
+
+// CheckoutEnabled reports whether the mode permits pack checkout.
+func (m PaymentMode) CheckoutEnabled() bool {
+	return m == PaymentModeTest || m == PaymentModeLive
+}
+
+// Stamped reports whether the mode can be stored on a purchase.
+func (m PaymentMode) Stamped() bool {
+	return m == PaymentModeTest || m == PaymentModeLive
+}
+
 // PurchaseStatus is the money lifecycle of one call-pack purchase. Credit entitlement is
 // separate: only a validated paid event creates the purchase's single credit lot.
 type PurchaseStatus string
@@ -28,6 +48,7 @@ type Purchase struct {
 	OfferVersion            string
 	MarketID                string
 	MarketTimezone          string
+	Mode                    PaymentMode
 	Credits                 int
 	ValidityMonths          int
 	PriceMinor              int64
@@ -38,6 +59,7 @@ type Purchase struct {
 	StripePaymentIntentID   string
 	StripeReceiptURL        string
 	StripeInvoiceID         string
+	StripeInvoiceURL        string
 	StripeDisputeID         string
 	StripeDisputeStatus     string
 	Status                  PurchaseStatus
@@ -191,6 +213,7 @@ type PackPaymentEvent struct {
 	DisputeStatus       string
 	ReceiptURL          string
 	InvoiceID           string
+	InvoiceURL          string
 	OccurredAt          time.Time
 }
 
@@ -206,5 +229,6 @@ type PackPaymentInspection struct {
 	DisputeID           string
 	DisputeStatus       string
 	InvoiceID           string
+	InvoiceURL          string
 	ReceiptURL          string
 }

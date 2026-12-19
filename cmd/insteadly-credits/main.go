@@ -16,6 +16,7 @@ import (
 	"time"
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	cataloguelive "github.com/artemidius/insteadly/internal/adapters/catalogue/live"
 	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
@@ -35,7 +36,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report> [flags]")
+		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report|live-check> [flags]")
 	}
 	switch args[0] {
 	case "grant":
@@ -56,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runReconcile(args[1:], stdout, stderr)
 	case "report":
 		return runReport(args[1:], stdout, stderr)
+	case "live-check":
+		return runLiveCheck(args[1:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -69,21 +72,49 @@ func loadConfig() (config.Config, error) {
 	return cfg, nil
 }
 
-func openCatalogue(mode string) (ports.CatalogueSource, error) {
+func openCatalogue(mode string, cfg config.Config) (ports.CatalogueSource, error) {
 	switch strings.TrimSpace(mode) {
 	case "", "shipping":
 		return catalogueembedded.New()
 	case "payment_test":
 		return paymenttest.New()
+	case "live":
+		return cataloguelive.New(cataloguelive.Config{
+			Prices: cfg.CallPacks.LivePriceIDs(), TaxTreatment: domain.TaxTreatment(cfg.CallPacks.TaxTreatment),
+		})
 	default:
 		return nil, fmt.Errorf("unknown catalogue mode %q", mode)
 	}
 }
 
+func packMode(cfg config.Config) domain.PaymentMode {
+	mode := domain.PaymentMode(strings.TrimSpace(cfg.CallPacks.Mode))
+	if mode == "" {
+		return domain.PaymentModeDisabled
+	}
+	return mode
+}
+
+func buildPackAdapter(cfg config.Config) (*paymentsstripe.PackAdapter, error) {
+	mode := packMode(cfg)
+	webhookSecret := cfg.CallPacks.StripeCreditsWebhookSecret
+	if mode == domain.PaymentModeLive {
+		webhookSecret = cfg.CallPacks.StripeCreditsLiveWebhookSecret
+	}
+	return paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+		Mode: mode, SecretKey: cfg.Payments.Stripe.SecretKey, WebhookSecret: webhookSecret,
+		PublicURL:       cfg.HTTP.PublicURL,
+		AutomaticTax:    cfg.CallPacks.StripeTax == "enabled",
+		InvoiceCreation: cfg.CallPacks.InvoiceCreation == "enabled",
+		ProductTaxCode:  cfg.CallPacks.ProductTaxCode,
+		TaxTreatment:    domain.TaxTreatment(cfg.CallPacks.TaxTreatment),
+	})
+}
+
 func openService(cfg config.Config) (*credits.Service, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	catalogue, err := openCatalogue(cfg.Catalogue.Mode)
+	catalogue, err := openCatalogue(cfg.Catalogue.Mode, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}
@@ -111,10 +142,16 @@ func openService(cfg config.Config) (*credits.Service, error) {
 	default:
 		return nil, fmt.Errorf("unsupported storage provider %q", cfg.Storage.Provider)
 	}
-	return &credits.Service{
+	svc := &credits.Service{
 		Store: creditStore, Catalogue: catalogue, Requests: requestStore,
-		TestMode: cfg.CallPacks.Mode == "test",
-	}, nil
+		Mode: packMode(cfg), TaxDisplay: cfg.CallPacks.TaxDisplay,
+	}
+	if svc.Mode == domain.PaymentModeLive {
+		if err := svc.ValidateLiveStore(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return svc, nil
 }
 
 func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
@@ -418,6 +455,68 @@ func runReconcile(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// runLiveCheck is the read-only live readiness inspection. It contacts Stripe only for
+// GET/list inspection of the configured live Prices, product tax codes, webhook endpoint,
+// tax settings/registrations and account receipt settings. It never charges, refunds,
+// creates or updates anything and never prints keys, webhook secrets or Price IDs.
+func runLiveCheck(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("live-check", stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if packMode(cfg) != domain.PaymentModeLive || cfg.Catalogue.Mode != "live" {
+		return errors.New("live-check requires call_packs.mode=live and catalogue.mode=live")
+	}
+	catalogue, err := openCatalogue(cfg.Catalogue.Mode, cfg)
+	if err != nil {
+		return fmt.Errorf("catalogue: %w", err)
+	}
+	snapshot, err := catalogue.Snapshot(context.Background())
+	if err != nil {
+		return err
+	}
+	adapter, err := buildPackAdapter(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	report, err := adapter.CheckLiveReadiness(ctx, snapshot.Packs)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "live_key_mode_verified=%t\n", report.KeyLiveModeVerified)
+	for _, price := range report.Prices {
+		fmt.Fprintf(stdout, "price offer=%s ok=%t live_mode=%t active=%t one_time=%t currency=%t amount=%t tax_behavior=%t product=%t tax_code=%t\n",
+			price.OfferID, price.OK, price.LiveMode, price.Active, price.OneTime, price.Currency,
+			price.Amount, price.TaxBehavior, price.Product, price.ProductTaxCode)
+	}
+	fmt.Fprintf(stdout, "webhook url=%s found=%t live_mode=%t status=%s events_ok=%t missing_events=%s\n",
+		report.Webhook.URL, report.Webhook.Found, report.Webhook.LiveMode, report.Webhook.Status,
+		report.Webhook.EventsOK, strings.Join(report.Webhook.MissingEvents, ","))
+	fmt.Fprintf(stdout, "tax_settings checked=%t live_mode=%t status=%s provider=%s default_tax_behavior=%s default_tax_code_configured=%t head_office_country=%s registrations=%s\n",
+		report.Tax.Checked, report.Tax.LiveMode, report.Tax.Status, report.Tax.Provider,
+		report.Tax.DefaultTaxBehavior, report.Tax.DefaultTaxCode != "", report.Tax.HeadOfficeCountry,
+		strings.Join(report.Tax.Registrations, ","))
+	fmt.Fprintf(stdout, "receipt_settings checked=%t country=%s default_currency=%s charges_enabled=%t payouts_enabled=%t details_submitted=%t invoice_hosted_payment_method_save=%s default_account_tax_ids=%d\n",
+		report.Receipts.Checked, report.Receipts.Country, report.Receipts.DefaultCurrency,
+		report.Receipts.ChargesEnabled, report.Receipts.PayoutsEnabled, report.Receipts.DetailsSubmitted,
+		report.Receipts.InvoiceHostedPaymentMethodSet, report.Receipts.DefaultAccountTaxIDCount)
+	for _, issue := range report.Issues {
+		fmt.Fprintf(stdout, "issue=%s\n", issue)
+	}
+	fmt.Fprintf(stdout, "ready=%t\n", report.Ready)
+	if !report.Ready {
+		return errors.New("live readiness check found issues; no live charge, refund or enablement was performed")
+	}
+	fmt.Fprintln(stdout, "note=readiness presence is not legal, tax, accountant or counsel approval; no charge, refund or enablement was performed")
+	return nil
+}
+
 // runReport prints read-only, PII-free operation counts. It never calls a payment
 // provider and never prints actor/reason, emails, Stripe identifiers or health data.
 func runReport(args []string, stdout, stderr io.Writer) error {
@@ -461,6 +560,12 @@ func runReport(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	mode := packMode(cfg)
+	if mode == domain.PaymentModeLive {
+		if err := credits.ValidateLiveStore(ctx, store); err != nil {
+			return err
+		}
+	}
 	lots, err := store.ListAllLots(ctx)
 	if err != nil {
 		return err
@@ -468,6 +573,33 @@ func runReport(args []string, stdout, stderr io.Writer) error {
 	ledger, err := store.ListAllLedger(ctx)
 	if err != nil {
 		return err
+	}
+	if mode.CheckoutEnabled() {
+		purchaseModes := make(map[domain.PurchaseID]domain.PaymentMode, len(purchases))
+		for _, p := range purchases {
+			purchaseModes[p.ID] = p.Mode
+		}
+		filteredPurchases := make([]domain.Purchase, 0, len(purchases))
+		for _, p := range purchases {
+			if p.Mode == mode {
+				filteredPurchases = append(filteredPurchases, p)
+			}
+		}
+		purchases = filteredPurchases
+		filteredLots := make([]domain.CreditLot, 0, len(lots))
+		for _, lot := range lots {
+			if lot.PurchaseID == nil || purchaseModes[*lot.PurchaseID] == mode {
+				filteredLots = append(filteredLots, lot)
+			}
+		}
+		lots = filteredLots
+		filteredLedger := make([]domain.CreditLedgerEntry, 0, len(ledger))
+		for _, entry := range ledger {
+			if entry.PurchaseID == nil || purchaseModes[*entry.PurchaseID] == mode {
+				filteredLedger = append(filteredLedger, entry)
+			}
+		}
+		ledger = filteredLedger
 	}
 	now := time.Now().UTC()
 	statusCounts := map[string]int{}

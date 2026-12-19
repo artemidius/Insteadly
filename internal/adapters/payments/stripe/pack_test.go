@@ -73,6 +73,7 @@ func newFakePackStripe(t *testing.T, sessionID string) (*httptest.Server, func()
 func newPackAdapterForTest(t *testing.T, baseURL string) *PackAdapter {
 	t.Helper()
 	adapter, err := NewPackAdapter(PackConfig{
+		Mode:      domain.PaymentModeTest,
 		SecretKey: "sk_test_pack", WebhookSecret: "whsec_pack",
 		PublicURL: "https://example.test", BaseURL: baseURL,
 	})
@@ -100,6 +101,7 @@ func TestCreatePackCheckoutShapeAndIdempotency(t *testing.T) {
 	adapter := newPackAdapterForTest(t, srv.URL)
 	purchase := domain.Purchase{
 		ID: domain.NewPurchaseID(), OfferID: "calls-5", OfferVersion: "v1", MarketID: "at-vienna",
+		Mode: domain.PaymentModeTest,
 	}
 	session, err := adapter.CreatePackCheckout(context.Background(), domain.PackCheckoutInput{
 		Purchase: purchase, PriceID: "price_test_pack",
@@ -149,7 +151,7 @@ func TestRetrievePackCheckout(t *testing.T) {
 	srv, _ := newFakePackStripe(t, "cs_test_pack_2")
 	adapter := newPackAdapterForTest(t, srv.URL)
 	session, err := adapter.RetrievePackCheckout(context.Background(), domain.Purchase{
-		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_pack_2",
+		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_pack_2", Mode: domain.PaymentModeTest,
 	})
 	if err != nil {
 		t.Fatalf("RetrievePackCheckout: %v", err)
@@ -157,7 +159,7 @@ func TestRetrievePackCheckout(t *testing.T) {
 	if session.URL == "" || session.SessionID != "cs_test_pack_2" {
 		t.Errorf("session = %+v", session)
 	}
-	if _, err := adapter.RetrievePackCheckout(context.Background(), domain.Purchase{ID: domain.NewPurchaseID()}); err == nil {
+	if _, err := adapter.RetrievePackCheckout(context.Background(), domain.Purchase{ID: domain.NewPurchaseID(), Mode: domain.PaymentModeTest}); err == nil {
 		t.Error("purchase with no session succeeded")
 	}
 }
@@ -289,7 +291,7 @@ func TestInspectPackPayment(t *testing.T) {
 	srv, _ := newFakePackStripe(t, "cs_test_pack_4")
 	adapter := newPackAdapterForTest(t, srv.URL)
 	inspection, err := adapter.InspectPackPayment(context.Background(), domain.Purchase{
-		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_pack_4",
+		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_pack_4", Mode: domain.PaymentModeTest,
 	})
 	if err != nil {
 		t.Fatalf("InspectPackPayment: %v", err)
@@ -332,6 +334,11 @@ func TestInspectPackPaymentReconcilesNonExpandedRefundReceiptAndDispute(t *testi
 				"id": "dp_test_reconcile", "object": "dispute", "amount": 399,
 				"currency": "eur", "status": "under_review",
 			})
+		case "/v1/invoices/in_test_reconcile":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "in_test_reconcile", "object": "invoice", "livemode": false,
+				"hosted_invoice_url": "https://invoice.stripe.test/in_test_reconcile",
+			})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
 		}
@@ -340,7 +347,7 @@ func TestInspectPackPaymentReconcilesNonExpandedRefundReceiptAndDispute(t *testi
 	adapter := newPackAdapterForTest(t, srv.URL)
 	inspection, err := adapter.InspectPackPayment(context.Background(), domain.Purchase{
 		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_reconcile",
-		StripeDisputeID: "dp_test_reconcile",
+		StripeDisputeID: "dp_test_reconcile", Mode: domain.PaymentModeTest,
 	})
 	if err != nil {
 		t.Fatalf("InspectPackPayment: %v", err)
@@ -394,7 +401,7 @@ func TestInspectPackPaymentDetectsProviderDisputeWithoutLocalID(t *testing.T) {
 	t.Cleanup(srv.Close)
 	adapter := newPackAdapterForTest(t, srv.URL)
 	inspection, err := adapter.InspectPackPayment(context.Background(), domain.Purchase{
-		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_disputed",
+		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_disputed", Mode: domain.PaymentModeTest,
 	})
 	if err != nil {
 		t.Fatalf("InspectPackPayment: %v", err)

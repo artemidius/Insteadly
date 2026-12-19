@@ -386,6 +386,13 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 				}
 				bv.Packs = append(bv.Packs, row)
 			}
+			if strings.TrimSpace(s.options.TaxDisplay) != "" {
+				blocks = append(blocks, blockView{
+					Type:    "notice",
+					Variant: "info",
+					Text:    s.options.TaxDisplay,
+				})
+			}
 		case "market_table":
 			for _, market := range opts.markets {
 				availability := messages["market_unavailable"]

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/config"
+	"github.com/artemidius/insteadly/internal/core/domain"
 )
 
 func TestStage3BCreditsWiredDisabledByDefault(t *testing.T) {
@@ -22,7 +23,7 @@ func TestStage3BCreditsWiredDisabledByDefault(t *testing.T) {
 	if a.Credits == nil || a.Credits.Store == nil || a.Credits.Catalogue == nil || a.Credits.Requests == nil {
 		t.Fatal("credits service is not wired")
 	}
-	if a.Credits.TestMode || a.Credits.Payments != nil || a.PackPayments != nil {
+	if a.Credits.Mode != domain.PaymentModeDisabled || a.Credits.Payments != nil || a.PackPayments != nil {
 		t.Error("pack payments must be disabled by default")
 	}
 }
@@ -46,7 +47,7 @@ func TestStage3BTestModeRequiresGatesAndPriceBindings(t *testing.T) {
 		_ = a.Close(ctx)
 		_ = a.CloseStorage()
 	})
-	if !a.Credits.TestMode || a.Credits.Payments == nil || a.PackPayments == nil || a.Credits.Reconciler == nil {
+	if a.Credits.Mode != domain.PaymentModeTest || a.Credits.Payments == nil || a.PackPayments == nil || a.Credits.Reconciler == nil {
 		t.Error("test-mode pack payments are not wired")
 	}
 	live := base()

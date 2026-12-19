@@ -23,7 +23,7 @@ type nilPackPayments struct{ ports.CallPackPayments }
 
 func TestCheckoutHonorsAuditedCheckoutRestriction(t *testing.T) {
 	svc := &Service{
-		TestMode: true, Payments: nilPackPayments{}, Store: nilCreditStore{},
+		Mode: domain.PaymentModeTest, Payments: nilPackPayments{}, Store: nilCreditStore{},
 		Restrictions: restrictionReader{found: true},
 	}
 	_, err := svc.Checkout(context.Background(), CheckoutInput{

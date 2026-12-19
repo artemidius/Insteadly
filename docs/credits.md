@@ -11,11 +11,18 @@ credit entitlement.
 
 | Env | Default | Contract |
 |---|---|---|
-| `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled` or `test`; there is no `live` value. `test` is refused in production. |
-| `INSTEADLY_CATALOGUE_MODE` | `shipping` | `shipping` or `payment_test`. `payment_test` is development-only, requires test pack mode with a test key/webhook/public URL and `calls.enabled=false`, and is refused in production. |
-| `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. Pack mode requires a test-mode `sk_test_…` key; live/restricted-live keys are rejected. |
-| `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET` | empty | Separate pack webhook secret; required in test mode. |
-| `INSTEADLY_HTTP_PUBLIC_URL` | unchanged | Required to derive Checkout success/cancel URLs. |
+| `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled`, `test` or `live`. `test` is development-only; `live` is production-only. Each active mode uses its own key, webhook secret and catalogue binding and never falls back to the other. |
+| `INSTEADLY_CATALOGUE_MODE` | `shipping` | `shipping`, `payment_test` or `live`. `payment_test` is development-only and requires test pack mode with a test key/webhook/public URL and `calls.enabled=false`. `live` is production-only and requires live pack mode; both overlays are refused in the wrong environment. |
+| `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. `test` requires `sk_test_…`; `live` requires `sk_live_…`. Restricted and wrong-mode keys are rejected by both config and the adapter. |
+| `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET` | empty | Separate test pack webhook secret; required in test mode. |
+| `INSTEADLY_STRIPE_CREDITS_LIVE_WEBHOOK_SECRET` | empty | Separate live pack webhook secret; required in live mode and must differ from the test secret. |
+| `INSTEADLY_HTTP_PUBLIC_URL` | unchanged | Required to derive Checkout success/cancel URLs. Live mode requires an HTTPS origin. |
+| `INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5/10/20` | empty | Three explicit, distinct live `price_…` bindings for the existing offers. Missing, duplicate or embedded test Price IDs are refused; Price IDs are never exposed in a public/owner projection. |
+| `INSTEADLY_CALL_PACKS_TAX_TREATMENT` | empty | Explicit `inclusive` or `exclusive` in live; `pending_review` and empty are refused. |
+| `INSTEADLY_CALL_PACKS_STRIPE_TAX` | empty | Explicit `enabled` or `disabled` owner choice. Stripe Tax is never inferred; enabling it also requires the approved product tax code below. |
+| `INSTEADLY_CALL_PACKS_INVOICE_CREATION` | empty | Explicit `enabled` or `disabled` owner/accountant choice for Stripe Checkout invoice creation. |
+| `INSTEADLY_CALL_PACKS_PRODUCT_TAX_CODE` | empty | Approved Stripe product tax code; required when `INSTEADLY_CALL_PACKS_STRIPE_TAX=enabled`. |
+| `INSTEADLY_CALL_PACKS_TAX_DISPLAY` | empty | Explicit owner/counsel-approved live tax display text; required in live and rendered on pricing/credits. No default or final copy is invented by code. |
 
 Checkout additionally requires an active server-catalogue offer with a non-null test
 `stripe_price_id`, final tax treatment (`inclusive`/`exclusive`) and an enabled market with
@@ -69,8 +76,9 @@ All credit routes are owner-scoped, same-origin, strict JSON, `Cache-Control: no
 Auth mode matrix: `off` → `501`, cookie → `404`, Firebase without a session → `401`. A
 missing identity/credits service → `501`/`503`. Checkout requires the server-verified phone.
 See [api.md](api.md) for the full table. The separate pack webhook
-`POST /webhooks/payments/stripe/credits` is mounted only in test pack mode with its own
-Stripe signature; bad signatures are `400`, unknown/ignored events are acknowledged.
+`POST /webhooks/payments/stripe/credits` is mounted only in an active test or live pack
+mode with its mode-specific signature secret; bad signatures and wrong-livemode events
+are `400`, unknown/ignored events are acknowledged.
 
 No reservation/consume/release HTTP endpoint exists in 3B. Those primitives are called by
 the core service (Phase 3 call lifecycle) and the operator CLI.
@@ -96,15 +104,22 @@ insteadly-credits consume -user <id> -reservation <id> [-call <id>] -actor <acto
 insteadly-credits release -user <id> -reservation <id> -actor <actor> -reason <reason> \
   -idempotency-key <key>
 insteadly-credits reconcile [-user <id>]
+insteadly-credits live-check
 ```
 
-`reconcile` requires test pack mode and compares local purchases with Stripe test-mode
-state; it retrieves the Checkout Session, its PaymentIntent, latest Charge and any
-recorded Dispute individually, so real non-expanded Stripe responses populate refunded
+`reconcile` requires test or live pack mode and compares local purchases with the matching
+Stripe mode state; live mode first refuses a store containing any test purchase. It
+retrieves the Checkout Session, its PaymentIntent, latest Charge, invoice and any recorded
+Dispute individually, so real non-expanded Stripe responses populate refunded
 amount/receipt/dispute status rather than relying on expanded fixtures. When no local
 dispute id is recorded but the provider Charge is disputed, it lists disputes by
 PaymentIntent/Charge and surfaces the provider state, so a missed dispute webhook cannot
-reconcile clean. It never mutates credits. There is no HTTP admin surface. A stronger
+reconcile clean. It never mutates credits. `live-check` is read-only: it inspects the live key's Price
+objects (active, one-time, EUR, exact amount, tax behaviour and approved product tax
+code), the live pack webhook endpoint/events, tax settings/registrations and account
+receipt settings for the accountant. It prints no keys or secret values, never creates a
+charge/refund/tax setting and does not treat settings as legal/tax approval. There is no
+HTTP admin surface. A stronger
 audited support access design, approval workflow and admin console remain Phase 4.
 
 ## Migration and rollback
@@ -112,8 +127,10 @@ audited support access design, approval workflow and admin console remain Phase 
 Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
 and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A added
 `0007_call_requests_scheduling.sql`; Stage 4B adds `0008_transcript_segments.sql` for the
-set at that point `{1,2,4,5,6,7,8}`; version 3 stays absent. Later stages add `0009`–`0013`
-(see [architecture.md](architecture.md)). Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
+set at that point `{1,2,4,5,6,7,8}`; version 3 stays absent. Later stages add `0009`–`0014`
+(see [architecture.md](architecture.md)). Stage 7C PR1's
+`0014_purchase_mode.sql` stamps every existing purchase as `test`, requires an explicit
+`test`/`live` mode on new inserts and adds the provider-hosted invoice URL column. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
 
 ## Stage 6D payment-test catalogue and public purchase entry
@@ -167,6 +184,41 @@ test Checkout Session. This is a **test-mode account workaround only**: it is no
 decision, no product tax code is invented, and final tax treatment, Managed Payments/live
 mode, receipts and consumer terms remain open gates. The shipping catalogue keeps
 `tax_treatment=pending_review`; production checkout stays disabled.
+
+## Stage 7C PR1 — live pack core and mode isolation
+
+Stage 7C PR1 adds the live-mode engineering path without enabling live mode. The shipping
+seed and payment-test overlay are unchanged; the production-importable
+`internal/adapters/catalogue/live` source derives from the same shipping seed, replaces
+only the three Price bindings and live tax treatment, rejects missing/extra offers and
+never enables a market. The live catalogue therefore remains unpurchasable until 7D and
+the owner gates exist: live pricing still renders no Buy action.
+
+The pack adapter is explicitly test or live. It rejects wrong-mode/restricted keys,
+checks live Checkout sessions, Charges, Disputes, PaymentIntents, invoices and webhook
+events for matching `livemode`, verifies the live Price amount/currency/one-time/tax
+behaviour and approved product tax code before creating Checkout, sets Automatic Tax and
+invoice creation only from explicit owner inputs (with required billing-address collection
+for Automatic Tax) and keeps the test-only Managed Payments workaround out of live. Live
+webhooks require the live secret and a live-mode event; test webhooks require test mode.
+
+Every new purchase is stamped with `test` or `live`; owner history/status, operator
+inspection and reconciliation are scoped to the active mode, a cross-mode event is
+acknowledged without mutation, and a live production composition refuses to start over a
+store containing any test purchase. The public pricing page uses the live catalogue
+without test notices or test-market labels; credits render the approved tax display only
+from the explicit server input and keep the test banner/provisional note only for test
+mode. The public refund/withdrawal link stays as provided by 7A; no withdrawal route or
+consumer refund function is added by this PR.
+
+**Still blocked:** Stripe live business verification, live key/webhook secret, three live
+Price IDs, accountant-approved tax treatment/Stripe Tax/registrations/product tax code and
+receipt/invoice configuration, the live 7A legal gate, a 7D-enabled market, production
+notifications/store cleanup (7E/7F), counsel's withdrawal/digital-function decisions and
+owner approval for a controlled live purchase/refund. No live mode, live key, live Price,
+tax setting, charge, refund or live provider call is enabled or claimed. See
+[docs/evidence/phase7c/README.md](evidence/phase7c/README.md) and
+[docs/runbooks/stripe-live.md](runbooks/stripe-live.md).
 
 ## Test-mode evidence
 

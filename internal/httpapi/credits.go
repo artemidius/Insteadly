@@ -85,6 +85,7 @@ type creditPurchaseView struct {
 	AmountTotalMinor    *int64     `json:"amount_total_minor,omitempty"`
 	RefundedAmountMinor int64      `json:"refunded_amount_minor"`
 	ReceiptURL          string     `json:"receipt_url,omitempty"`
+	InvoiceURL          string     `json:"invoice_url,omitempty"`
 	DisputeStatus       string     `json:"dispute_status,omitempty"`
 	PaidAt              *time.Time `json:"paid_at,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
@@ -260,7 +261,7 @@ func purchaseView(p domain.Purchase) creditPurchaseView {
 		Currency: p.Currency, TaxTreatment: string(p.TaxTreatment),
 		AmountSubtotalMinor: p.AmountSubtotalMinor, AmountTaxMinor: p.AmountTaxMinor,
 		AmountTotalMinor: p.AmountTotalMinor, RefundedAmountMinor: p.RefundedAmountMinor,
-		ReceiptURL: p.StripeReceiptURL, DisputeStatus: p.StripeDisputeStatus,
+		ReceiptURL: p.StripeReceiptURL, InvoiceURL: p.StripeInvoiceURL, DisputeStatus: p.StripeDisputeStatus,
 		PaidAt: p.PaidAt, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }
@@ -297,10 +298,10 @@ func (a *API) writeCreditsError(w http.ResponseWriter, r *http.Request, err erro
 	}
 }
 
-// creditsWebhook is the separate signed pack endpoint. It is mounted only when
-// call_packs.mode=test; it never touches Order/payment state.
+// creditsWebhook is the separate signed pack endpoint. It is mounted only when pack
+// checkout is in an active test or live mode; it never touches Order/payment state.
 func (a *API) creditsWebhook(w http.ResponseWriter, r *http.Request) {
-	if a.app == nil || a.app.Credits == nil || a.cfg.CallPacks.Mode != "test" {
+	if a.app == nil || a.app.Credits == nil || !a.app.Credits.Mode.CheckoutEnabled() || a.app.PackPayments == nil {
 		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
 		return
 	}

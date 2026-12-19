@@ -17,6 +17,7 @@ import (
 
 	callsdemo "github.com/artemidius/insteadly/internal/adapters/calls/demo"
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	cataloguelive "github.com/artemidius/insteadly/internal/adapters/catalogue/live"
 	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	intakedemo "github.com/artemidius/insteadly/internal/adapters/intake/demo"
 	translatordemo "github.com/artemidius/insteadly/internal/adapters/translator/demo"
@@ -166,6 +167,7 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	packMode := normaliseCallPackMode(cfg.CallPacks.Mode)
 	if cfg.Environment == "production" && cfg.Calls.Enabled && (!cfg.Transcript.Enabled || cfg.Transcript.Retention <= 0) {
 		return nil, fmt.Errorf("calls: production call execution requires transcript capture with a reviewed retention policy")
 	}
@@ -243,7 +245,7 @@ func New(cfg config.Config) (*App, error) {
 		translatorPort = translatordemo.New()
 	}
 
-	catalogueSource, err := buildCatalogue(catalogueMode)
+	catalogueSource, err := buildCatalogue(catalogueMode, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}
@@ -253,8 +255,10 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource, publicsite.Options{
-		CheckoutEnabled: cfg.CallPacks.Mode == "test",
+		CheckoutEnabled: packMode == "test" || packMode == "live",
 		PaymentTest:     catalogueMode == "payment_test",
+		Live:            packMode == "live",
+		TaxDisplay:      cfg.CallPacks.TaxDisplay,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("public site: %w", err)
@@ -319,26 +323,38 @@ func New(cfg config.Config) (*App, error) {
 	}
 	creditsService := &corecredits.Service{
 		Store: creditStore, Catalogue: catalogueSource, Requests: callCardStore,
+		Mode: domain.PaymentMode(packMode), TaxDisplay: cfg.CallPacks.TaxDisplay,
 	}
 	if privacyStore != nil {
 		creditsService.Restrictions = privacyStore
 	}
-	var packPayments ports.CallPackPayments
-	if cfg.CallPacks.Mode == "test" {
-		if cfg.Environment == "production" {
-			return nil, fmt.Errorf("call_packs mode test is refused in production")
-		}
-		if err := validatePackPriceBindings(catalogueSource); err != nil {
+	if packMode == "live" {
+		// A live composition must not start over a recycled demo/test store.
+		if err := creditsService.ValidateLiveStore(context.Background()); err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
 			return nil, err
 		}
-		packAdapter, err := buildPackPayments(cfg, log)
+	}
+	var packPayments ports.CallPackPayments
+	if packMode == "test" || packMode == "live" {
+		if packMode == "test" && cfg.Environment == "production" {
+			return nil, fmt.Errorf("call_packs mode test is refused in production")
+		}
+		if packMode == "live" && cfg.Environment != "production" {
+			return nil, fmt.Errorf("call_packs mode live is refused outside production")
+		}
+		if err := validatePackPriceBindings(catalogueSource, domain.PaymentMode(packMode)); err != nil {
+			return nil, err
+		}
+		packAdapter, err := buildPackPayments(cfg, domain.PaymentMode(packMode), log)
 		if err != nil {
 			return nil, fmt.Errorf("pack payments: %w", err)
 		}
 		packPayments = packAdapter
 		creditsService.Payments = packAdapter
 		creditsService.Reconciler = packAdapter
-		creditsService.TestMode = true
 	}
 
 	var (
@@ -946,23 +962,31 @@ func normaliseCatalogueMode(mode string) string {
 	return mode
 }
 
-// validateCatalogueComposition independently refuses the payment-test catalogue in
-// production and when its development test-payment preconditions are incomplete. The
-// config loader applies the same rules; this is defence in depth for hand-built configs.
+func normaliseCallPackMode(mode string) string {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return "disabled"
+	}
+	return mode
+}
+
+// validateCatalogueComposition independently refuses the payment-test and live
+// catalogue boundaries. The config loader applies the same rules; this is defence in
+// depth for hand-built configs.
 func validateCatalogueComposition(cfg config.Config) (string, error) {
 	mode := normaliseCatalogueMode(cfg.Catalogue.Mode)
+	environment := cfg.Environment
+	if environment == "" {
+		environment = "development"
+	}
 	switch mode {
 	case "shipping":
 		return mode, nil
 	case "payment_test":
-		environment := cfg.Environment
-		if environment == "" {
-			environment = "development"
-		}
 		if environment == "production" {
 			return "", fmt.Errorf("catalogue mode payment_test is refused in production")
 		}
-		if cfg.CallPacks.Mode != "test" {
+		if normaliseCallPackMode(cfg.CallPacks.Mode) != "test" {
 			return "", fmt.Errorf("catalogue mode payment_test requires call_packs mode test")
 		}
 		if !strings.HasPrefix(strings.TrimSpace(cfg.Payments.Stripe.SecretKey), "sk_test_") {
@@ -978,25 +1002,47 @@ func validateCatalogueComposition(cfg config.Config) (string, error) {
 			return "", fmt.Errorf("catalogue mode payment_test is refused while calls are enabled")
 		}
 		return mode, nil
+	case "live":
+		if environment != "production" {
+			return "", fmt.Errorf("catalogue mode live is allowed only in production")
+		}
+		if normaliseCallPackMode(cfg.CallPacks.Mode) != "live" {
+			return "", fmt.Errorf("catalogue mode live requires call_packs mode live")
+		}
+		if !strings.HasPrefix(strings.TrimSpace(cfg.Payments.Stripe.SecretKey), "sk_live_") {
+			return "", fmt.Errorf("catalogue mode live requires a live-mode stripe secret key")
+		}
+		if strings.TrimSpace(cfg.CallPacks.StripeCreditsLiveWebhookSecret) == "" {
+			return "", fmt.Errorf("catalogue mode live requires a live pack webhook secret")
+		}
+		if !strings.HasPrefix(strings.TrimSpace(cfg.HTTP.PublicURL), "https://") {
+			return "", fmt.Errorf("catalogue mode live requires an https http.public_url")
+		}
+		return mode, nil
 	default:
 		return "", fmt.Errorf("unknown catalogue mode %q", mode)
 	}
 }
 
-func buildCatalogue(mode string) (ports.CatalogueSource, error) {
+func buildCatalogue(mode string, cfg config.Config) (ports.CatalogueSource, error) {
 	switch mode {
 	case "shipping":
 		return catalogueembedded.New()
 	case "payment_test":
 		return paymenttest.New()
+	case "live":
+		return cataloguelive.New(cataloguelive.Config{
+			Prices: cfg.CallPacks.LivePriceIDs(), TaxTreatment: domain.TaxTreatment(cfg.CallPacks.TaxTreatment),
+		})
 	default:
 		return nil, fmt.Errorf("unknown catalogue mode %q", mode)
 	}
 }
 
-// validatePackPriceBindings fails startup when test-mode pack checkout is enabled but
-// the server catalogue has an enabled offer without a Stripe test Price ID binding.
-func validatePackPriceBindings(source ports.CatalogueSource) error {
+// validatePackPriceBindings fails startup when pack checkout is enabled but the server
+// catalogue has an enabled offer without a Price binding for that mode. Live bindings
+// must additionally not reuse an embedded test Price ID.
+func validatePackPriceBindings(source ports.CatalogueSource, mode domain.PaymentMode) error {
 	snapshot, err := source.Snapshot(context.Background())
 	if err != nil {
 		return fmt.Errorf("pack price binding: %w", err)
@@ -1006,7 +1052,10 @@ func validatePackPriceBindings(source ports.CatalogueSource) error {
 			continue
 		}
 		if pack.StripePriceID == nil || strings.TrimSpace(*pack.StripePriceID) == "" {
-			return fmt.Errorf("pack price binding: offer %s has no test-mode Stripe Price ID", pack.OfferID)
+			return fmt.Errorf("pack price binding: offer %s has no %s-mode Stripe Price ID", pack.OfferID, mode)
+		}
+		if mode == domain.PaymentModeLive && !strings.HasPrefix(strings.TrimSpace(*pack.StripePriceID), "price_") {
+			return fmt.Errorf("pack price binding: offer %s live Price ID must start with price_", pack.OfferID)
 		}
 	}
 	return nil

@@ -342,6 +342,30 @@ var registry = map[string]setter{
 	"INSTEADLY_CALL_PACKS_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.CallPacks.Mode = v }),
 	},
+	"INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.LivePriceCalls5 = v }),
+	},
+	"INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_10": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.LivePriceCalls10 = v }),
+	},
+	"INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_20": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.LivePriceCalls20 = v }),
+	},
+	"INSTEADLY_CALL_PACKS_TAX_TREATMENT": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.TaxTreatment = v }),
+	},
+	"INSTEADLY_CALL_PACKS_STRIPE_TAX": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.StripeTax = v }),
+	},
+	"INSTEADLY_CALL_PACKS_INVOICE_CREATION": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.InvoiceCreation = v }),
+	},
+	"INSTEADLY_CALL_PACKS_TAX_DISPLAY": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.TaxDisplay = v }),
+	},
+	"INSTEADLY_CALL_PACKS_PRODUCT_TAX_CODE": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.ProductTaxCode = v }),
+	},
 	"INSTEADLY_CATALOGUE_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.Catalogue.Mode = v }),
 	},
@@ -350,6 +374,10 @@ var registry = map[string]setter{
 	},
 	"INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET": {
 		apply:  strSetter(func(c *Config, v string) { c.CallPacks.StripeCreditsWebhookSecret = v }),
+		secret: true,
+	},
+	"INSTEADLY_STRIPE_CREDITS_LIVE_WEBHOOK_SECRET": {
+		apply:  strSetter(func(c *Config, v string) { c.CallPacks.StripeCreditsLiveWebhookSecret = v }),
 		secret: true,
 	},
 }
@@ -563,6 +591,15 @@ func load(path string, environ []string) (Config, error) {
 	// error, so it is validated with checkNonEmptyTrim instead of normalized here.
 	c.CallPacks.Mode = strings.TrimSpace(c.CallPacks.Mode)
 	c.CallPacks.StripeCreditsWebhookSecret = strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret)
+	c.CallPacks.StripeCreditsLiveWebhookSecret = strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret)
+	c.CallPacks.LivePriceCalls5 = strings.TrimSpace(c.CallPacks.LivePriceCalls5)
+	c.CallPacks.LivePriceCalls10 = strings.TrimSpace(c.CallPacks.LivePriceCalls10)
+	c.CallPacks.LivePriceCalls20 = strings.TrimSpace(c.CallPacks.LivePriceCalls20)
+	c.CallPacks.TaxTreatment = strings.TrimSpace(c.CallPacks.TaxTreatment)
+	c.CallPacks.StripeTax = strings.TrimSpace(c.CallPacks.StripeTax)
+	c.CallPacks.InvoiceCreation = strings.TrimSpace(c.CallPacks.InvoiceCreation)
+	c.CallPacks.TaxDisplay = strings.TrimSpace(c.CallPacks.TaxDisplay)
+	c.CallPacks.ProductTaxCode = strings.TrimSpace(c.CallPacks.ProductTaxCode)
 	c.Catalogue.Mode = strings.TrimSpace(c.Catalogue.Mode)
 	c.Demo.Mode = strings.TrimSpace(c.Demo.Mode)
 	c.Notify.Provider = strings.TrimSpace(c.Notify.Provider)

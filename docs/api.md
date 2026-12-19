@@ -421,13 +421,13 @@ never exposed.
 
 | Method / path | Auth | Body / response |
 |---|---|---|
-| `GET /api/v1/credits/packs?market_id=` | account | `200 {packs:[{offer_id, credits, price_minor, currency, validity_months, tax_treatment, version}], test_mode, checkout_available}`; `404 market_unavailable`; `503 payments_unavailable` when pack mode is disabled. |
+| `GET /api/v1/credits/packs?market_id=` | account | `200 {packs:[{offer_id, credits, price_minor, currency, validity_months, tax_treatment, version}], test_mode (test mode only), checkout_available, tax_display (approved live text only)}`; `404 market_unavailable`; `503 payments_unavailable` when pack mode is disabled. |
 | `POST /api/v1/credits/checkout` | account + verified phone | Body `{offer_id, market_id, idempotency_key}` (max 8 KiB); `200 {redirect_url, purchase_id}`; `409 not_purchasable` / `idempotency_conflict`; `503 payments_unavailable`. Server snapshots the offer and price; no client amount/currency/price/session is accepted. |
 | `GET /api/v1/credits/balance` | account | `200 {available, reserved, lots:[{id, purchase_id?, source, offer_id?, offer_version?, market_id, market_timezone, credits_granted, available, reserved, expires_at, state, created_at}]}`. Expired/refunded lots show zero available. |
 | `GET /api/v1/credits/ledger?limit=&cursor=` | account | `200 {entries:[{id, lot_id, purchase_id?, reservation_id?, request_id?, call_id?, kind, credits, created_at}], next_cursor}`; newest first, paginated, no actor/reason audit fields. |
-| `GET /api/v1/credits/purchases` | account | `200` owner purchases newest first: status, pack snapshot, amounts/tax, refunded amount, timestamps, receipt reference; no Stripe secrets/session/price IDs or card data. |
+| `GET /api/v1/credits/purchases` | account | `200` owner purchases newest first: status, pack snapshot, amounts/tax, refunded amount, timestamps, provider receipt/invoice URLs; no Stripe secrets/session/price IDs or card data. Mode-scoped to the active pack mode. |
 | `GET /api/v1/credits/purchases/{id}` | account | `200` owner purchase status/amounts/receipt reference; cross-user `404`. |
-| `POST /webhooks/payments/stripe/credits` | Stripe signature | Mounted only when `call_packs.mode=test`; separate pack webhook secret and max 64 KiB. Bad signature `400`; unknown/ignored events acknowledged; valid signed events handled per the pack contract. Never touches the legacy order payment path. |
+| `POST /webhooks/payments/stripe/credits` | Stripe signature | Mounted only when `call_packs.mode=test` or `live`; matching mode-specific pack webhook secret, required matching event/object `livemode`, and max 64 KiB. Bad signature/wrong mode `400`; unknown/ignored events acknowledged; valid signed events handled per the pack contract. Never touches the legacy order payment path. |
 
 Reservations/consumption/release are **not** user HTTP endpoints in 3B. There is no
 `Order` credit conversion or order-credit endpoint. The legacy order checkout, stub and

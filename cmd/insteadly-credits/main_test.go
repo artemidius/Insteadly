@@ -10,6 +10,7 @@ import (
 
 	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
+	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
 )
@@ -126,7 +127,7 @@ func TestCLIReportIsReadOnlyAndPIIFree(t *testing.T) {
 }
 
 func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
-	shipping, err := openCatalogue("")
+	shipping, err := openCatalogue("", config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
 			t.Fatal("default CLI catalogue must remain shipping/fail-closed")
 		}
 	}
-	paymentTest, err := openCatalogue("payment_test")
+	paymentTest, err := openCatalogue("payment_test", config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
 	if len(snapshot.Markets) != 1 || !snapshot.Markets[0].Enabled || len(snapshot.Markets[0].CallLanguages) != 1 || snapshot.Markets[0].CallLanguages[0] != "de" {
 		t.Errorf("CLI payment-test market = %+v", snapshot.Markets)
 	}
-	if _, err := openCatalogue("bogus"); err == nil {
+	if _, err := openCatalogue("bogus", config.Config{}); err == nil {
 		t.Fatal("unknown CLI catalogue mode accepted")
 	}
 }

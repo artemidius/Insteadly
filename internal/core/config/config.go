@@ -271,20 +271,40 @@ type CallCards struct {
 	MaxCreditSpend int
 }
 
-// CallPacks configures the Stage 3B test-mode call-pack checkout. Mode "disabled" is the
-// default; "test" is allowed only in development with a test-scoped Stripe key, a
-// separate pack webhook secret, a public URL and server catalogue price bindings.
+// CallPacks configures call-pack checkout. Mode "disabled" is the default; "test" is
+// development-only and "live" is production-only. Each active mode has its own Stripe
+// key, webhook secret, catalogue and explicit owner inputs; neither falls back to the
+// other. Live pricing/tax/receipt choices have no defaults.
 type CallPacks struct {
-	Mode                       string // "disabled" | "test"; never "live"
-	StripeCreditsWebhookSecret string // secret; separate pack endpoint secret
+	Mode                           string // "disabled" | "test" | "live"
+	StripeCreditsWebhookSecret     string // secret; separate test pack endpoint secret
+	StripeCreditsLiveWebhookSecret string // secret; separate live pack endpoint secret
+	LivePriceCalls5                string // live Price ID for calls-5 (never public)
+	LivePriceCalls10               string // live Price ID for calls-10 (never public)
+	LivePriceCalls20               string // live Price ID for calls-20 (never public)
+	TaxTreatment                   string // "inclusive" | "exclusive" required in live
+	StripeTax                      string // "enabled" | "disabled" required in live
+	InvoiceCreation                string // "enabled" | "disabled" required in live
+	TaxDisplay                     string // owner/counsel-approved live tax display text
+	ProductTaxCode                 string // approved Stripe product tax code for live tax
+}
+
+// LivePriceIDs returns the explicit offer -> live Price binding map. Missing values stay
+// empty so validation and the live catalogue fail closed.
+func (c CallPacks) LivePriceIDs() map[string]string {
+	return map[string]string{
+		"calls-5":  strings.TrimSpace(c.LivePriceCalls5),
+		"calls-10": strings.TrimSpace(c.LivePriceCalls10),
+		"calls-20": strings.TrimSpace(c.LivePriceCalls20),
+	}
 }
 
 // Catalogue selects the server pack/market source. "shipping" is the default embedded
 // seed. "payment_test" is the development-only payment-test overlay (test-mode checkout
-// and a labelled test market); it is refused in production and never selectable per
-// request.
+// and a labelled test market). "live" is the production-only live binding overlay over
+// the same seed. Neither is selectable per request.
 type Catalogue struct {
-	Mode string // "shipping" | "payment_test"
+	Mode string // "shipping" | "payment_test" | "live"
 }
 
 // Demo selects the dev-only mock customer-flow composition. Mode "off" is the default:
@@ -409,8 +429,8 @@ var (
 	paymentProviders           = []string{"stub", "stripe"}
 	notifyProviders            = []string{"off", "log", "webhook"}
 	intakeAssistantProviders   = []string{"off", "openai", "deepseek"}
-	callPackModes              = []string{"disabled", "test"}
-	catalogueModes             = []string{"shipping", "payment_test"}
+	callPackModes              = []string{"disabled", "test", "live"}
+	catalogueModes             = []string{"shipping", "payment_test", "live"}
 	demoModes                  = []string{"off", "mock"}
 	notifyChannels             = []string{"email", "sms"}
 	translatorProviders        = []string{"off", "openai", "deepseek"}
@@ -933,8 +953,17 @@ func (c Config) validatePayments() error {
 	return nil
 }
 
-// validateCallPacks enforces the Stage 3B test-mode gate. There is no live value; a
-// test-mode key prefix is required and production remains disabled.
+// embeddedTestPriceIDs are the three shipping-seed Stripe test Price IDs. Live bindings
+// must never reuse them; the live catalogue adapter also rejects them from the seed.
+var embeddedTestPriceIDs = map[string]bool{
+	"price_1UoBN4V05U9fZyxlPgkSbUXB": true,
+	"price_1UoBN6V05U9fZyxlahfyz52y": true,
+	"price_1UoBN7V05U9fZyxlGq8tWRhR": true,
+}
+
+// validateCallPacks enforces the explicit pack mode. Test is development-only and live is
+// production-only; each requires its own scope of key, webhook secret, catalogue and
+// owner inputs. Disabled never activates checkout.
 func (c Config) validateCallPacks() error {
 	if err := checkEnum("call_packs.mode", c.CallPacks.Mode, callPackModes); err != nil {
 		return err
@@ -943,11 +972,26 @@ func (c Config) validateCallPacks() error {
 	if environment == "" {
 		environment = "development"
 	}
-	if c.CallPacks.Mode != "test" {
+	switch c.CallPacks.Mode {
+	case "disabled":
+		return nil
+	case "test":
+		return c.validateTestCallPacks(environment)
+	case "live":
+		return c.validateLiveCallPacks(environment)
+	default:
 		return nil
 	}
+}
+
+func (c Config) validateTestCallPacks(environment string) error {
 	if environment == "production" {
 		return fmt.Errorf("config: call_packs.mode=test is refused in production")
+	}
+	if strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_live_") ||
+		strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "rk_live_") ||
+		strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "rk_test_") {
+		return fmt.Errorf("config: call_packs.mode=test requires a test-mode stripe.secret_key with prefix sk_test_")
 	}
 	if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_test_") {
 		return fmt.Errorf("config: call_packs.mode=test requires a test-mode stripe.secret_key with prefix sk_test_")
@@ -957,6 +1001,86 @@ func (c Config) validateCallPacks() error {
 	}
 	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
 		return fmt.Errorf("config: call_packs mode test requires http.public_url for checkout redirect URLs")
+	}
+	if c.hasLiveOnlyPackInputs() {
+		return fmt.Errorf("config: call_packs.mode=test refuses live-only pack settings")
+	}
+	return nil
+}
+
+func (c Config) validateLiveCallPacks(environment string) error {
+	if environment != "production" {
+		return fmt.Errorf("config: call_packs.mode=live is allowed only in production")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_live_") {
+		return fmt.Errorf("config: call_packs.mode=live requires a live-mode stripe.secret_key with prefix sk_live_")
+	}
+	if strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret) == "" {
+		return fmt.Errorf("config: call_packs mode live requires stripe.credits_live_webhook_secret")
+	}
+	if strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret) == strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret) {
+		return fmt.Errorf("config: call_packs mode live requires a separate live pack webhook secret")
+	}
+	if err := validateLivePublicURL(c.HTTP.PublicURL); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.Catalogue.Mode) != "live" {
+		return fmt.Errorf("config: call_packs.mode=live requires catalogue.mode=live")
+	}
+	prices := c.CallPacks.LivePriceIDs()
+	seen := make(map[string]string, len(prices))
+	for _, offerID := range []string{"calls-5", "calls-10", "calls-20"} {
+		priceID := prices[offerID]
+		if priceID == "" {
+			return fmt.Errorf("config: call_packs mode live requires a live Price ID for %s", offerID)
+		}
+		if !strings.HasPrefix(priceID, "price_") || strings.TrimSpace(priceID) != priceID || strings.ContainsAny(priceID, " \t\r\n") {
+			return fmt.Errorf("config: call_packs live Price ID for %s must start with price_", offerID)
+		}
+		if embeddedTestPriceIDs[priceID] {
+			return fmt.Errorf("config: call_packs live Price ID for %s must not reuse an embedded test Price ID", offerID)
+		}
+		if other, dup := seen[priceID]; dup {
+			return fmt.Errorf("config: call_packs live Price IDs for %s and %s must be distinct", other, offerID)
+		}
+		seen[priceID] = offerID
+	}
+	if c.CallPacks.TaxTreatment != "inclusive" && c.CallPacks.TaxTreatment != "exclusive" {
+		return fmt.Errorf("config: call_packs mode live requires explicit tax_treatment inclusive or exclusive")
+	}
+	if c.CallPacks.StripeTax != "enabled" && c.CallPacks.StripeTax != "disabled" {
+		return fmt.Errorf("config: call_packs mode live requires stripe_tax enabled or disabled")
+	}
+	if c.CallPacks.InvoiceCreation != "enabled" && c.CallPacks.InvoiceCreation != "disabled" {
+		return fmt.Errorf("config: call_packs mode live requires invoice_creation enabled or disabled")
+	}
+	if c.CallPacks.StripeTax == "enabled" && strings.TrimSpace(c.CallPacks.ProductTaxCode) == "" {
+		return fmt.Errorf("config: call_packs mode live with stripe_tax enabled requires an approved product_tax_code")
+	}
+	if strings.TrimSpace(c.CallPacks.TaxDisplay) == "" {
+		return fmt.Errorf("config: call_packs mode live requires an approved tax_display")
+	}
+	return nil
+}
+
+func (c Config) hasLiveOnlyPackInputs() bool {
+	return strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret) != "" ||
+		strings.TrimSpace(c.CallPacks.LivePriceCalls5) != "" ||
+		strings.TrimSpace(c.CallPacks.LivePriceCalls10) != "" ||
+		strings.TrimSpace(c.CallPacks.LivePriceCalls20) != "" ||
+		strings.TrimSpace(c.CallPacks.TaxTreatment) != "" ||
+		strings.TrimSpace(c.CallPacks.StripeTax) != "" ||
+		strings.TrimSpace(c.CallPacks.InvoiceCreation) != "" ||
+		strings.TrimSpace(c.CallPacks.TaxDisplay) != "" ||
+		strings.TrimSpace(c.CallPacks.ProductTaxCode) != ""
+}
+
+func validateLivePublicURL(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("config: call_packs mode live requires an https http.public_url")
+	}
+	if err := validatePublicURL(raw); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1009,9 +1133,9 @@ func (c Config) validateDemo() error {
 	return nil
 }
 
-// validateCatalogue enforces the payment-test catalogue boundary. The default shipping
-// source is always valid; payment_test requires development, test-mode pack checkout, a
-// test-scoped Stripe key and the separate webhook/public URL, and refuses enabled calls.
+// validateCatalogue enforces the catalogue-mode boundaries. The default shipping source
+// is always valid; payment_test requires development and test pack mode; live requires
+// production and live pack mode. Neither overlay is selectable per request.
 func (c Config) validateCatalogue() error {
 	mode := strings.TrimSpace(c.Catalogue.Mode)
 	if mode == "" {
@@ -1020,32 +1144,53 @@ func (c Config) validateCatalogue() error {
 	if err := checkEnum("catalogue.mode", mode, catalogueModes); err != nil {
 		return err
 	}
-	if mode != "payment_test" {
-		return nil
-	}
 	environment := c.Environment
 	if environment == "" {
 		environment = "development"
 	}
-	if environment == "production" {
-		return fmt.Errorf("config: catalogue.mode=payment_test is refused in production")
+	switch mode {
+	case "shipping":
+		return nil
+	case "payment_test":
+		if environment == "production" {
+			return fmt.Errorf("config: catalogue.mode=payment_test is refused in production")
+		}
+		if c.CallPacks.Mode != "test" {
+			return fmt.Errorf("config: catalogue.mode=payment_test requires call_packs.mode=test")
+		}
+		if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_test_") {
+			return fmt.Errorf("config: catalogue.mode=payment_test requires a test-mode stripe.secret_key with prefix sk_test_")
+		}
+		if strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret) == "" {
+			return fmt.Errorf("config: catalogue.mode=payment_test requires stripe.credits_webhook_secret")
+		}
+		if strings.TrimSpace(c.HTTP.PublicURL) == "" {
+			return fmt.Errorf("config: catalogue.mode=payment_test requires http.public_url")
+		}
+		if c.Calls.Enabled && strings.TrimSpace(c.Demo.Mode) != "mock" {
+			return fmt.Errorf("config: catalogue.mode=payment_test is refused while calls are enabled")
+		}
+		return nil
+	case "live":
+		if environment != "production" {
+			return fmt.Errorf("config: catalogue.mode=live is allowed only in production")
+		}
+		if c.CallPacks.Mode != "live" {
+			return fmt.Errorf("config: catalogue.mode=live requires call_packs.mode=live")
+		}
+		if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_live_") {
+			return fmt.Errorf("config: catalogue.mode=live requires a live-mode stripe.secret_key with prefix sk_live_")
+		}
+		if strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret) == "" {
+			return fmt.Errorf("config: catalogue.mode=live requires stripe.credits_live_webhook_secret")
+		}
+		if err := validateLivePublicURL(c.HTTP.PublicURL); err != nil {
+			return err
+		}
+		return nil
+	default:
+		return nil
 	}
-	if c.CallPacks.Mode != "test" {
-		return fmt.Errorf("config: catalogue.mode=payment_test requires call_packs.mode=test")
-	}
-	if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_test_") {
-		return fmt.Errorf("config: catalogue.mode=payment_test requires a test-mode stripe.secret_key with prefix sk_test_")
-	}
-	if strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret) == "" {
-		return fmt.Errorf("config: catalogue.mode=payment_test requires stripe.credits_webhook_secret")
-	}
-	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
-		return fmt.Errorf("config: catalogue.mode=payment_test requires http.public_url")
-	}
-	if c.Calls.Enabled && strings.TrimSpace(c.Demo.Mode) != "mock" {
-		return fmt.Errorf("config: catalogue.mode=payment_test is refused while calls are enabled")
-	}
-	return nil
 }
 
 // validatePublicSite checks the public-site origin and analytics selection. An empty
@@ -1408,102 +1553,109 @@ func redacted(value string) string {
 // NEVER include AccountSID, AuthToken, APIKey, or the Postgres DSN.
 func (c Config) Summary() map[string]any {
 	return map[string]any{
-		"http.addr":                             c.HTTP.Addr,
-		"http.public_url":                       c.HTTP.PublicURL,
-		"telephony.provider":                    c.Telephony.Provider,
-		"telephony.twilio.mode":                 c.Telephony.Twilio.Mode,
-		"telephony.twilio.ring_timeout_seconds": c.Telephony.Twilio.RingTimeoutSeconds,
-		"telephony.telnyx.connection_id":        c.Telephony.Telnyx.ConnectionID,
-		"telephony.telnyx.from_number":          c.Telephony.Telnyx.FromNumber,
-		"telephony.telnyx.ring_timeout_seconds": c.Telephony.Telnyx.RingTimeoutSeconds,
-		"telnyx.api_key":                        redacted(c.Telephony.Telnyx.APIKey),
-		"stt.provider":                          c.STT.Provider,
-		"tts.provider":                          c.TTS.Provider,
-		"dialogue.provider":                     c.Dialogue.Provider,
-		"openai.base_url":                       c.OpenAI.BaseURL,
-		"openai.dialogue_model":                 c.OpenAI.DialogueModel,
-		"openai.api_key":                        redacted(c.OpenAI.APIKey),
-		"deepseek.base_url":                     c.DeepSeek.BaseURL,
-		"deepseek.dialogue_model":               c.DeepSeek.DialogueModel,
-		"deepseek.api_key":                      redacted(c.DeepSeek.APIKey),
-		"notify.provider":                       c.Notify.Provider,
-		"notify.webhook.channel":                c.Notify.Webhook.Channel,
-		"notify.webhook.url":                    redacted(c.Notify.Webhook.URL),
-		"notifications.enabled":                 c.Notifications.Enabled,
-		"notifications.policy_file_configured":  strings.TrimSpace(c.Notifications.PolicyFile) != "",
-		"notifications.email_provider":          c.Notifications.EmailProvider,
-		"notifications.email_from":              c.Notifications.EmailFrom,
-		"notifications.email_key_configured":    strings.TrimSpace(c.Notifications.ResendAPIKey) != "",
-		"storage.provider":                      c.Storage.Provider,
-		"storage.local.dir":                     c.Storage.Local.Dir,
-		"postgres.dsn":                          redacted(c.Storage.Postgres.DSN),
-		"scheduler.enabled":                     c.Scheduler.Enabled,
-		"scheduler.tick":                        c.Scheduler.Tick.String(),
-		"scheduler.max_attempts":                c.Scheduler.MaxAttempts,
-		"scheduler.max_concurrent":              c.Scheduler.MaxConcurrent,
-		"scheduler.lease":                       c.Scheduler.Lease.String(),
-		"scheduler.busy_backoff":                c.Scheduler.BusyBackoff.String(),
-		"scheduler.no_answer_backoff":           c.Scheduler.NoAnswerBackoff.String(),
-		"scheduler.error_backoff":               c.Scheduler.ErrorBackoff.String(),
-		"scheduler.windows":                     c.Scheduler.WindowsJSON,
-		"api.idempotency_ttl":                   c.API.IdempotencyTTL.String(),
-		"environment":                           c.Environment,
-		"auth.mode":                             c.Auth.Mode,
-		"auth.session_ttl":                      c.Auth.SessionTTL.String(),
-		"auth.cookie_name":                      c.Auth.CookieName,
-		"auth.bcrypt_cost":                      c.Auth.BcryptCost,
-		"auth.methods":                          strings.Join(c.Auth.Methods, ","),
-		"firebase.project_id":                   c.Firebase.ProjectID,
-		"firebase.credentials_configured":       strings.TrimSpace(c.Firebase.CredentialsFile) != "",
-		"firebase.emulator_configured":          strings.TrimSpace(c.Firebase.EmulatorHost) != "",
-		"public_site.origin":                    c.PublicSite.Origin,
-		"public_site.google_site_verification":  c.PublicSite.GoogleSiteVerification,
-		"public_site.bing_site_verification":    c.PublicSite.BingSiteVerification,
-		"public_site.analytics_provider":        c.PublicSite.AnalyticsProvider,
-		"public_site.ga4_measurement_id":        c.PublicSite.GA4MeasurementID,
-		"payments.provider":                     c.Payments.Provider,
-		"stripe.secret_key":                     redacted(c.Payments.Stripe.SecretKey),
-		"stripe.webhook_secret":                 redacted(c.Payments.Stripe.WebhookSecret),
-		"stripe.price_id":                       c.Payments.Stripe.PriceID,
-		"recording.enabled":                     c.Recording.RecordingEnabled,
-		"transcript.enabled":                    c.Recording.TranscriptEnabled,
-		"audio.enabled":                         c.Recording.AudioEnabled,
-		"log.level":                             c.Log.Level,
-		"log.format":                            c.Log.Format,
-		"giggy.api_base_url":                    c.Giggy.BaseURL,
-		"giggy.tts.voice":                       c.Giggy.TTS.DefaultVoice,
-		"giggy.tts.mode":                        c.Giggy.TTS.Mode,
-		"giggy.api_key":                         redacted(c.Giggy.APIKey),
-		"intake_assistant.provider":             c.IntakeAssistant.Provider,
-		"intake_assistant.health_data_approved": c.IntakeAssistant.HealthDataApproved,
-		"intake_assistant.rate_limit_per_hour":  c.IntakeAssistant.RateLimitPerHour,
-		"intake_assistant.max_concurrent":       c.IntakeAssistant.MaxConcurrent,
-		"intake_assistant.timeout":              c.IntakeAssistant.Timeout.String(),
-		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
-		"call_packs.mode":                       c.CallPacks.Mode,
-		"catalogue.mode":                        c.Catalogue.Mode,
-		"demo.mode":                             c.Demo.Mode,
-		"calls.enabled":                         c.Calls.Enabled,
-		"calls.tick":                            c.Calls.Tick.String(),
-		"calls.max_concurrent":                  c.Calls.MaxConcurrent,
-		"calls.max_candidates":                  c.Calls.MaxCandidates,
-		"calls.lease":                           c.Calls.Lease.String(),
-		"calls.window_horizon_days":             c.Calls.WindowHorizonDays,
-		"call_transcript.enabled":               c.Transcript.Enabled,
-		"call_transcript.retention":             c.Transcript.Retention.String(),
-		"translator.provider":                   c.Translator.Provider,
-		"translator.health_data_approved":       c.Translator.HealthDataApproved,
-		"translator.timeout":                    c.Translator.Timeout.String(),
-		"translator.max_attempts":               c.Translator.MaxAttempts,
-		"stripe.credits_webhook_secret":         redacted(c.CallPacks.StripeCreditsWebhookSecret),
-		"retention.enabled":                     c.Retention.Enabled,
-		"retention.policy_file_configured":      strings.TrimSpace(c.Retention.PolicyFile) != "",
-		"retention.tick":                        c.Retention.Tick.String(),
-		"retention.batch":                       c.Retention.Batch,
-		"retention.account_deletion_tick":       c.Retention.AccountDeletionTick.String(),
-		"metrics.enabled":                       c.Metrics.Enabled,
-		"metrics.addr":                          c.Metrics.Addr,
-		"rate_limits.enabled":                   c.RateLimits.Enabled,
-		"rate_limits.overrides_configured":      strings.TrimSpace(c.RateLimits.JSON) != "",
+		"http.addr":                              c.HTTP.Addr,
+		"http.public_url":                        c.HTTP.PublicURL,
+		"telephony.provider":                     c.Telephony.Provider,
+		"telephony.twilio.mode":                  c.Telephony.Twilio.Mode,
+		"telephony.twilio.ring_timeout_seconds":  c.Telephony.Twilio.RingTimeoutSeconds,
+		"telephony.telnyx.connection_id":         c.Telephony.Telnyx.ConnectionID,
+		"telephony.telnyx.from_number":           c.Telephony.Telnyx.FromNumber,
+		"telephony.telnyx.ring_timeout_seconds":  c.Telephony.Telnyx.RingTimeoutSeconds,
+		"telnyx.api_key":                         redacted(c.Telephony.Telnyx.APIKey),
+		"stt.provider":                           c.STT.Provider,
+		"tts.provider":                           c.TTS.Provider,
+		"dialogue.provider":                      c.Dialogue.Provider,
+		"openai.base_url":                        c.OpenAI.BaseURL,
+		"openai.dialogue_model":                  c.OpenAI.DialogueModel,
+		"openai.api_key":                         redacted(c.OpenAI.APIKey),
+		"deepseek.base_url":                      c.DeepSeek.BaseURL,
+		"deepseek.dialogue_model":                c.DeepSeek.DialogueModel,
+		"deepseek.api_key":                       redacted(c.DeepSeek.APIKey),
+		"notify.provider":                        c.Notify.Provider,
+		"notify.webhook.channel":                 c.Notify.Webhook.Channel,
+		"notify.webhook.url":                     redacted(c.Notify.Webhook.URL),
+		"notifications.enabled":                  c.Notifications.Enabled,
+		"notifications.policy_file_configured":   strings.TrimSpace(c.Notifications.PolicyFile) != "",
+		"notifications.email_provider":           c.Notifications.EmailProvider,
+		"notifications.email_from":               c.Notifications.EmailFrom,
+		"notifications.email_key_configured":     strings.TrimSpace(c.Notifications.ResendAPIKey) != "",
+		"storage.provider":                       c.Storage.Provider,
+		"storage.local.dir":                      c.Storage.Local.Dir,
+		"postgres.dsn":                           redacted(c.Storage.Postgres.DSN),
+		"scheduler.enabled":                      c.Scheduler.Enabled,
+		"scheduler.tick":                         c.Scheduler.Tick.String(),
+		"scheduler.max_attempts":                 c.Scheduler.MaxAttempts,
+		"scheduler.max_concurrent":               c.Scheduler.MaxConcurrent,
+		"scheduler.lease":                        c.Scheduler.Lease.String(),
+		"scheduler.busy_backoff":                 c.Scheduler.BusyBackoff.String(),
+		"scheduler.no_answer_backoff":            c.Scheduler.NoAnswerBackoff.String(),
+		"scheduler.error_backoff":                c.Scheduler.ErrorBackoff.String(),
+		"scheduler.windows":                      c.Scheduler.WindowsJSON,
+		"api.idempotency_ttl":                    c.API.IdempotencyTTL.String(),
+		"environment":                            c.Environment,
+		"auth.mode":                              c.Auth.Mode,
+		"auth.session_ttl":                       c.Auth.SessionTTL.String(),
+		"auth.cookie_name":                       c.Auth.CookieName,
+		"auth.bcrypt_cost":                       c.Auth.BcryptCost,
+		"auth.methods":                           strings.Join(c.Auth.Methods, ","),
+		"firebase.project_id":                    c.Firebase.ProjectID,
+		"firebase.credentials_configured":        strings.TrimSpace(c.Firebase.CredentialsFile) != "",
+		"firebase.emulator_configured":           strings.TrimSpace(c.Firebase.EmulatorHost) != "",
+		"public_site.origin":                     c.PublicSite.Origin,
+		"public_site.google_site_verification":   c.PublicSite.GoogleSiteVerification,
+		"public_site.bing_site_verification":     c.PublicSite.BingSiteVerification,
+		"public_site.analytics_provider":         c.PublicSite.AnalyticsProvider,
+		"public_site.ga4_measurement_id":         c.PublicSite.GA4MeasurementID,
+		"payments.provider":                      c.Payments.Provider,
+		"stripe.secret_key":                      redacted(c.Payments.Stripe.SecretKey),
+		"stripe.webhook_secret":                  redacted(c.Payments.Stripe.WebhookSecret),
+		"stripe.price_id":                        c.Payments.Stripe.PriceID,
+		"recording.enabled":                      c.Recording.RecordingEnabled,
+		"transcript.enabled":                     c.Recording.TranscriptEnabled,
+		"audio.enabled":                          c.Recording.AudioEnabled,
+		"log.level":                              c.Log.Level,
+		"log.format":                             c.Log.Format,
+		"giggy.api_base_url":                     c.Giggy.BaseURL,
+		"giggy.tts.voice":                        c.Giggy.TTS.DefaultVoice,
+		"giggy.tts.mode":                         c.Giggy.TTS.Mode,
+		"giggy.api_key":                          redacted(c.Giggy.APIKey),
+		"intake_assistant.provider":              c.IntakeAssistant.Provider,
+		"intake_assistant.health_data_approved":  c.IntakeAssistant.HealthDataApproved,
+		"intake_assistant.rate_limit_per_hour":   c.IntakeAssistant.RateLimitPerHour,
+		"intake_assistant.max_concurrent":        c.IntakeAssistant.MaxConcurrent,
+		"intake_assistant.timeout":               c.IntakeAssistant.Timeout.String(),
+		"call_cards.max_credit_spend":            c.CallCards.MaxCreditSpend,
+		"call_packs.mode":                        c.CallPacks.Mode,
+		"call_packs.live_prices_configured":      c.CallPacks.LivePriceCalls5 != "" && c.CallPacks.LivePriceCalls10 != "" && c.CallPacks.LivePriceCalls20 != "",
+		"call_packs.tax_treatment":               c.CallPacks.TaxTreatment,
+		"call_packs.stripe_tax":                  c.CallPacks.StripeTax,
+		"call_packs.invoice_creation":            c.CallPacks.InvoiceCreation,
+		"call_packs.tax_display_configured":      strings.TrimSpace(c.CallPacks.TaxDisplay) != "",
+		"call_packs.product_tax_code_configured": strings.TrimSpace(c.CallPacks.ProductTaxCode) != "",
+		"call_packs.live_webhook_secret":         redacted(c.CallPacks.StripeCreditsLiveWebhookSecret),
+		"catalogue.mode":                         c.Catalogue.Mode,
+		"demo.mode":                              c.Demo.Mode,
+		"calls.enabled":                          c.Calls.Enabled,
+		"calls.tick":                             c.Calls.Tick.String(),
+		"calls.max_concurrent":                   c.Calls.MaxConcurrent,
+		"calls.max_candidates":                   c.Calls.MaxCandidates,
+		"calls.lease":                            c.Calls.Lease.String(),
+		"calls.window_horizon_days":              c.Calls.WindowHorizonDays,
+		"call_transcript.enabled":                c.Transcript.Enabled,
+		"call_transcript.retention":              c.Transcript.Retention.String(),
+		"translator.provider":                    c.Translator.Provider,
+		"translator.health_data_approved":        c.Translator.HealthDataApproved,
+		"translator.timeout":                     c.Translator.Timeout.String(),
+		"translator.max_attempts":                c.Translator.MaxAttempts,
+		"stripe.credits_webhook_secret":          redacted(c.CallPacks.StripeCreditsWebhookSecret),
+		"retention.enabled":                      c.Retention.Enabled,
+		"retention.policy_file_configured":       strings.TrimSpace(c.Retention.PolicyFile) != "",
+		"retention.tick":                         c.Retention.Tick.String(),
+		"retention.batch":                        c.Retention.Batch,
+		"retention.account_deletion_tick":        c.Retention.AccountDeletionTick.String(),
+		"metrics.enabled":                        c.Metrics.Enabled,
+		"metrics.addr":                           c.Metrics.Addr,
+		"rate_limits.enabled":                    c.RateLimits.Enabled,
+		"rate_limits.overrides_configured":       strings.TrimSpace(c.RateLimits.JSON) != "",
 	}
 }
