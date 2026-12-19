@@ -55,12 +55,13 @@ sweeps, a log/test-fake-only email worker, the notification centre/preferences a
 appointments views, the staff allowlist + just-in-time grant + append-only audit support
 read path, and the `insteadly-support`/`insteadly-notify` operator CLIs. Notifications,
 email and support default off and are refused in production; no live email/Firebase staff
-account/provider is used. Retention/export/delete/operations (5B) are in review/open; the
-SEO/pilot (5C) increment is not implemented. See [docs/notifications.md](docs/notifications.md)
-and [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
+account/provider is used. Retention/export/delete/operations (5B) merged as PR #35
+(`f7a248c`); SEO/pilot (5C) is in review/open. See
+[docs/notifications.md](docs/notifications.md) and
+[docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
-**MVP Stage 5B (retention/export/delete + operations) is in review/open as
-[PR #35](https://github.com/artemidius/Insteadly/pull/35) on `feat/mvp-phase5b`.** It adds migration `0011_retention_deletion.sql` (applied set
+**MVP Stage 5B (retention/export/delete + operations) merged as
+[PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`).** It adds migration `0011_retention_deletion.sql` (applied set
 `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays absent): fail-closed owner/counsel retention
 policy and legal holds, bounded leased retention/account-deletion jobs with content-free
 proof, the Stage 2 deletion extension (provider-first unchanged, active calls cancelled/
@@ -70,8 +71,22 @@ copy), audited reversible call/checkout restrictions, default-off in-process HTT
 limits, an optional loopback metrics listener, backup/restore scripts with a local
 restore drill (`make test-backup-restore`) and operations runbooks. Retention/export/
 deletion/metrics/rate limits default off; production retention/deletion remain refused.
-No 5C/SEO/pilot work, live provider/backup/monitoring/payment call or production claim.
-See [docs/runbooks/README.md](docs/runbooks/README.md) and
+No 5C/SEO/pilot work was part of 5B, and no live provider/backup/monitoring/payment call
+or production claim was made. See [docs/runbooks/README.md](docs/runbooks/README.md) and
+[docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
+
+**MVP Stage 5C (SEO/LLM launch measurement + pilot readiness) is in review/open on
+`feat/mvp-phase5c`.** It adds no migration and changes no product behavior or
+indexability: tests lock the private-route/noindex and reviewed-English-only boundary;
+owner-run Search Console/Bing/GA4/crawler/referral and prompt-baseline templates are
+documented; `insteadly-preflight` is a read-only local readiness report; a deterministic
+loopback pilot smoke covers the synthetic journey; and a pilot sign-off checklist names
+owners and leaves every live/legal/provider/backup/support gate open. No live
+Search Console/Bing/GA4/crawler/email/Stripe/phone/LLM call is made and no pilot or
+production launch is claimed. See [docs/runbooks/pilot-readiness.md](docs/runbooks/pilot-readiness.md),
+[docs/runbooks/pilot-smoke.md](docs/runbooks/pilot-smoke.md),
+[docs/runbooks/seo-measurement.md](docs/runbooks/seo-measurement.md),
+[docs/seo/prompt-baseline.md](docs/seo/prompt-baseline.md) and
 [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
 C4's conversation engine is proven credential-free against loopback fake Giggy speech and
@@ -369,6 +384,7 @@ the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deep
 | `make web-build` | `cd web && npm ci && npm run build` (no tests) |
 | `make web-e2e` | build the embedded binary and run Playwright/axe against loopback (one-time `cd web && npx playwright install chromium`) |
 | `make run` | `go run ./cmd/insteadly` |
+| `go run ./cmd/insteadly-preflight` | read-only Stage 5C local readiness report (no mutation/live provider call; owner gates print open) |
 | `make test` | `go test -race -count=1 ./...` |
 | `make test-postgres` | `go test -tags postgres -count=1 ./...`; **requires Docker** (testcontainers `postgres:16-alpine`), not part of `verify` |
 | `make cover` | tests with coverage + one-line total |

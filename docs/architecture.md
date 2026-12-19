@@ -797,4 +797,19 @@ deletion boundary is unchanged and the data worker never calls the provider. Fin
 rows stay with `request_id` detached; support audit/proof are content-free. HTTP rate
 limits are default-off in-process middleware, and audited restrictions are enforced by the
 existing call scheduler/checkout service without weakening existing caps. Backup/restore
-scripts and runbooks are local/test-only; no 5C/SEO/pilot work is included.
+scripts and runbooks are local/test-only; no 5C/SEO/pilot work was included in 5B.
+
+Stage 5C adds no migration, runtime worker or product behavior. The existing publicsite
+and httpapi boundaries are locked by tests: only the reviewed English pages remain
+indexable and the new /app surfaces, account/export APIs and other private routes stay
+noindex/no-store or robots-disallowed with no private path in sitemaps, hreflang, JSON-LD
+or robots allow rules. `cmd/insteadly-preflight` is read-only: it uses
+`local.OpenReadOnly` or `postgres.New` plus `AppliedMigrationVersions` (no migration),
+loads configured policies, prints safe state/counts and marks external owner gates open.
+`web/e2e/pilot.spec.ts` runs a deterministic loopback smoke against an isolated test-only
+fixture instance with fake email capture, staff/grant fixture, synthetic retention policy,
+shared fixture clock and deterministic hooks; all live/legal/provider/backup/support gates
+remain open. See [runbooks/pilot-readiness.md](runbooks/pilot-readiness.md),
+[runbooks/pilot-smoke.md](runbooks/pilot-smoke.md),
+[runbooks/seo-measurement.md](runbooks/seo-measurement.md) and
+[seo/prompt-baseline.md](seo/prompt-baseline.md).
