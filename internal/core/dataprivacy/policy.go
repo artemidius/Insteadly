@@ -1,7 +1,9 @@
 // Package dataprivacy owns the Stage 5B fail-closed retention policy, holds, bounded
 // retention/account-deletion jobs and the synchronous owner export. No legal or
-// retention period is defined here: every period comes from an owner/counsel-reviewed
-// policy file. No policy file is committed to the repository.
+// retention period is defined here: every period comes from a policy file. The only
+// committed artifact is a clearly provisional, not-owner-reviewed export-enabling file
+// (deploy/phase6c/retention-policy.provisional.json); the reviewed retention policy
+// remains an owner/counsel gate.
 package dataprivacy
 
 import (

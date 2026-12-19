@@ -1,0 +1,14 @@
+{
+  "version": "phase6c-provisional-not-owner-reviewed-1",
+  "retention": {
+    "transcript_segments": {"mode": "record_expiry"},
+    "call_health": {"period": "P30D"},
+    "notifications": {"period": "P30D"},
+    "email_suppressions": {"period": "P30D"},
+    "legal_acceptances": {"period": "P365D", "on_account_deletion": "retain"},
+    "data_rights_records": {"period": "P365D"},
+    "support_audit": {"retain": true},
+    "financial_records": {"purge": false}
+  },
+  "export": {"include_support_audit_summaries": false, "include_third_party_speech": false}
+}

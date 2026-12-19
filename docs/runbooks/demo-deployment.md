@@ -185,6 +185,11 @@ INSTEADLY_FIREBASE_CREDENTIALS_FILE=/etc/insteadly/firebase-adminsdk.json
 # Isolation flag: default off. Only meaningful in non-production with firebase mode and
 # the phone method; config refuses it in production.
 INSTEADLY_AUTH_TEST_PHONE_FALLBACK=false
+
+# Owner export works with the provisional policy file while the retention/deletion
+# workers stay off. The artifact is not-owner-reviewed; its periods are placeholders.
+INSTEADLY_RETENTION_POLICY_FILE=<host path to deploy/phase6c/retention-policy.provisional.json>
+INSTEADLY_RETENTION_ENABLED=false
 ```
 
 Deployment checks and constraints:
@@ -199,6 +204,16 @@ Deployment checks and constraints:
   call packs and Stage 5 notifications/support. Coordinate the label change with 6D/6F.
   The production startup gate (legal readiness, zero legacy password users, no emulator, no
   test-phone fallback) is exercised by Go tests rather than by this deployment.
+- The Stage 6C export fix sets `INSTEADLY_RETENTION_POLICY_FILE` to the provisional
+  `deploy/phase6c/retention-policy.provisional.json` artifact with
+  `INSTEADLY_RETENTION_ENABLED=false`. This wires `DataPrivacy` so
+  `POST /api/v1/account/exports` no longer returns `503 export_unavailable`; it does not
+  run the retention or account-deletion data workers. The provisional version is marked
+  `not-owner-reviewed`, its retention periods are placeholders and
+  `legal_acceptances.on_account_deletion` is conservatively `retain`. Account deletion
+  still removes provider sign-in immediately, tombstones the email and revokes sessions,
+  while remaining data deletion stays pending for a later reviewed retention pass. Do not
+  enable the workers until owner/counsel review.
 - Recommended launch methods while providers are blocked: omit `apple` (Firebase reports
   client ID `Insteadly.org` with an empty `appleSignInConfig`) and keep `phone` only for the
   verification path. Live phone sending is blocked by Firebase billing
