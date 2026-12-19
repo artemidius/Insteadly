@@ -26,7 +26,8 @@
   stays absent). **Stage 5B retention/export/delete/operations merged as
   [PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`)** (migration
   `0011_retention_deletion.sql`; applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays
-  absent); 5C SEO/LLM + pilot is in review/open on `feat/mvp-phase5c` (no migration).
+  absent); 5C SEO/LLM + pilot is in review/open as
+  [PR #36](https://github.com/artemidius/Insteadly/pull/36) on `feat/mvp-phase5c` (no migration).
   Real-phone, G3a/b/c, legal/provider,
   live-translation and consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
@@ -135,7 +136,8 @@
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
 - **Current chunk:** MVP Phase 4 Stage 5C — SEO/LLM launch measurement and pilot
-  readiness on `feat/mvp-phase5c` is **in review/open** (no migration). Stage 5A/5B
+  readiness on `feat/mvp-phase5c` is **in review/open** as
+  [PR #36](https://github.com/artemidius/Insteadly/pull/36) (no migration). Stage 5A/5B
   merged; Stage 4 complete. It adds private-noindex/reviewed-locale boundary tests,
   owner SEO/LLM measurement + prompt-baseline templates, the read-only
   `insteadly-preflight` command, the isolated deterministic local pilot smoke and the
@@ -199,7 +201,7 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 5C SEO/LLM launch measurement + pilot readiness in review/open (Europe/Vienna)
+### 2026-12-19 — MVP Stage 5C SEO/LLM launch measurement + pilot readiness in review/open ([PR #36](https://github.com/artemidius/Insteadly/pull/36), Europe/Vienna)
 
 - Implemented 5C only on `feat/mvp-phase5c` from merged 5B (`f7a248c`), with **no
   migration** (version 3 still absent), no product/payment/call/credit/transcript/

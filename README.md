@@ -56,7 +56,8 @@ appointments views, the staff allowlist + just-in-time grant + append-only audit
 read path, and the `insteadly-support`/`insteadly-notify` operator CLIs. Notifications,
 email and support default off and are refused in production; no live email/Firebase staff
 account/provider is used. Retention/export/delete/operations (5B) merged as PR #35
-(`f7a248c`); SEO/pilot (5C) is in review/open. See
+(`f7a248c`); SEO/pilot (5C) is in review/open as
+[PR #36](https://github.com/artemidius/Insteadly/pull/36). See
 [docs/notifications.md](docs/notifications.md) and
 [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
@@ -75,8 +76,8 @@ No 5C/SEO/pilot work was part of 5B, and no live provider/backup/monitoring/paym
 or production claim was made. See [docs/runbooks/README.md](docs/runbooks/README.md) and
 [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
-**MVP Stage 5C (SEO/LLM launch measurement + pilot readiness) is in review/open on
-`feat/mvp-phase5c`.** It adds no migration and changes no product behavior or
+**MVP Stage 5C (SEO/LLM launch measurement + pilot readiness) is in review/open as
+[PR #36](https://github.com/artemidius/Insteadly/pull/36) on `feat/mvp-phase5c`.** It adds no migration and changes no product behavior or
 indexability: tests lock the private-route/noindex and reviewed-English-only boundary;
 owner-run Search Console/Bing/GA4/crawler/referral and prompt-baseline templates are
 documented; `insteadly-preflight` is a read-only local readiness report; a deterministic
