@@ -154,11 +154,21 @@ label {
   margin: 0;
 }
 
+.topbar > * {
+  min-inline-size: 0;
+}
+
 .account {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   color: var(--muted);
+  min-inline-size: 0;
+}
+
+.account span {
+  overflow-wrap: anywhere;
 }
 
 .layout {
@@ -646,6 +656,10 @@ legend {
 
 @media (max-width: 640px) {
   .page-body {
+    padding-inline: 0.85rem;
+  }
+
+  .topbar {
     padding-inline: 0.85rem;
   }
 
