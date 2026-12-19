@@ -136,19 +136,21 @@ func TestStage3BCreditsRoundTripAndConcurrentReserve(t *testing.T) {
 	}
 	wg.Wait()
 	close(results)
-	success, insufficient := 0, 0
+	success, conflicts := 0, 0
 	for err := range results {
 		switch {
 		case err == nil:
 			success++
-		case errors.Is(err, ports.ErrInsufficientCredits):
-			insufficient++
+		case errors.Is(err, ports.ErrConflict):
+			// Stage 4A's one-outstanding-reservation rule now rejects the loser before
+			// lot availability is considered.
+			conflicts++
 		default:
 			t.Fatalf("unexpected reserve error: %v", err)
 		}
 	}
-	if success != 1 || insufficient != 1 {
-		t.Fatalf("reserve race success=%d insufficient=%d", success, insufficient)
+	if success != 1 || conflicts != 1 {
+		t.Fatalf("reserve race success=%d conflicts=%d", success, conflicts)
 	}
 
 	// Exactly one lot per purchase is enforced by the unique constraint. The duplicate

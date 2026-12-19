@@ -86,6 +86,7 @@ type AdjustInput struct {
 type ReserveInput struct {
 	UserID         domain.UserID
 	RequestID      domain.CallRequestID
+	CallID         *domain.CallID
 	Actor          string
 	Reason         string
 	IdempotencyKey string
@@ -576,7 +577,7 @@ func (s *Service) requestForReserve(ctx context.Context, userID domain.UserID, i
 	if err != nil {
 		return domain.CallRequest{}, err
 	}
-	if req.Status != "confirmed" {
+	if req.Status != domain.RequestConfirmed && req.Status != domain.RequestNeedsCredits {
 		return domain.CallRequest{}, ports.ErrInvalidInput
 	}
 	return req, nil
@@ -611,8 +612,30 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 			if existing.RequestID != in.RequestID {
 				return ports.ErrConflict
 			}
+			if in.CallID != nil && existing.CallID != nil && *existing.CallID != *in.CallID {
+				return ports.ErrConflict
+			}
 			out = existing
 			return nil
+		}
+		reservations, err := tx.ListReservations(in.UserID)
+		if err != nil {
+			return err
+		}
+		consumed := 0
+		for _, existing := range reservations {
+			if existing.RequestID == in.RequestID && existing.State == domain.ReservationReserved {
+				return ports.ErrConflict
+			}
+			if in.CallID != nil && existing.CallID != nil && *existing.CallID == *in.CallID {
+				return ports.ErrConflict
+			}
+			if existing.RequestID == in.RequestID && existing.State == domain.ReservationConsumed {
+				consumed += existing.Credits
+			}
+		}
+		if req.Target.MaxCreditSpend > 0 && consumed >= req.Target.MaxCreditSpend {
+			return ports.ErrInsufficientCredits
 		}
 		if err := s.expireDueTx(ctx, tx, in.UserID, now, "system", "lot expired"); err != nil {
 			return err
@@ -659,7 +682,7 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 			}
 			reservation := domain.CreditReservation{
 				ID: domain.NewCreditReservationID(), UserID: in.UserID, LotID: lot.ID,
-				RequestID: in.RequestID, Credits: 1, State: domain.ReservationReserved,
+				RequestID: in.RequestID, CallID: in.CallID, Credits: 1, State: domain.ReservationReserved,
 				IdempotencyKey: in.IdempotencyKey, ReservedAt: now,
 			}
 			if err := tx.InsertReservation(reservation); err != nil {
@@ -668,7 +691,7 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 			entry := domain.CreditLedgerEntry{
 				ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: lot.ID,
 				PurchaseID: lot.PurchaseID, ReservationID: &reservation.ID,
-				RequestID: &reservation.RequestID, Kind: domain.CreditReserve, Credits: 1,
+				RequestID: &reservation.RequestID, CallID: in.CallID, Kind: domain.CreditReserve, Credits: 1,
 				Actor: in.Actor, Reason: in.Reason,
 				IdempotencyKey: "reserve:" + string(reservation.ID), CreatedAt: now,
 			}
@@ -681,6 +704,31 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 		return ports.ErrInsufficientCredits
 	})
 	return out, err
+}
+
+// RequestCreditUsage returns the number of reserved and consumed credits for one
+// owner request, derived from existing reservations. It is additive read-only support
+// for the calls scheduler's max-spend and candidate decisions.
+func (s *Service) RequestCreditUsage(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID) (reserved, consumed int, err error) {
+	err = s.Store.WithUserLock(ctx, userID, func(tx ports.CreditTx) error {
+		reservations, err := tx.ListReservations(userID)
+		if err != nil {
+			return err
+		}
+		for _, r := range reservations {
+			if r.RequestID != requestID {
+				continue
+			}
+			switch r.State {
+			case domain.ReservationReserved:
+				reserved += r.Credits
+			case domain.ReservationConsumed:
+				consumed += r.Credits
+			}
+		}
+		return nil
+	})
+	return reserved, consumed, err
 }
 
 // Consume marks an outstanding reservation consumed. Consuming an already consumed

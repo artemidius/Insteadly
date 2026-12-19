@@ -34,6 +34,18 @@ the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
 [docs/deepseek.md](docs/deepseek.md)). The original Mistral C2 stack is retired; its adapters
 and protocol doc were removed and remain in git history.
 
+**MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
+appointments) is in review/open on `feat/mvp-phase4a`.** It reuses the existing runner/agent
+through a second composition over durable `call_attempts`, adds migration
+`0007_call_requests_scheduling.sql` (applied set `{1,2,4,5,6,7}`; version 3 stays absent),
+credit reserve-before-call plus exact connected-call consume/release, owner cancellation,
+kill-switch control, appointment creation only from a tool-confirmed booking, and owner
+request/appointment APIs with noindex SPA UI. Normal tests remain fake/loopback-only; the
+real-phone, G3a/b/c, legal/provider, real-translation and consumer/tax/credit-term gates
+remain open. Live translated transcript, translation worker/adapters, transcript storage/
+SSE/UI, migration `0008`, notifications and retention jobs are **not** implemented (4B/Stage
+5).
+
 C4's conversation engine is proven credential-free against loopback fake Giggy speech and
 DeepSeek chat servers plus scripted fake telephony, and the full C4 unit/race suite is green,
 plus the historical real-Mistral no-phone live gate (barge-in with clear, deterministic IVR,
@@ -113,7 +125,7 @@ lot, an append-only grant/reserve/consume/release/expire/refund/adjustment ledge
 market-scoped reservations with earliest-expiring-first and reservation-before-expiry
 rules, derived owner balances/ledger/purchase APIs, the `/app/credits` purchase UI, the
 public pricing CTA and the operator-only `cmd/insteadly-credits` CLI/reconciliation report.
-Migration `0006_purchases_credits` is additive; the applied set is `{1,2,4,5,6}` and
+Migration `0006_purchases_credits` is additive; Stage 3B's applied set was `{1,2,4,5,6}` and
 version 3 remains absent. Production pack checkout stays disabled because the shipping
 market is disabled and tax treatment is still `pending_review`; normal tests use an
 in-repo fake Stripe server. No calls/scheduler/appointments/subscriptions/live payments

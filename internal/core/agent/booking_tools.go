@@ -26,6 +26,7 @@ type bookingExecutor struct {
 	orderID     domain.OrderID
 	now         func() time.Time
 	preferences []domain.TimeRange
+	brief       *domain.CallBrief
 
 	proposal     *proposedSlot
 	confirmation *confirmedSlot
@@ -51,7 +52,7 @@ var _ ToolExecutor = (*bookingExecutor)(nil)
 
 func newBookingExecutor(order domain.Order, orders ports.OrderStore, now func() time.Time) *bookingExecutor {
 	prefs := append([]domain.TimeRange(nil), order.Patient.PreferredSlots...)
-	return &bookingExecutor{orders: orders, orderID: order.ID, now: now, preferences: prefs}
+	return &bookingExecutor{orders: orders, orderID: order.ID, now: now, preferences: prefs, brief: order.Brief}
 }
 
 // Execute dispatches one tool call. Unknown tools are a model-visible error, never an
@@ -312,6 +313,12 @@ func (e *bookingExecutor) ValidateOutcome(out *domain.Outcome) error {
 	out.BookedSlot.DateTime = e.confirmation.start
 	out.BookedSlot.Doctor = firstNonBlank(doctor, e.confirmation.doctor)
 	out.BookedSlot.Practice = firstNonBlank(practice, e.confirmation.practice)
+	// The additive end/confirmation fields are call-request-path only. Legacy nil-brief
+	// booked outcomes keep their previous JSON shape byte-for-byte.
+	if e.brief != nil {
+		out.BookedSlot.EndsAt = e.confirmation.end
+		out.BookedSlot.ConfirmationCode = e.confirmation.code
+	}
 	return nil
 }
 
@@ -347,6 +354,9 @@ func parseInterval(rawStart, rawEnd string) (time.Time, time.Time, bool) {
 func (e *bookingExecutor) slotAllowed(start, end time.Time) bool {
 	if !start.After(e.now()) {
 		return false
+	}
+	if e.brief != nil {
+		return briefSlotAllowed(e.brief, start, end)
 	}
 	if len(e.orderPreferences()) == 0 {
 		return true

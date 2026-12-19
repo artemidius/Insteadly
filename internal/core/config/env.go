@@ -202,6 +202,60 @@ var registry = map[string]setter{
 	"INSTEADLY_CALL_CARD_MAX_CREDIT_SPEND": {
 		apply: intSetter(func(c *Config, v int) { c.CallCards.MaxCreditSpend = v }),
 	},
+	"INSTEADLY_CALLS_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Calls.Enabled = v }),
+	},
+	"INSTEADLY_CALLS_TICK": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Calls.Tick = v }),
+	},
+	"INSTEADLY_CALLS_MAX_CONCURRENT": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxConcurrent = v }),
+	},
+	"INSTEADLY_CALLS_MAX_CANDIDATES": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxCandidates = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ATTEMPTS_PER_CANDIDATE": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxAttemptsPerCandidate = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ATTEMPTS_PER_REQUEST": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxAttemptsPerRequest = v }),
+	},
+	"INSTEADLY_CALLS_LEASE": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Calls.Lease = v }),
+	},
+	"INSTEADLY_CALLS_BUSY_BACKOFF": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Calls.BusyBackoff = v }),
+	},
+	"INSTEADLY_CALLS_NO_ANSWER_BACKOFF": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Calls.NoAnswerBackoff = v }),
+	},
+	"INSTEADLY_CALLS_ERROR_BACKOFF": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Calls.ErrorBackoff = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ACTIVE_PER_USER": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxActivePerUser = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ACTIVE_PER_PRACTICE": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxActivePerPractice = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ATTEMPTS_PER_USER_24H": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxAttemptsPerUser24h = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ATTEMPTS_PER_USER_PRACTICE_24H": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxAttemptsPerUserPractice24h = v }),
+	},
+	"INSTEADLY_CALLS_MAX_ATTEMPTS_PER_PRACTICE_24H": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.MaxAttemptsPerPractice24h = v }),
+	},
+	"INSTEADLY_CALLS_WINDOW_HORIZON_DAYS": {
+		apply: intSetter(func(c *Config, v int) { c.Calls.WindowHorizonDays = v }),
+	},
+	"INSTEADLY_CALLS_CREDIT_RETRY": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Calls.CreditRetry = v }),
+	},
+	"INSTEADLY_CALL_LANGUAGE_PROFILES": {
+		apply: strSetter(func(c *Config, v string) { c.Calls.LanguageProfilesJSON = v }),
+	},
 	"INSTEADLY_CALL_PACKS_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.CallPacks.Mode = v }),
 	},
@@ -307,6 +361,26 @@ func defaults() Config {
 		},
 		CallCards: CallCards{MaxCreditSpend: 1},
 		CallPacks: CallPacks{Mode: "disabled"},
+		Calls: Calls{
+			Enabled:                       false,
+			Tick:                          5 * time.Second,
+			MaxConcurrent:                 4,
+			MaxCandidates:                 5,
+			MaxAttemptsPerCandidate:       3,
+			MaxAttemptsPerRequest:         6,
+			Lease:                         10 * time.Minute,
+			BusyBackoff:                   15 * time.Minute,
+			NoAnswerBackoff:               30 * time.Minute,
+			ErrorBackoff:                  5 * time.Minute,
+			MaxActivePerUser:              1,
+			MaxActivePerPractice:          1,
+			MaxAttemptsPerUser24h:         10,
+			MaxAttemptsPerUserPractice24h: 3,
+			MaxAttemptsPerPractice24h:     5,
+			WindowHorizonDays:             28,
+			CreditRetry:                   5 * time.Minute,
+			LanguageProfilesJSON:          DefaultCallLanguageProfiles,
+		},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",

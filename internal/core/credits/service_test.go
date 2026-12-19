@@ -747,3 +747,69 @@ func (r *rejectingPackPayments) RetrievePackCheckout(ctx context.Context, p doma
 func (r *rejectingPackPayments) HandleWebhook(context.Context, []byte, string) (domain.PackPaymentEvent, bool, error) {
 	return domain.PackPaymentEvent{}, false, errors.New("bad signature")
 }
+
+func TestStage4AReserveEligibilityCallLinkOutstandingAndMaxSpend(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	if _, err := f.svc.GrantAdmin(ctx, AdminGrantInput{UserID: f.user, Credits: 3, MarketID: "at-vienna",
+		MarketTimezone: "Europe/Vienna", ExpiresAt: f.now.Add(48 * time.Hour), Actor: "op",
+		Reason: "stage4a", IdempotencyKey: "stage4a-grant"}); err != nil {
+		t.Fatal(err)
+	}
+	req := f.addRequest("request-stage4a", "at-vienna")
+	// Only confirmed/needs_credits are reserve-eligible.
+	rec := f.requests.requests[req]
+	rec.Status = domain.RequestScheduled
+	f.requests.requests[req] = rec
+	if _, err := f.svc.Reserve(ctx, ReserveInput{UserID: f.user, RequestID: req, Actor: "test",
+		Reason: "scheduled", IdempotencyKey: "scheduled"}); !errors.Is(err, ports.ErrInvalidInput) {
+		t.Fatalf("scheduled reserve err = %v", err)
+	}
+	rec.Status = domain.RequestConfirmed
+	rec.Target.MaxCreditSpend = 1
+	f.requests.requests[req] = rec
+	callID := domain.CallID("call-stage4a")
+	first, err := f.svc.Reserve(ctx, ReserveInput{UserID: f.user, RequestID: req, CallID: &callID,
+		Actor: "test", Reason: "first", IdempotencyKey: "first"})
+	if err != nil {
+		t.Fatalf("first reserve: %v", err)
+	}
+	if first.CallID == nil || *first.CallID != callID {
+		t.Fatalf("call link = %v, want %s", first.CallID, callID)
+	}
+	usageReserved, usageConsumed, err := f.svc.RequestCreditUsage(ctx, f.user, req)
+	if err != nil || usageReserved != 1 || usageConsumed != 0 {
+		t.Fatalf("usage after reserve = %d/%d err=%v", usageReserved, usageConsumed, err)
+	}
+	// One outstanding reservation per request.
+	secondCall := domain.CallID("call-stage4a-second")
+	if _, err := f.svc.Reserve(ctx, ReserveInput{UserID: f.user, RequestID: req, CallID: &secondCall,
+		Actor: "test", Reason: "second", IdempotencyKey: "second"}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("second outstanding reserve err = %v", err)
+	}
+	// Consume one, then max-spend blocks another reservation even in needs_credits.
+	if _, err := f.svc.Consume(ctx, ConsumeInput{UserID: f.user, ReservationID: first.ID, CallID: &callID,
+		Actor: "test", Reason: "connected", IdempotencyKey: "consume-stage4a"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.Status = domain.RequestNeedsCredits
+	f.requests.requests[req] = rec
+	if _, err := f.svc.Reserve(ctx, ReserveInput{UserID: f.user, RequestID: req, CallID: &secondCall,
+		Actor: "test", Reason: "max", IdempotencyKey: "max"}); !errors.Is(err, ports.ErrInsufficientCredits) {
+		t.Fatalf("max-spend reserve err = %v", err)
+	}
+	// The same call ID cannot be reused by another request, even after release.
+	other := f.addRequest("request-stage4a-other", "at-vienna")
+	recOther := f.requests.requests[other]
+	recOther.Target.MaxCreditSpend = 1
+	f.requests.requests[other] = recOther
+	duplicateCall := callID
+	if _, err := f.svc.Reserve(ctx, ReserveInput{UserID: f.user, RequestID: other, CallID: &duplicateCall,
+		Actor: "test", Reason: "duplicate call", IdempotencyKey: "duplicate-call"}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("duplicate call-id reserve err = %v", err)
+	}
+	reserved, consumed, err := f.svc.RequestCreditUsage(ctx, f.user, req)
+	if err != nil || reserved != 0 || consumed != 1 {
+		t.Fatalf("usage after consume = %d/%d err=%v", reserved, consumed, err)
+	}
+}

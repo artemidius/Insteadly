@@ -285,6 +285,11 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 		control: ctrl,
 		pb:      &playbackState{},
 	}
+	if order.Brief != nil {
+		if strings.TrimSpace(order.Brief.TTSVoice) != "" {
+			st.pb.voice = strings.TrimSpace(order.Brief.TTSVoice)
+		}
+	}
 	st.tools = a.newToolExecutor(order, st.now)
 
 	hints := make([]string, 0, 1)
@@ -292,6 +297,9 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 		hints = append(hints, name)
 	}
 	l := newListener(a, call, hints)
+	if order.Brief != nil && strings.TrimSpace(order.Brief.STTLanguage) != "" {
+		l.language = strings.TrimSpace(order.Brief.STTLanguage)
+	}
 	l.start()
 	// Each cleanup phase gets a FRESH bounded budget at exit. A context created at Run
 	// entry would already be expired after a call longer than CleanupTimeout, letting the
@@ -404,6 +412,7 @@ func (a *Agent) conversationLoop(ctx context.Context, call AudioSession, l *list
 				"fail_reason", step.outcome.FailReason,
 				"user_turns", st.userTurns,
 			)
+			a.labelAborted(st.order, step.outcome)
 			return *step.outcome, nil
 		case step.hold:
 			if outcome, err := a.holdLoop(ctx, call, l, st); err != nil || outcome != nil {
@@ -557,6 +566,7 @@ func (a *Agent) driveTurn(ctx context.Context, call AudioSession, l *listener,
 				source = next
 				continue
 			}
+			a.labelAborted(st.order, result.Outcome)
 			return utteranceStep{outcome: result.Outcome}, nil
 		}
 
@@ -943,6 +953,17 @@ func resetIVRTimer(t **time.Timer, st *callState, cfg Config) <-chan time.Time {
 		resetTimer(*t, d)
 	}
 	return (*t).C
+}
+
+// labelAborted records the trusted agent actor for a call-request outcome. Legacy
+// nil-brief outcomes stay empty and unchanged; the model cannot supply this field.
+func (a *Agent) labelAborted(order domain.Order, out *domain.Outcome) {
+	if out == nil || order.Brief == nil || out.Kind != domain.OutcomeAborted {
+		return
+	}
+	if out.AbortSource == "" {
+		out.AbortSource = domain.AbortAgent
+	}
 }
 
 func outcomeValue(out *domain.Outcome) domain.Outcome {

@@ -1,0 +1,558 @@
+package app_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
+	directoryfixture "github.com/artemidius/insteadly/internal/adapters/directory/fixture"
+	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
+	"github.com/artemidius/insteadly/internal/adapters/storage/local"
+	"github.com/artemidius/insteadly/internal/core/agent"
+	"github.com/artemidius/insteadly/internal/core/callcard"
+	"github.com/artemidius/insteadly/internal/core/calls"
+	"github.com/artemidius/insteadly/internal/core/credits"
+	"github.com/artemidius/insteadly/internal/core/directory"
+	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/runner"
+)
+
+// callsTestTelephony is a loopback-only fake: every dial is answered and connected.
+type callsTestTelephony struct {
+	mu    sync.Mutex
+	dials int
+}
+
+func (t *callsTestTelephony) Dial(context.Context, domain.Order) (ports.CallSession, error) {
+	t.mu.Lock()
+	t.dials++
+	t.mu.Unlock()
+	s := newIntegrationSession()
+	s.sendProgress()
+	return readyIntegrationSession{session: s}, nil
+}
+
+type stage4aHarness struct {
+	store   *local.Store
+	service *calls.Service
+	credits *credits.Service
+	user    domain.User
+	request domain.CallRequest
+	clock   time.Time
+}
+
+func newStage4aHarness(t *testing.T, outcome domain.Outcome) *stage4aHarness {
+	return newStage4aHarnessWith(t, &m2Agent{outcomes: []domain.Outcome{outcome}}, &callsTestTelephony{})
+}
+
+func newStage4aHarnessWith(t *testing.T, engine agent.Engine, telephony ports.Telephony) *stage4aHarness {
+	t.Helper()
+	ctx := context.Background()
+	store, err := local.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("local.New: %v", err)
+	}
+	fixed := time.Date(2026, 1, 5, 9, 30, 0, 0, time.UTC) // Monday 10:30 Europe/Vienna
+	store.SetClock(func() time.Time { return fixed })
+	phoneAt := fixed.Add(-time.Hour)
+	user, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "calls-uid", Email: "calls@example.test", EmailVerified: true,
+		PhoneNumber: "+99900000000", PhoneVerified: true, PhoneVerifiedAt: &phoneAt,
+	})
+	if err != nil {
+		t.Fatalf("UpsertFirebaseUser: %v", err)
+	}
+	catalogue, err := fixture.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legal := legalfake.New()
+	dirStore, err := directoryfixture.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := &directory.Service{Reader: dirStore, Catalogue: catalogue, AllowSynthetic: true}
+	batch := dirStore.Batch()
+	practiceID := batch.Practices[0].ID
+	cardSvc := &callcard.Service{Store: store, Directory: dir, Catalogue: catalogue, Legal: legal,
+		MaxCreditSpend: 1, ReviewedLocales: []string{"en"}, Now: func() time.Time { return fixed }}
+	card, err := cardSvc.Create(ctx, user.ID, domain.CallCard{
+		MarketID: "at-vienna", Locale: "en",
+		Target:      domain.CallCardTarget{Mode: domain.TargetSpecificPractice, PracticeID: &practiceID, MaxCreditSpend: 1},
+		Requester:   domain.Requester{FullName: "Synthetic Requester", Relationship: domain.RelationshipSelf},
+		Patient:     domain.CallCardPatient{FullName: "Synthetic Patient"},
+		Reason:      "Synthetic reason",
+		Preferences: domain.CallCardPreferences{CallLanguage: "de"},
+	})
+	if err != nil {
+		t.Fatalf("card create: %v", err)
+	}
+	docs, err := legal.RequiredCallConsentDocuments(ctx, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make([]domain.LegalAcceptance, 0, len(docs))
+	for _, d := range docs {
+		accepted = append(accepted, domain.LegalAcceptance{DocumentID: d.ID, Version: d.Version,
+			EffectiveDate: d.EffectiveDate, Locale: "en", AcceptedAt: fixed})
+	}
+	request, _, err := cardSvc.Confirm(ctx, user.ID, card.ID, 1, true, true, accepted, fixed)
+	if err != nil {
+		t.Fatalf("card confirm: %v", err)
+	}
+	creditSvc := &creditsServiceForTest{Service: &credits.Service{
+		Store: store, Catalogue: catalogue, Requests: store, Now: func() time.Time { return fixed },
+	}}
+	if _, err := creditSvc.GrantAdmin(ctx, creditsAdminInput(user.ID, fixed)); err != nil {
+		t.Fatalf("grant credits: %v", err)
+	}
+	run, err := runner.New(runner.Config{
+		Telephony: telephony, Orders: store.CallAttemptStore(), Agent: engine,
+		CallTimeout: 3 * time.Second, CleanupTimeout: time.Second, ReadinessTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("runner.New: %v", err)
+	}
+	service := &calls.Service{
+		Store: store.CallStore(), Credits: creditSvc, Resolver: dir, Catalogue: catalogue,
+		Consent: legal, Users: store, Cards: store, Runner: run,
+		Events: calls.NewStatusHub(16), Registry: calls.NewActiveRegistry(),
+		Clock: func() time.Time { return fixed }, Config: calls.Config{MaxConcurrent: 1},
+		Profiles: calls.DefaultProfiles(), Log: nil,
+	}
+	if err := store.CallStore().WriteCallControl(ctx, domain.CallControl{
+		DialingEnabled: true, Actor: "test", Reason: "synthetic test", UpdatedAt: fixed,
+	}); err != nil {
+		t.Fatalf("write control: %v", err)
+	}
+	return &stage4aHarness{store: store, service: service, credits: creditSvc.Service, user: user, request: request, clock: fixed}
+}
+
+func (h *stage4aHarness) drive(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := h.service.RunOnce(ctx); err != nil {
+			t.Fatalf("RunOnce %d: %v", i, err)
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := h.service.Wait(waitCtx); err != nil {
+			cancel()
+			t.Fatalf("Wait %d: %v", i, err)
+		}
+		cancel()
+	}
+}
+
+func TestStage4AConfirmedRequestBooksThroughExistingEngine(t *testing.T) {
+	start := time.Now().UTC().Add(24 * time.Hour)
+	outcome := domain.Outcome{
+		Kind: domain.OutcomeBooked, Detail: "booked",
+		BookedSlot: &domain.BookedSlot{
+			DateTime: start, EndsAt: start.Add(30 * time.Minute), Doctor: "Dr Synthetic",
+			Practice: "Synthetic Practice One", ConfirmationCode: "CONF-SYNTHETIC",
+		},
+	}
+	h := newStage4aHarness(t, outcome)
+	h.drive(t)
+	ctx := context.Background()
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatalf("GetRequestDetail: %v", err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeBooked {
+		t.Fatalf("request = %+v", detail.Request)
+	}
+	if detail.Appointment == nil {
+		t.Fatal("booked outcome did not create an appointment")
+	}
+	a := detail.Appointment
+	if a.CandidateID == nil || a.DoctorName != "Dr Synthetic" || a.ConfirmationReference != "CONF-SYNTHETIC" ||
+		!a.StartsAt.Equal(start) || !a.EndsAt.Equal(start.Add(30*time.Minute)) {
+		t.Fatalf("appointment = %+v", a)
+	}
+	if a.SourceCallID == nil || len(detail.Attempts) != 1 || *a.SourceCallID != detail.Attempts[0].ID {
+		t.Fatalf("source call = %+v attempts=%+v", a.SourceCallID, detail.Attempts)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil {
+		t.Fatalf("Balance: %v", err)
+	}
+	if balance.Reserved != 0 || balance.Available != 1 {
+		t.Fatalf("balance after booked = %+v, want one consumed and one available", balance)
+	}
+	orders, err := h.store.Orders().List(ctx)
+	if err != nil {
+		t.Fatalf("List orders: %v", err)
+	}
+	if len(orders) != 0 {
+		t.Fatalf("call request wrote legacy orders: %+v", orders)
+	}
+	if callsTestTelephonyCount := h.service.Runner; callsTestTelephonyCount == nil {
+		t.Fatal("second engine runner is not wired")
+	}
+}
+
+// creditsServiceForTest keeps the test harness readable while exercising the real
+// Stage 3B service and ledger. These aliases are deliberately narrow.
+type creditsServiceForTest struct {
+	*credits.Service
+}
+
+func creditsAdminInput(user domain.UserID, now time.Time) credits.AdminGrantInput {
+	return credits.AdminGrantInput{
+		UserID: user, Credits: 2, MarketID: "at-vienna", MarketTimezone: "Europe/Vienna",
+		ExpiresAt: now.AddDate(0, 1, 0), Actor: "test", Reason: "synthetic test credits",
+		IdempotencyKey: "test-grant-" + string(user),
+	}
+}
+
+func (h *stage4aHarness) driveOnce(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := h.service.Wait(waitCtx); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+}
+
+// blockingCallsAgent stays connected until the scheduler cancels its context. It lets
+// tests exercise owner/kill-switch cancellation without a real or remote call.
+type blockingCallsAgent struct {
+	started chan struct{}
+	once    sync.Once
+}
+
+func (a *blockingCallsAgent) Run(ctx context.Context, _ domain.Order, _ agent.AudioSession,
+	_ <-chan domain.CallEvent, _ <-chan domain.CallEvent) (domain.Outcome, error) {
+	a.once.Do(func() { close(a.started) })
+	<-ctx.Done()
+	return domain.Outcome{}, ctx.Err()
+}
+
+func TestStage4APreDialCancelReleasesReservationAndPlacesNoCall(t *testing.T) {
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	ctx := context.Background()
+	before, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Reserved != 1 || before.Available != 1 {
+		t.Fatalf("scheduled balance = %+v", before)
+	}
+	updated, outcome, err := h.service.Cancel(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if outcome != calls.CancelPreDial || updated.Status != domain.RequestCancelled || updated.CancelledBy != "owner" {
+		t.Fatalf("cancel = %+v outcome=%s", updated, outcome)
+	}
+	after, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Reserved != 0 || after.Available != 2 {
+		t.Fatalf("pre-dial cancel balance = %+v", after)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Outcome != nil || detail.Appointment != nil {
+		t.Fatalf("pre-dial cancel produced outcome/appointment: %+v", detail)
+	}
+	if len(detail.Attempts) != 1 || detail.Attempts[0].Status != domain.AttemptCancelled {
+		t.Fatalf("pre-dial attempts = %+v", detail.Attempts)
+	}
+}
+
+func TestStage4AInFlightOwnerCancelConsumesConnectedCall(t *testing.T) {
+	blocker := &blockingCallsAgent{started: make(chan struct{})}
+	h := newStage4aHarnessWith(t, blocker, &callsTestTelephony{})
+	h.driveOnce(t)
+	ctx := context.Background()
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce calling: %v", err)
+	}
+	select {
+	case <-blocker.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("agent did not start")
+	}
+	updated, outcome, err := h.service.Cancel(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatalf("Cancel calling: %v", err)
+	}
+	if outcome != calls.CancelCalling || updated.CancelRequestedAt == nil {
+		t.Fatalf("calling cancel = %+v outcome=%s", updated, outcome)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := h.service.Wait(waitCtx); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeAborted ||
+		detail.Request.Outcome.AbortSource != domain.AbortConsumer {
+		t.Fatalf("consumer-cancelled request = %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 || detail.Attempts[0].ConnectedAt == nil {
+		t.Fatalf("connected attempt = %+v", detail.Attempts)
+	}
+	if detail.Appointment != nil {
+		t.Fatal("aborted call created an appointment")
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance.Available != 1 || balance.Reserved != 0 {
+		t.Fatalf("connected consumer abort should consume: %+v", balance)
+	}
+}
+
+func TestStage4AKillSwitchAbortsConnectedCallAndReleases(t *testing.T) {
+	blocker := &blockingCallsAgent{started: make(chan struct{})}
+	h := newStage4aHarnessWith(t, blocker, &callsTestTelephony{})
+	h.driveOnce(t)
+	ctx := context.Background()
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce calling: %v", err)
+	}
+	select {
+	case <-blocker.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("agent did not start")
+	}
+	if err := h.store.CallStore().WriteCallControl(ctx, domain.CallControl{
+		DialingEnabled: false, CancelActive: true, Actor: "test", Reason: "kill switch",
+		UpdatedAt: h.clock,
+	}); err != nil {
+		t.Fatalf("kill switch: %v", err)
+	}
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("kill switch tick: %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := h.service.Wait(waitCtx); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeAborted ||
+		detail.Request.Outcome.AbortSource != domain.AbortKillSwitch {
+		t.Fatalf("kill-switch request = %+v", detail.Request)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance.Available != 2 || balance.Reserved != 0 {
+		t.Fatalf("kill-switch abort should release: %+v", balance)
+	}
+}
+
+func TestStage4APreConnectBusyReleasesAndRetries(t *testing.T) {
+	h := newStage4aHarnessWith(t,
+		&m2Agent{outcomes: []domain.Outcome{{Kind: domain.OutcomeBooked, Detail: "unused"}}},
+		&m2Telephony{scripts: []m2Script{{busy: true}}})
+	h.drive(t)
+	ctx := context.Background()
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestNeedsCredits || detail.Request.Outcome != nil ||
+		detail.Request.BlockedReason == "" || detail.Request.NextAttemptAt == nil {
+		t.Fatalf("busy request = %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 || detail.Attempts[0].ConnectedAt != nil {
+		t.Fatalf("busy attempt = %+v", detail.Attempts)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance.Available != 2 || balance.Reserved != 0 {
+		t.Fatalf("busy should release: %+v", balance)
+	}
+}
+
+func TestStage4AUnknownConnectedAbortReleasesAndInvalidBookingDoesNotAppointment(t *testing.T) {
+	t.Run("unknown abort releases", func(t *testing.T) {
+		h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted"})
+		h.drive(t)
+		ctx := context.Background()
+		detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+			detail.Request.Outcome.AbortSource != domain.AbortUnknown {
+			t.Fatalf("unknown abort request = %+v", detail.Request)
+		}
+		if detail.Appointment != nil {
+			t.Fatal("unknown abort created an appointment")
+		}
+		balance, err := h.credits.Balance(ctx, h.user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balance.Available != 2 || balance.Reserved != 0 {
+			t.Fatalf("unattributed connected abort must release: %+v", balance)
+		}
+	})
+
+	t.Run("invalid booked release and no appointment", func(t *testing.T) {
+		start := time.Now().UTC().Add(24 * time.Hour)
+		h := newStage4aHarness(t, domain.Outcome{
+			Kind: domain.OutcomeBooked, Detail: "booked",
+			BookedSlot: &domain.BookedSlot{DateTime: start, Doctor: "Dr Synthetic"},
+		})
+		h.drive(t)
+		ctx := context.Background()
+		detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+			detail.Request.Outcome.FailReason != "appointment_invalid" {
+			t.Fatalf("invalid booking request = %+v", detail.Request)
+		}
+		if detail.Appointment != nil {
+			t.Fatal("invalid booking created an appointment")
+		}
+		balance, err := h.credits.Balance(ctx, h.user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balance.Available != 2 || balance.Reserved != 0 {
+			t.Fatalf("invalid booking must release: %+v", balance)
+		}
+	})
+}
+
+func TestStage4ALeaseClaimIsExclusive(t *testing.T) {
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	success := 0
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := h.store.CallStore().ClaimRequest(ctx, h.request.ID, "worker-"+string(rune('a'+i)), time.Now().Add(time.Minute))
+			if err == nil {
+				mu.Lock()
+				success++
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if success != 1 {
+		t.Fatalf("concurrent claims succeeded = %d, want exactly 1", success)
+	}
+}
+
+func TestStage4ACrashRecoveryNeverRetriesUncertainConnectedAttempts(t *testing.T) {
+	ctx := context.Background()
+	prepare := func(t *testing.T) *stage4aHarness {
+		h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+		h.driveOnce(t)
+		if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+			t.Fatalf("MarkCalling: %v", err)
+		}
+		attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+			if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+				a.Status = status
+				return nil
+			}); err != nil {
+				t.Fatalf("advance attempt to %s: %v", status, err)
+			}
+		}
+		return h
+	}
+
+	t.Run("abandoned connected attempt releases and is terminal", func(t *testing.T) {
+		h := prepare(t)
+		if err := h.service.RunOnce(ctx); err != nil {
+			t.Fatalf("recovery tick: %v", err)
+		}
+		detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+			detail.Request.Outcome.FailReason != "attempt_abandoned" {
+			t.Fatalf("abandoned request = %+v", detail.Request)
+		}
+		balance, err := h.credits.Balance(ctx, h.user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balance.Available != 2 || balance.Reserved != 0 {
+			t.Fatalf("abandoned attempt should release: %+v", balance)
+		}
+		// A second tick cannot make a second attempt: the request is terminal.
+		if err := h.service.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		after, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after.Attempts) != 1 {
+			t.Fatalf("recovery auto-retried: %+v", after.Attempts)
+		}
+	})
+
+	t.Run("durable owner cancel request survives crash and consumes connected", func(t *testing.T) {
+		h := prepare(t)
+		if _, err := h.store.CallStore().MarkCancelRequested(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+			t.Fatalf("MarkCancelRequested: %v", err)
+		}
+		if err := h.service.RunOnce(ctx); err != nil {
+			t.Fatalf("recovery tick: %v", err)
+		}
+		detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+			detail.Request.Outcome.Kind != domain.OutcomeAborted ||
+			detail.Request.Outcome.AbortSource != domain.AbortConsumer {
+			t.Fatalf("crashed consumer cancel = %+v", detail.Request)
+		}
+		balance, err := h.credits.Balance(ctx, h.user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balance.Available != 1 || balance.Reserved != 0 {
+			t.Fatalf("connected consumer cancel must consume: %+v", balance)
+		}
+	})
+}

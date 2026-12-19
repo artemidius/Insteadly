@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/artemidius/insteadly/internal/app"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
+	"github.com/artemidius/insteadly/internal/core/calls"
 	"github.com/artemidius/insteadly/internal/core/config"
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/directory"
@@ -86,6 +88,44 @@ func e2eVerifyToken(raw string) (domain.VerifiedIdentity, error) {
 		IssuedAt:       time.Unix(claims.IssuedAt, 0),
 		ExpiresAt:      expires,
 	}, nil
+}
+
+type e2eCallsRunner struct {
+	store *local.Store
+	now   time.Time
+}
+
+// Run advances the durable attempt through the engine states and returns a booked
+// outcome. It is a fake runner for the browser fixture only; it never dials or uses a
+// network/provider. The calls scheduler still performs its own credit/appointment
+// validation and finalization after Run returns.
+func (r *e2eCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Order, error) {
+	attemptID := domain.CallID(id)
+	for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+		if _, err := r.store.CallStore().UpdateAttempt(ctx, attemptID, func(a *domain.CallAttempt) error {
+			a.Status = status
+			return nil
+		}); err != nil {
+			return domain.Order{}, err
+		}
+	}
+	attempt, err := r.store.CallStore().GetAttempt(ctx, attemptID)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	start := r.now.Add(2 * time.Hour)
+	outcome := domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
+		DateTime: start, EndsAt: start.Add(30 * time.Minute), Doctor: "Synthetic Doctor One",
+		Practice: attempt.DialPractice.Name, ConfirmationCode: "E2E-SYNTHETIC",
+	}}
+	if _, err := r.store.CallStore().UpdateAttempt(ctx, attemptID, func(a *domain.CallAttempt) error {
+		a.Status = domain.AttemptFinished
+		a.Outcome = &outcome
+		return nil
+	}); err != nil {
+		return domain.Order{}, err
+	}
+	return domain.Order{ID: id, Status: domain.OrderFinished, Outcome: &outcome}, nil
 }
 
 // TestE2EAccountFixtureServer is a test-only browser fixture. It serves the real embedded
@@ -228,6 +268,18 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Store: store, Catalogue: testCatalogue, Payments: packAdapter, Reconciler: packAdapter,
 		Requests: store, TestMode: true,
 	}
+	// Test-only Stage 4A composition. The browser fixture shares one fixed clock with
+	// the local call store, a loopback fake runner and the real scheduler/finalizer. No
+	// real telephony, credits provider or LLM is contacted.
+	callsNow := time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
+	store.SetClock(func() time.Time { return callsNow })
+	callsService := &calls.Service{
+		Store: store.CallStore(), Credits: creditsService, Resolver: directoryService,
+		Catalogue: testCatalogue, Consent: legal, Users: store, Cards: store,
+		Runner: &e2eCallsRunner{store: store, now: callsNow},
+		Events: calls.NewStatusHub(32), Registry: calls.NewActiveRegistry(),
+		Clock: func() time.Time { return callsNow }, Profiles: calls.DefaultProfiles(),
+	}
 	application := &app.App{
 		Config:       cfg,
 		Storage:      store,
@@ -240,6 +292,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Assistant:    assistantService,
 		CallConsent:  legal,
 		Credits:      creditsService,
+		Calls:        callsService,
 		PackPayments: packAdapter,
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -255,6 +308,46 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			legal.CallDocs = nil
 		default:
 			legal.CallDocs = legalfake.New().CallDocs
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/__e2e/calls/drive", func(w http.ResponseWriter, r *http.Request) {
+		email := strings.TrimSpace(r.URL.Query().Get("email"))
+		if email == "" {
+			http.Error(w, "email is required", http.StatusBadRequest)
+			return
+		}
+		user, err := store.GetUserByEmail(r.Context(), email)
+		if err != nil {
+			http.Error(w, "user not found", http.StatusNotFound)
+			return
+		}
+		if _, err := creditsService.GrantAdmin(r.Context(), corecredits.AdminGrantInput{
+			UserID: user.ID, Credits: 2, MarketID: "at-vienna", MarketTimezone: "Europe/Vienna",
+			ExpiresAt: callsNow.AddDate(0, 1, 0), Actor: "e2e", Reason: "synthetic fixture credits",
+			IdempotencyKey: "e2e-calls-" + string(user.ID),
+		}); err != nil {
+			http.Error(w, "fixture credits failed", http.StatusInternalServerError)
+			return
+		}
+		if err := store.CallStore().WriteCallControl(r.Context(), domain.CallControl{
+			DialingEnabled: true, Actor: "e2e", Reason: "synthetic fixture", UpdatedAt: callsNow,
+		}); err != nil {
+			http.Error(w, "fixture control failed", http.StatusInternalServerError)
+			return
+		}
+		for i := 0; i < 2; i++ {
+			if err := callsService.RunOnce(r.Context()); err != nil {
+				http.Error(w, "fixture scheduler failed", http.StatusInternalServerError)
+				return
+			}
+			waitCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			err := callsService.Wait(waitCtx)
+			cancel()
+			if err != nil {
+				http.Error(w, "fixture scheduler wait failed", http.StatusInternalServerError)
+				return
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})

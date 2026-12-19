@@ -103,7 +103,8 @@ audited support access design, approval workflow and admin console remain Phase 
 ## Migration and rollback
 
 Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
-and contains no Price IDs or card data. The applied set is `{1,2,4,5,6}`; version 3 stays
+and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A adds
+`0007_call_requests_scheduling.sql` for the current set `{1,2,4,5,6,7}`; version 3 stays
 absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
 
@@ -207,3 +208,37 @@ Open gates that remain open: G4 Stripe test-mode purchase/refund evidence; tax/c
 refund/credit-expiry terms; legal review; production auth/legal identity; G1 call consent;
 G2 real directory; real phone verification provider; AI provider/data-protection approval;
 deployment/secret store/distributed limits. Code completion is not a Phase 2 exit.
+
+## Stage 4A call-request integration
+
+Migration `0007_call_requests_scheduling.sql` adds one-outstanding-reservation and unique
+call-ID constraints and the scheduler integration. The applied migration set is
+`{1,2,4,5,6,7}`; version 3 remains absent and there is no `0008` in this stage.
+
+- The calls scheduler reserves one credit when the next attempt is scheduled (for its
+  stable `CallID`), before the attempt becomes runnable, and holds it through any allowed
+  window wait/backoff. A request that cannot reserve enters `needs_credits` and is retried;
+  it never dials without a durable reservation. `Reserve` accepts only `confirmed` or
+  `needs_credits`, rejects a second outstanding reservation or an already-used call ID, and
+  enforces the card's consumed-credit `max_credit_spend`.
+- The scheduler is the sole orchestrator of the existing `Consume`/`Release` primitives and
+  writes no ledger rows itself. Deterministic keys are `call-reserve:<attempt>`,
+  `call-consume:<attempt>` and `call-release:<attempt>`. Finalization and crash recovery
+  are idempotent and use the unique appointment/reservation fences.
+- **Exact charge rule:** one credit per connected call. Connected booked/callback outcomes
+  and connected non-system conversational failures consume. A connected abort consumes only
+  for trusted connected sources `consumer`, `far_end` (practice) or `agent` (or an
+  engine/provider-classified connected abort). Connected aborts with unknown/empty source
+  and trusted `system`/`operator`/`runner_shutdown`/`kill_switch` sources release as a
+  system-failed/unattributed result. Pre-connect failure (busy, no-answer, rejected before
+  answer, dial/provider failure, no usable session), runner operational error,
+  `failed/error`/timeout/abandoned attempt and invalid booked-outcome validation release.
+  No-answer, busy, pre-connect failure and system-failed remain the free classes. There is
+  **no free consumer-abort default**: a connected owner cancellation consumes because the
+  call connected, unless final consumer/legal terms later change this deliberately.
+- Callback is terminal and does not reserve another credit. Owner pre-dial cancellation
+  releases any reservation and places no call. A connected consumer-cancelled in-flight
+  call consumes; a not-connected cancellation releases. The operator switch and all kill-
+  switch/runner-shutdown aborts release.
+- Final consumer/tax/refund/credit-term approval remains **open**; the rule above is the
+  approved Stage 4A technical default and is not a legal sign-off or a Phase 3 exit.

@@ -17,6 +17,7 @@ type playbackState struct {
 	gen     atomic.Uint64
 	tracker speechTracker
 	markers markerSeq
+	voice   string
 }
 
 func (p *playbackState) generation() uint64 { return p.gen.Load() }

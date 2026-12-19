@@ -39,3 +39,32 @@ func TestStage3AAppComposesFailClosed(t *testing.T) {
 		t.Error("production composition must not expose a call-consent fixture")
 	}
 }
+
+func TestStage4ACompositionCallsDisabledByDefault(t *testing.T) {
+	a, err := New(testConfig(t))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.Close(ctx)
+		_ = a.CloseStorage()
+	})
+	if a.Calls == nil || a.Calls.Store == nil || a.Calls.Credits == nil {
+		t.Fatal("calls service/store/credits are not wired")
+	}
+	if a.Calls.Runner != nil || a.CallsAgent != nil || a.CallsRunner != nil {
+		t.Error("calls engine must not be constructed when calls.enabled is false")
+	}
+	if a.Config.Calls.Enabled {
+		t.Error("calls.enabled must default false")
+	}
+	control, err := a.Calls.Store.ReadCallControl(context.Background())
+	if err != nil {
+		t.Fatalf("ReadCallControl: %v", err)
+	}
+	if control.DialingEnabled || control.CancelActive {
+		t.Fatalf("absent call control must mean dialing disabled: %+v", control)
+	}
+}

@@ -142,7 +142,7 @@ func (r *Runner) Run(callerCtx context.Context, id domain.OrderID) (domain.Order
 	session, err := r.cfg.Telephony.Dial(callCtx, claimed)
 	if err != nil {
 		runErr := fmt.Errorf("runner: dial order %s: %w", id, err)
-		outcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx)
+		outcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx, claimed.Brief != nil)
 		if classified {
 			runErr = ctxErr
 		} else {
@@ -269,10 +269,22 @@ preAgent:
 		runErr = errors.New("runner: agent returned no outcome")
 	case agentErr == nil:
 		outcome = agentOutcome
+		if state.order.Brief != nil && outcome.Kind == domain.OutcomeAborted && outcome.AbortSource == "" {
+			if ctxOutcome, _, classified := r.contextAbort(callerCtx, runCtx, callCtx, true); classified {
+				outcome.AbortSource = ctxOutcome.AbortSource
+			}
+		}
 	case errors.Is(agentErr, agent.ErrCallEnded):
-		outcome, runErr = fallbackOutcome(terminal, haveTerminal, providerErr)
+		if ctxOutcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx, state.order.Brief != nil); classified {
+			outcome, runErr = ctxOutcome, ctxErr
+		} else {
+			outcome, runErr = fallbackOutcome(terminal, haveTerminal, providerErr)
+			if state.order.Brief != nil && outcome.Kind == domain.OutcomeAborted {
+				outcome.AbortSource = domain.AbortFarEnd
+			}
+		}
 	default:
-		if ctxOutcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx); classified {
+		if ctxOutcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx, state.order.Brief != nil); classified {
 			outcome, runErr = ctxOutcome, ctxErr
 		} else if agent.IsLimit(agentErr) {
 			outcome = failedOutcome("other", detailLimit)
@@ -363,6 +375,9 @@ func (r *Runner) preAgentTerminal(st *preAgentState) (domain.Outcome, error, boo
 		return domain.Outcome{}, nil, false
 	}
 	outcome, err := fallbackOutcome(st.terminal, true, st.providerErr)
+	if st.order.Brief != nil && outcome.Kind == domain.OutcomeAborted {
+		outcome.AbortSource = domain.AbortFarEnd
+	}
 	return outcome, err, true
 }
 
@@ -381,9 +396,12 @@ func (r *Runner) finishWithFailure(ctx context.Context, id domain.OrderID, hangu
 // finishAbort persists aborted for caller cancellation/shutdown or failed/other for the
 // internal runner deadline.
 func (r *Runner) finishAbort(callerCtx, runCtx, callCtx context.Context, id domain.OrderID, hangup func(), last domain.Order) (domain.Order, error) {
-	outcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx)
+	outcome, ctxErr, classified := r.contextAbort(callerCtx, runCtx, callCtx, last.Brief != nil)
 	if !classified {
 		outcome = abortedOutcome()
+		if last.Brief != nil {
+			outcome.AbortSource = domain.AbortSystem
+		}
 		ctxErr = context.Canceled
 	}
 	hangup()
@@ -393,12 +411,20 @@ func (r *Runner) finishAbort(callerCtx, runCtx, callCtx context.Context, id doma
 
 // contextAbort classifies a canceled run. It returns classified=false when no context is
 // done, so callers keep their operational error.
-func (r *Runner) contextAbort(callerCtx, runCtx, callCtx context.Context) (domain.Outcome, error, bool) {
+func (r *Runner) contextAbort(callerCtx, runCtx, callCtx context.Context, classifySource bool) (domain.Outcome, error, bool) {
 	switch {
 	case callerCtx.Err() != nil:
-		return abortedOutcome(), callerCtx.Err(), true
+		out := abortedOutcome()
+		if classifySource {
+			out.AbortSource = domain.AbortSourceFromCause(context.Cause(callerCtx))
+		}
+		return out, callerCtx.Err(), true
 	case runCtx.Err() != nil:
-		return abortedOutcome(), errors.Join(ErrClosed, context.Canceled), true
+		out := abortedOutcome()
+		if classifySource {
+			out.AbortSource = domain.AbortRunnerShutdown
+		}
+		return out, errors.Join(ErrClosed, context.Canceled), true
 	case callCtx.Err() != nil:
 		return failedOutcome("other", "the call exceeded its overall deadline"), callCtx.Err(), true
 	default:

@@ -67,8 +67,8 @@ type callCardConfirmRequest struct {
 }
 
 type callCardConfirmResponse struct {
-	CallRequest domain.CallRequest `json:"call_request"`
-	CallCard    domain.CallCard    `json:"call_card"`
+	CallRequest callRequestView `json:"call_request"`
+	CallCard    domain.CallCard `json:"call_card"`
 }
 
 func (f CallCardFields) toDomain() domain.CallCard {
@@ -265,7 +265,7 @@ func (a *API) confirmCallCard(w http.ResponseWriter, r *http.Request) {
 		a.writeCallCardError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, callCardConfirmResponse{CallRequest: request, CallCard: card})
+	writeJSON(w, http.StatusOK, callCardConfirmResponse{CallRequest: rawRequestProjection(request), CallCard: card})
 }
 
 // listCallRequests and getCallRequest expose only confirmed owner requests. No credits,
@@ -280,15 +280,30 @@ func (a *API) listCallRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "call_cards_unavailable", "call cards are not available")
 		return
 	}
-	requests, err := a.app.CallCards.ListRequests(r.Context(), user.ID)
-	if err != nil {
-		a.writeCallCardError(w, r, err)
-		return
+	var out []callRequestView
+	if a.app.Calls != nil {
+		details, err := a.app.Calls.ListRequestDetails(r.Context(), user.ID)
+		if err != nil {
+			a.writeStoreError(w, r, err)
+			return
+		}
+		for _, detail := range details {
+			out = append(out, callRequestProjection(detail))
+		}
+	} else {
+		requests, err := a.app.CallCards.ListRequests(r.Context(), user.ID)
+		if err != nil {
+			a.writeCallCardError(w, r, err)
+			return
+		}
+		for _, req := range requests {
+			out = append(out, rawRequestProjection(req))
+		}
 	}
-	if requests == nil {
-		requests = []domain.CallRequest{}
+	if out == nil {
+		out = []callRequestView{}
 	}
-	writeJSON(w, http.StatusOK, requests)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) getCallRequest(w http.ResponseWriter, r *http.Request) {
@@ -301,13 +316,25 @@ func (a *API) getCallRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "call_cards_unavailable", "call cards are not available")
 		return
 	}
-	request, err := a.app.CallCards.GetRequest(r.Context(), user.ID,
-		domain.CallRequestID(strings.TrimSpace(r.PathValue("id"))))
-	if err != nil {
-		a.writeCallCardError(w, r, err)
-		return
+	var out callRequestView
+	if a.app.Calls != nil {
+		detail, err := a.app.Calls.GetRequestDetail(r.Context(), user.ID,
+			domain.CallRequestID(strings.TrimSpace(r.PathValue("id"))))
+		if err != nil {
+			a.writeStoreError(w, r, err)
+			return
+		}
+		out = callRequestProjection(detail)
+	} else {
+		request, err := a.app.CallCards.GetRequest(r.Context(), user.ID,
+			domain.CallRequestID(strings.TrimSpace(r.PathValue("id"))))
+		if err != nil {
+			a.writeCallCardError(w, r, err)
+			return
+		}
+		out = rawRequestProjection(request)
 	}
-	writeJSON(w, http.StatusOK, request)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // writeCallCardError maps 3A sentinels onto stable codes and never logs field values.

@@ -61,6 +61,12 @@ type promptOrder struct {
 	PatientPreferredSlots  []promptSlot `json:"preferred_slots,omitempty"`
 	CurrentTime            string       `json:"current_time"`
 	TimeZone               string       `json:"time_zone"`
+	PreferredDays          []string     `json:"preferred_days,omitempty"`
+	PreferredTimeWindows   []promptSlot `json:"preferred_time_windows,omitempty"`
+	Exclusions             string       `json:"exclusions,omitempty"`
+	Notes                  string       `json:"notes,omitempty"`
+	RequesterName          string       `json:"requester_name,omitempty"`
+	RequesterRelationship  string       `json:"requester_relationship,omitempty"`
 }
 
 // greetingState records which fixed greeting segments provider playback confirmed. A
@@ -87,6 +93,10 @@ func greetingPurposeSegment(order domain.Order) string {
 // current time is captured once at Run start from the same injected clock the booking
 // tools use, so relative dates agree.
 func buildSystemPrompt(order domain.Order, now time.Time, greeting greetingState) string {
+	tz := timeZone
+	if order.Brief != nil && strings.TrimSpace(order.Brief.MarketTimezone) != "" {
+		tz = order.Brief.MarketTimezone
+	}
 	data := promptOrder{
 		ClinicName:             strings.TrimSpace(order.Clinic.Name),
 		PatientFullName:        strings.TrimSpace(order.Patient.FullName),
@@ -95,7 +105,17 @@ func buildSystemPrompt(order domain.Order, now time.Time, greeting greetingState
 		PatientInsuranceNumber: strings.TrimSpace(order.Patient.InsuranceNumber),
 		PatientReason:          strings.TrimSpace(order.Patient.Reason),
 		CurrentTime:            now.Format(time.RFC3339),
-		TimeZone:               timeZone,
+		TimeZone:               tz,
+	}
+	if order.Brief != nil {
+		data.PreferredDays = append([]string(nil), order.Brief.PreferredDays...)
+		for _, w := range order.Brief.PreferredTimeWindows {
+			data.PreferredTimeWindows = append(data.PreferredTimeWindows, promptSlot{Start: w.Start, End: w.End})
+		}
+		data.Exclusions = order.Brief.Exclusions
+		data.Notes = order.Brief.Notes
+		data.RequesterName = order.Brief.Requester.FullName
+		data.RequesterRelationship = order.Brief.Requester.Relationship
 	}
 	for _, slot := range order.Patient.PreferredSlots {
 		data.PatientPreferredSlots = append(data.PatientPreferredSlots, promptSlot{
@@ -107,7 +127,7 @@ func buildSystemPrompt(order domain.Order, now time.Time, greeting greetingState
 	encoded, err := json.Marshal(data)
 	if err != nil {
 		// The DTO only contains strings/slices, which always marshal.
-		encoded = []byte(`{"current_time":"` + now.Format(time.RFC3339) + `","time_zone":"` + timeZone + `"}`)
+		encoded = []byte(`{"current_time":"` + now.Format(time.RFC3339) + `","time_zone":"` + tz + `"}`)
 	}
 	return promptPolicyFor(greeting) + string(encoded)
 }

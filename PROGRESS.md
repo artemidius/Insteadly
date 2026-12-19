@@ -14,8 +14,11 @@
   Stage 2 Firebase identity merged as PR #29 (`36288b6`); Stage 3A directory/call cards
   merged as PR #30 (`3661e64`); Stage 3B Stripe test-mode packs/credits merged as PR #31
   (`920f51c`). Real Stripe test-mode purchase and full refund were verified after merge
-  (dispute evidence remains unrun). Next: Stage 4 scheduling, calls, appointments and live
-  translated transcript.
+  (dispute evidence remains unrun). **Stage 4A scheduling/calls/credits/outcomes/
+  appointments is in review/open on `feat/mvp-phase4a`** (migration
+  `0007_call_requests_scheduling.sql`; applied set `{1,2,4,5,6,7}`; no version 3). Stage 4B
+  live transcript/translation and migration 0008 remain not started; real-phone, G3a/b/c,
+  legal/provider and consumer/tax/credit-term gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -121,10 +124,12 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 3 Stage 4 — scheduling, calls, appointments and the live
-  translated transcript. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
-- **First action of the next session:** write and implement the Stage 4 plan, preserving
-  the existing call engine and using fake telephony/translation providers; promote the
+- **Current chunk:** MVP Phase 3 Stage 4A — scheduling, calls, credit integration,
+  outcomes and appointments is in review/open on `feat/mvp-phase4a`. Stage 4B (live
+  translated transcript, translation worker/adapters, transcript storage/SSE/UI,
+  migration 0008) is not implemented. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
+- **First action of the next session:** review/merge 4A, then implement 4B separately; keep
+  the existing call engine and use fake telephony/translation providers. Promote the
   existing real-phone M0/M1 gates when an operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the

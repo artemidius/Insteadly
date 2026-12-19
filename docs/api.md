@@ -415,3 +415,32 @@ Reservations/consumption/release are **not** user HTTP endpoints in 3B. There is
 `Order` credit conversion or order-credit endpoint. The legacy order checkout, stub and
 `/webhooks/payments/stripe` contracts and tests are unchanged. See
 [credits.md](credits.md).
+
+## MVP Stage 4A — call-request scheduling, cancellation and appointments
+
+All Stage 4A routes use the same owner account session and server-verified-phone middleware
+and are `Cache-Control: no-store`. Auth matrix remains `off` → `501`, legacy `cookie` →
+`404`, Firebase without a session → `401`; unverified phone → `403`; missing service →
+`503`; cross-user/unknown → `404`. No route accepts a client user ID, actor, abort source,
+call ID, outcome, status or credit reservation. No live telephony/LLM/provider is contacted
+by the normal suite.
+
+| Method / path | Auth | Contract |
+|---|---|---|
+| `GET /api/v1/call-requests` | account + verified phone | `200` owner request projections newest first, including `locale`, six-state `status`, safe outcome summary (`kind`, `fail_reason`, `callback_at`, safe `abort_source`), `next_attempt_at`, `attempt_count`, `blocked_reason`, cancel times/actor, candidates with position/attempt count, call summaries and appointment summary. No transcript. |
+| `GET /api/v1/call-requests/{id}` | account + verified phone | `200` one owner projection with `calls[]` (id, candidate/practice, attempt number, attempt status, safe outcome, connected, times, public dial-practice snapshot) and `appointment` when booked. Lease, finalization state, reservation, captured health fields, runner error and raw model detail are never returned. |
+| `POST /api/v1/call-requests/{id}/cancel` | account + verified phone | Strict body `{}`; no client actor/source. Pre-dial `confirmed`/`needs_credits`/`scheduled` → `200 cancelled` (`cancelled_at`, `cancelled_by=owner`), any pre-dial attempt cancelled and reservation released, no call/charge. `calling` → `202` with durable `cancel_requested_at`; a local active attempt is cancelled with trusted `consumer` cause; final status arrives via SSE as `completed/aborted` and consumes only if connected. Repeated pre-dial/calling cancel is idempotent (`200`/`202`); completed → `409 already_completed`. Cross-user/unknown → `404`. |
+| `GET /api/v1/call-requests/{id}/events` | account + verified phone | Owner status SSE. First `event: request` is a full owner projection; subsequent `event: request` frames follow changes; `retry: 3000` and `: ping` every 15s. Reconnect always re-snapshots; no replay; slow subscriber ends with `event: error` `{"code":"overrun"}`. Never carries transcript text. |
+| `GET /api/v1/appointments` | account + verified phone | `200` owner appointments newest first: id, request/candidate/practice IDs, practice name snapshot, doctor name, starts/ends, timezone, confirmation reference, source call, status, timestamps. Cross-user data excluded. |
+| `GET /api/v1/appointments/{id}` | account + verified phone | `200` one owner appointment; cross-user/unknown → `404`. No appointment create/update/cancel HTTP route. |
+
+Scheduling and credit use are server-owned: the scheduler reserves exactly one credit per
+attempt before the attempt becomes runnable and consumes/releases through the Stage 3B
+ledger only. One credit is consumed per connected call. Connected trusted
+`consumer`/`far_end`/`agent` aborts consume; connected unknown/empty and trusted
+`system`/`operator`/`runner_shutdown`/`kill_switch` aborts and pre-connect/system failures
+release. There is no free connected consumer-abort default. `callback_needed` is terminal;
+no automatic callback is placed. Appointments are written only from a validated
+tool-confirmed `booked` outcome. The normal suite uses fake telephony/loopback fixtures;
+no real-phone, G3a/b/c, provider or legal gate is closed. See
+[docs/plans/mvp-phase4.md](plans/mvp-phase4.md).

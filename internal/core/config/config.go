@@ -41,6 +41,7 @@ type Config struct {
 	IntakeAssistant IntakeAssistant
 	CallCards       CallCards
 	CallPacks       CallPacks
+	Calls           Calls
 	Log             Log
 }
 
@@ -265,6 +266,33 @@ type CallPacks struct {
 	StripeCreditsWebhookSecret string // secret; separate pack endpoint secret
 }
 
+// Calls configures the Stage 4A call-request scheduler. Enabled is the master feature
+// switch and defaults false; missing legal/directory/market gates still fail closed.
+type Calls struct {
+	Enabled                       bool
+	Tick                          time.Duration
+	MaxConcurrent                 int
+	MaxCandidates                 int
+	MaxAttemptsPerCandidate       int
+	MaxAttemptsPerRequest         int
+	Lease                         time.Duration
+	BusyBackoff                   time.Duration
+	NoAnswerBackoff               time.Duration
+	ErrorBackoff                  time.Duration
+	MaxActivePerUser              int
+	MaxActivePerPractice          int
+	MaxAttemptsPerUser24h         int
+	MaxAttemptsPerUserPractice24h int
+	MaxAttemptsPerPractice24h     int
+	WindowHorizonDays             int
+	CreditRetry                   time.Duration
+	LanguageProfilesJSON          string
+}
+
+// DefaultCallLanguageProfiles is the one certified profile extracted from the existing
+// German behavior. No new language or provider is claimed.
+const DefaultCallLanguageProfiles = `[{"call_language":"de","prompt_pack":"de","stt_language":"de-AT","tts_voice":""}]`
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -397,6 +425,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: call_cards.max_credit_spend: must be at least 1")
 	}
 	if err := c.validateCallPacks(); err != nil {
+		return err
+	}
+	if err := c.validateCalls(); err != nil {
 		return err
 	}
 	return c.validateGiggy()
@@ -705,6 +736,73 @@ func validateSiteOrigin(raw string) error {
 	}
 }
 
+// validateCalls checks the Stage 4A scheduler knobs and the certified call-language
+// profile JSON. Unknown prompt packs are a startup error; no new provider/language is
+// introduced here.
+func (c Config) validateCalls() error {
+	for _, d := range []struct {
+		name  string
+		value time.Duration
+	}{
+		{"calls.tick", c.Calls.Tick},
+		{"calls.lease", c.Calls.Lease},
+		{"calls.busy_backoff", c.Calls.BusyBackoff},
+		{"calls.no_answer_backoff", c.Calls.NoAnswerBackoff},
+		{"calls.error_backoff", c.Calls.ErrorBackoff},
+		{"calls.credit_retry", c.Calls.CreditRetry},
+	} {
+		if d.value <= 0 {
+			return fmt.Errorf("config: %s: must be positive", d.name)
+		}
+	}
+	for _, n := range []struct {
+		name  string
+		value int
+	}{
+		{"calls.max_concurrent", c.Calls.MaxConcurrent},
+		{"calls.max_candidates", c.Calls.MaxCandidates},
+		{"calls.max_attempts_per_candidate", c.Calls.MaxAttemptsPerCandidate},
+		{"calls.max_attempts_per_request", c.Calls.MaxAttemptsPerRequest},
+		{"calls.max_active_per_user", c.Calls.MaxActivePerUser},
+		{"calls.max_active_per_practice", c.Calls.MaxActivePerPractice},
+		{"calls.max_attempts_per_user_24h", c.Calls.MaxAttemptsPerUser24h},
+		{"calls.max_attempts_per_user_practice_24h", c.Calls.MaxAttemptsPerUserPractice24h},
+		{"calls.max_attempts_per_practice_24h", c.Calls.MaxAttemptsPerPractice24h},
+		{"calls.window_horizon_days", c.Calls.WindowHorizonDays},
+	} {
+		if n.value < 1 {
+			return fmt.Errorf("config: %s: must be at least 1", n.name)
+		}
+	}
+	var profiles []struct {
+		CallLanguage string `json:"call_language"`
+		PromptPack   string `json:"prompt_pack"`
+		STTLanguage  string `json:"stt_language"`
+		TTSVoice     string `json:"tts_voice"`
+	}
+	if err := json.Unmarshal([]byte(c.Calls.LanguageProfilesJSON), &profiles); err != nil {
+		return fmt.Errorf("config: call_language_profiles: invalid JSON: %w", err)
+	}
+	if len(profiles) == 0 {
+		return fmt.Errorf("config: call_language_profiles: at least one certified profile is required")
+	}
+	seen := map[string]bool{}
+	for i, p := range profiles {
+		lang := strings.ToLower(strings.TrimSpace(p.CallLanguage))
+		if lang == "" || strings.TrimSpace(p.PromptPack) != "de" || strings.TrimSpace(p.STTLanguage) == "" {
+			return fmt.Errorf("config: call_language_profiles[%d]: unsupported or incomplete profile", i)
+		}
+		if strings.TrimSpace(p.TTSVoice) != "" && strings.ContainsAny(p.TTSVoice, " \t\r\n") {
+			return fmt.Errorf("config: call_language_profiles[%d].tts_voice: invalid", i)
+		}
+		if seen[lang] {
+			return fmt.Errorf("config: call_language_profiles[%d]: duplicate call language", i)
+		}
+		seen[lang] = true
+	}
+	return nil
+}
+
 // validateScheduler rejects zero/negative timing knobs and malformed opening windows.
 // It is unconditional: a disabled scheduler still holds values that a future start would
 // trust, and the defaults keep a no-env boot valid.
@@ -966,6 +1064,12 @@ func (c Config) Summary() map[string]any {
 		"intake_assistant.timeout":              c.IntakeAssistant.Timeout.String(),
 		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
 		"call_packs.mode":                       c.CallPacks.Mode,
+		"calls.enabled":                         c.Calls.Enabled,
+		"calls.tick":                            c.Calls.Tick.String(),
+		"calls.max_concurrent":                  c.Calls.MaxConcurrent,
+		"calls.max_candidates":                  c.Calls.MaxCandidates,
+		"calls.lease":                           c.Calls.Lease.String(),
+		"calls.window_horizon_days":             c.Calls.WindowHorizonDays,
 		"stripe.credits_webhook_secret":         redacted(c.CallPacks.StripeCreditsWebhookSecret),
 	}
 }
