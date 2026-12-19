@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -247,6 +248,28 @@ var identityProviderBuilder = func(ctx context.Context, cfg config.Firebase) (po
 
 func buildIdentityProvider(ctx context.Context, cfg config.Firebase) (ports.IdentityProvider, error) {
 	return identityProviderBuilder(ctx, cfg)
+}
+
+// validateFirebaseAdminCredentials makes the production Admin credential prerequisite
+// explicit without leaking the path or contents. A configured credentials file must be
+// readable; an empty value deliberately selects Application Default Credentials, and the
+// mandatory Admin initialization after this check still aborts startup when ADC is
+// unavailable.
+func validateFirebaseAdminCredentials(cfg config.Firebase) error {
+	path := strings.TrimSpace(cfg.CredentialsFile)
+	if path == "" {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("firebase admin credentials file is not readable")
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		return fmt.Errorf("firebase admin credentials file is not readable")
+	}
+	return nil
 }
 
 // buildPasswordHasher selects the password hasher. bcrypt lives in the adapter layer; the

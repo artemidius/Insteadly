@@ -1,10 +1,16 @@
 # Stage 7B — Firebase production auth, durable sessions and production accounts
 
-**Status:** engineering plan, 2026-12-19. Not implemented and not enabled. No production
-credential was created, no real SMS was sent, no Apple configuration was invented, and no
-production host, database or Firebase project was changed.
-**Branch/base:** `phase7/firebase-auth` from `origin/main` `fdc4fc6` (includes merged 7A).
-Work only in `/Users/q/Insteadly-phase7`; do not use `/Users/q/Insteadly`.
+**Status:** engineering plan, 2026-12-19. PR 1 (fallback/marker removal) is merged as
+`d8b96a2`; PR 2 implements the production Postgres/HTTPS/Admin startup gates, durable
+session tests, owner readiness and cleanup runbooks and 7B evidence on
+`phase7/firebase-auth-gates`. Production auth is **still not enabled**: real SMS/phone
+billing, Apple, the production Postgres DSN/backup, authorized domains and the demo/test
+account cleanup remain blocked owner actions. No production credential was created, no
+real SMS was sent, no Apple configuration was invented, and no production host, database
+or Firebase project was changed.
+**Branch/base:** PR 2 branch `phase7/firebase-auth-gates` from `origin/main` `d8b96a2`
+(includes merged PR 1 and 7A). Work only in `/Users/q/Insteadly-phase7`; do not use
+`/Users/q/Insteadly`.
 **Inputs:** [Phase 7 production plan](mvp-phase7-production.md) §5.1 and the 7B exit gate;
 [Stage 6C auth plan](6c-auth-app.md); [docs/identity.md](../identity.md); the Phase 6C live
 evidence; [demo-deployment runbook](../runbooks/demo-deployment.md).

@@ -181,6 +181,35 @@ func TestFirebaseExchangeSetsSessionAndReturnsUserEnvelope(t *testing.T) {
 	}
 }
 
+func TestProductionHTTPSExchangeCookieAndLogout(t *testing.T) {
+	ts, _, provider, _, _ := newFirebaseServer(t, func(c *config.Config) {
+		c.Environment = "production"
+		c.HTTP.PublicURL = "https://insteadly.example.test"
+	})
+	provider.AddToken("fake-production-token", testIdentity("uid-production", "production@example.test", time.Now()))
+	resp := exchange(t, ts, "fake-production-token", true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	cookie := findCookie(t, resp, "insteadly_session")
+	if cookie == nil || !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("production cookie = %+v, want Secure HttpOnly SameSite=Lax", cookie)
+	}
+	logout := doWithCookie(t, ts, http.MethodPost, "/api/v1/auth/logout", "", cookie)
+	if logout.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout status = %d, want 204", logout.StatusCode)
+	}
+	cleared := findCookie(t, logout, "insteadly_session")
+	if cleared == nil || cleared.MaxAge >= 0 || cleared.Value != "" ||
+		!cleared.Secure || !cleared.HttpOnly || cleared.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("production logout cookie = %+v, want Secure HttpOnly SameSite=Lax cleared", cleared)
+	}
+	me := doWithCookie(t, ts, http.MethodGet, "/api/v1/auth/me", "", cookie)
+	if me.StatusCode != http.StatusUnauthorized {
+		t.Errorf("me after logout status = %d, want 401", me.StatusCode)
+	}
+}
+
 func TestFirebaseExchangeConsentRequiredDoesNotConsumeToken(t *testing.T) {
 	ts, _, provider, _, _ := newFirebaseServer(t, nil)
 	provider.AddToken("fake-consent-token", testIdentity("uid-consent", "consent@example.test", time.Now()))
