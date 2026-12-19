@@ -65,9 +65,20 @@ export function Dashboard() {
         <div className="account">
           <span>{user?.email}</span>
           {config?.auth.mode === 'firebase' && (
-            <button type="button" className="link" onClick={() => navigate('/app/account')}>
-              Account
-            </button>
+            <>
+              <button type="button" className="link" onClick={() => navigate('/app/search')}>
+                Search practices
+              </button>
+              <button type="button" className="link" onClick={() => navigate('/app/call-cards')}>
+                Call cards
+              </button>
+              <button type="button" className="link" onClick={() => navigate('/app/requests')}>
+                Requests
+              </button>
+              <button type="button" className="link" onClick={() => navigate('/app/account')}>
+                Account
+              </button>
+            </>
           )}
           <button type="button" onClick={handleLogout}>
             Sign out

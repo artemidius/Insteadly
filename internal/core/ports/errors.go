@@ -32,3 +32,15 @@ var (
 	ErrAccountDeletionPending      = errors.New("account deletion pending")
 	ErrPhoneVerificationRequired   = errors.New("phone verification required")
 )
+
+// Stage 3A directory, call-card, intake and assistant sentinels. Adapters wrap them so
+// the HTTP layer can map stable codes without exposing provider/storage details.
+var (
+	ErrDirectoryUnavailable     = errors.New("directory unavailable")
+	ErrCardChanged              = errors.New("card changed")
+	ErrCardConfirmed            = errors.New("card confirmed")
+	ErrAssistantUnavailable     = errors.New("assistant unavailable")
+	ErrAssistantInvalidResponse = errors.New("assistant invalid response")
+	ErrRateLimited              = errors.New("rate limited")
+	ErrInvalidInput             = errors.New("invalid input")
+)

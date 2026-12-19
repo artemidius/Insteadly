@@ -150,3 +150,13 @@ canonical site origin. Content locale/review flags live in content JSON, not env
 Rollback is a code/data revert; Stage 1 adds no schema migration or persistent state.
 The emergency indexability switch is unsetting/non-matching `INSTEADLY_PUBLIC_SITE_ORIGIN`
 (restart): pages become noindex and robots disallow all.
+
+## Stage 3A boundary (directory and call cards)
+
+Stage 3A adds **no** public directory, practice page, public search API, sitemap entry,
+JSON-LD addition, canonical or indexability change. Directory search/practice detail exists
+only behind the authenticated `/api/v1` resources and `/app/search`; the new UI stays under
+`/app` and remains noindex. Synthetic fixture data is test-only and cannot be selected by
+production config. G2 directory/licensing and G1 legal/call-consent gates remain open; no
+real practice data or legal text is authored here. See
+[directory-and-call-cards.md](directory-and-call-cards.md).

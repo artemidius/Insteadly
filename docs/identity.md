@@ -215,3 +215,14 @@ Apple Developer/Service ID/key/domains, phone provider/reCAPTCHA/quota, Admin cr
 and production secret manager, legal identity/counsel/versions/effective dates, production
 host/TLS/deployment region, GA4/privacy review, rate limiting/abuse controls, the optional
 emulator tooling, and all later-phase functions. This stage closes none of them.
+
+## Stage 3A phone and auth application
+
+Stage 3A adds no identity provider or phone-verification mechanism. The tested
+`requireVerifiedPhone` seam is now applied to the call-card, assistant and call-request
+routes in addition to the existing account surface; directory search requires an account
+session but not a verified phone. Every new route is Firebase-account-only and fails
+closed in `off`/`cookie` modes (`501`/`404`) and without a session (`401`); a missing
+identity service is `501`. The phone flag remains server-owned. Browser verification uses
+the existing test-only seeded-session fixture; the real phone/Firebase providers and
+production auth remain open because legal/provider gates are unchanged.

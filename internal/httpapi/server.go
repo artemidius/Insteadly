@@ -80,6 +80,24 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/auth/logout", noStore(a.sessionAuth(a.logout)))
 	mux.HandleFunc("GET /api/v1/auth/me", noStore(a.sessionAuth(a.me)))
 
+	// Stage 3A directory routes: authenticated account only (phone not required). Search
+	// text is in the POST body, never in the URL or logs; no public directory route exists.
+	mux.HandleFunc("POST /api/v1/directory/search", noStore(a.requireAccountSession(a.directorySearch)))
+	mux.HandleFunc("GET /api/v1/directory/practices/{id}", noStore(a.requireAccountSession(a.directoryPractice)))
+
+	// Stage 3A call-card/request/assistant routes require a Firebase account session AND
+	// the server-verified phone. They fail closed in off/cookie modes via the account
+	// middleware and never accept a client phone flag.
+	mux.HandleFunc("GET /api/v1/call-cards/requirements", noStore(a.accountWithVerifiedPhone(a.callCardRequirements)))
+	mux.HandleFunc("POST /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.createCallCard)))
+	mux.HandleFunc("GET /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.listCallCards)))
+	mux.HandleFunc("GET /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.getCallCard)))
+	mux.HandleFunc("PUT /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.updateCallCard)))
+	mux.HandleFunc("POST /api/v1/call-cards/{id}/confirm", noStore(a.accountWithVerifiedPhone(a.confirmCallCard)))
+	mux.HandleFunc("POST /api/v1/intake/assistant/drafts", noStore(a.accountWithVerifiedPhone(a.assistantDraft)))
+	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.listCallRequests)))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.getCallRequest)))
+
 	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
 	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.identitySync)))
 	mux.HandleFunc("GET /api/v1/account/consents", noStore(a.requireAccountSession(a.accountConsents)))

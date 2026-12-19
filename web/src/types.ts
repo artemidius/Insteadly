@@ -157,3 +157,211 @@ export interface ApiErrorBody {
     message: string
   }
 }
+
+// --- Stage 3A: directory, call cards and requests ---
+
+export interface OpeningRange {
+  open: string
+  close: string
+}
+
+export interface OpeningDay {
+  day: number
+  ranges: OpeningRange[]
+}
+
+export interface OpeningHours {
+  timezone: string
+  days: OpeningDay[]
+}
+
+export interface DirectoryAddress {
+  line1: string
+  line2?: string
+  postal_code: string
+  city: string
+  district?: string
+  country_code: string
+}
+
+export interface Provenance {
+  source_name: string
+  source_url: string
+  source_license: string
+  source_record_id?: string
+  last_verified_at: string
+}
+
+export interface Doctor {
+  id: string
+  practice_id: string
+  display_name: string
+  specialty_codes: string[]
+  languages: string[]
+  provenance: Provenance
+  verification_status: string
+  synthetic: boolean
+}
+
+export interface Practice {
+  id: string
+  market_id: string
+  name: string
+  phone_e164: string
+  address: DirectoryAddress
+  languages: string[]
+  specialty_codes: string[]
+  opening_hours: OpeningHours
+  provenance: Provenance
+  verification_status: string
+  synthetic: boolean
+  version: number
+  created_at: string
+  updated_at: string
+  doctors?: Doctor[]
+  specialty_labels?: string[]
+  supported_call_languages?: string[]
+}
+
+export interface DirectorySpecialty {
+  market_id: string
+  code: string
+  label: string
+  version: string
+  active: boolean
+}
+
+export interface DirectorySearchInput {
+  market_id: string
+  query?: string
+  specialty_code?: string
+  city?: string
+  district?: string
+  limit?: number
+  cursor?: string
+}
+
+export interface DirectorySearchResponse {
+  market_id: string
+  practices: Practice[]
+  specialties: DirectorySpecialty[]
+  next_cursor: string
+}
+
+export interface PublicMarket {
+  id: string
+  country_code: string
+  city: string
+  city_slug: string
+  timezone: string
+  phone_country_code: string
+  currency: string
+  call_languages: string[]
+  available: boolean
+}
+
+export interface CallCardTarget {
+  mode: 'specific_practice' | 'any_suitable' | ''
+  practice_id?: string | null
+  specialty_code?: string | null
+  max_credit_spend: number
+}
+
+export interface CallCardRequester {
+  full_name: string
+  relationship: string
+}
+
+export interface CallCardPatient {
+  full_name: string
+  date_of_birth?: string | null
+}
+
+export interface CallCardTimeWindow {
+  start: string
+  end: string
+}
+
+export interface CallCardPreferences {
+  preferred_days?: string[]
+  preferred_time_windows?: CallCardTimeWindow[]
+  call_language: string
+  excluded_practice_ids?: string[]
+  exclusions?: string
+  notes?: string
+}
+
+/** Client-editable fields only; server-owned fields are never sent. */
+export interface CallCardFields {
+  market_id: string
+  locale: string
+  target: CallCardTarget
+  requester: CallCardRequester
+  patient: CallCardPatient
+  reason: string
+  preferences: CallCardPreferences
+}
+
+export interface CallCard extends CallCardFields {
+  id: string
+  status: 'draft' | 'confirmed'
+  revision: number
+  authorization_attested: boolean
+  consent_snapshot?: LegalAcceptance[]
+  confirmed_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CallCardRequirements {
+  legal: {
+    ready: boolean
+    required: LegalDocumentVersion[]
+  }
+  max_credit_spend_cap: number
+  locales: string[]
+}
+
+export interface CallRequestCandidate {
+  id: string
+  request_id: string
+  practice_id: string
+  practice_snapshot: Practice
+  status: string
+  created_at: string
+}
+
+export interface CallRequest {
+  id: string
+  card_id: string
+  market_id: string
+  target: CallCardTarget
+  call_language: string
+  excluded_practice_ids?: string[]
+  status: string
+  confirmed_at: string
+  created_at: string
+  updated_at: string
+  candidates?: CallRequestCandidate[]
+  consents?: LegalAcceptance[]
+}
+
+export interface CallCardConfirmInput {
+  expected_revision: number
+  reviewed: boolean
+  authorized_to_book: boolean
+  accepted_consent: Array<Pick<LegalDocumentVersion, 'document_id' | 'version'>>
+}
+
+export interface AssistantSafety {
+  emergency: boolean
+  medical_advice_requested: boolean
+  blocked: boolean
+  reason_code?: string
+}
+
+export interface AssistantDraftResponse {
+  draft: CallCardFields
+  follow_up_questions: string[]
+  safety: AssistantSafety
+}

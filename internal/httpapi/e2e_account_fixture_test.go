@@ -12,14 +12,19 @@ import (
 	"testing"
 	"time"
 
-	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
+	directoryfixture "github.com/artemidius/insteadly/internal/adapters/directory/fixture"
 	idfake "github.com/artemidius/insteadly/internal/adapters/identity/fake"
+	intakefake "github.com/artemidius/insteadly/internal/adapters/intake/fake"
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/app"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
+	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/config"
+	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/intake"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/httpapi"
 	"github.com/artemidius/insteadly/internal/publicsite"
@@ -116,11 +121,11 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("local.New: %v", err)
 	}
-	catalogue, err := catalogueembedded.New()
+	testCatalogue, err := cataloguefixture.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	site, err := publicsite.New(cfg.PublicSite, catalogue)
+	site, err := publicsite.New(cfg.PublicSite, testCatalogue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,17 +133,64 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	provider := idfake.New()
 	provider.SetTokenResolver(e2eVerifyToken)
 	identity := coreauth.NewFirebaseService(store, store, provider, legal, cfg.Auth.SessionTTL)
+	// Test-only 3A composition: synthetic directory fixture, enabled fixture market and
+	// deterministic assistant. No environment switch can select any of these.
+	syntheticDirectory, err := directoryfixture.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	directoryService := &directory.Service{Reader: syntheticDirectory, Catalogue: testCatalogue, AllowSynthetic: true}
+	callCardService := &callcard.Service{
+		Store:           store,
+		Directory:       directoryService,
+		Catalogue:       testCatalogue,
+		Legal:           legal,
+		MaxCreditSpend:  1,
+		ReviewedLocales: []string{"en"},
+	}
+	assistantService := &intake.Service{
+		Assistant:        intakefake.New(),
+		Validator:        callCardService,
+		RateLimitPerHour: 1000,
+		Timeout:          2 * time.Second,
+	}
 	application := &app.App{
-		Config:     cfg,
-		Storage:    store,
-		Identity:   identity,
-		Legal:      legal,
-		PublicSite: site,
-		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config:      cfg,
+		Storage:     store,
+		Identity:    identity,
+		Legal:       legal,
+		PublicSite:  site,
+		Catalogue:   testCatalogue,
+		Directory:   directoryService,
+		CallCards:   callCardService,
+		Assistant:   assistantService,
+		CallConsent: legal,
+		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	apiServer := httpapi.New(cfg, application, "e2e")
 
 	mux := http.NewServeMux()
+	// Test-only switches for the browser journeys: the call-consent shipping scope is
+	// absent by default in production, so the fixture can simulate it becoming
+	// unavailable, and the assistant can be switched off. No production route exists.
+	mux.HandleFunc("/__e2e/call-consent", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("mode") {
+		case "unavailable":
+			legal.CallDocs = nil
+		default:
+			legal.CallDocs = legalfake.New().CallDocs
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/__e2e/assistant", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("mode") {
+		case "off":
+			assistantService.Assistant = nil
+		default:
+			assistantService.Assistant = intakefake.New()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/__e2e/seed-session", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		email := strings.TrimSpace(query.Get("email"))

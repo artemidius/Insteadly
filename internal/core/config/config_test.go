@@ -210,6 +210,10 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"openai.base_url", "openai.dialogue_model", "openai.api_key",
 		"deepseek.base_url", "deepseek.dialogue_model", "deepseek.api_key",
 		"notify.provider", "notify.webhook.channel", "notify.webhook.url",
+		"intake_assistant.provider", "intake_assistant.health_data_approved",
+		"intake_assistant.rate_limit_per_hour", "intake_assistant.max_concurrent",
+		"intake_assistant.timeout",
+		"call_cards.max_credit_spend",
 	}
 	for _, k := range wantKeys {
 		if _, ok := summary[k]; !ok {

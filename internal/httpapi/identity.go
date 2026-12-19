@@ -338,6 +338,12 @@ func (a *API) requireAccountSession(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// accountWithVerifiedPhone composes the account-session and verified-phone middleware
+// in that order. Call-card/request/assistant routes use it; directory search does not.
+func (a *API) accountWithVerifiedPhone(next http.HandlerFunc) http.HandlerFunc {
+	return a.requireAccountSession(a.requireVerifiedPhone(next))
+}
+
 // requireVerifiedPhone is the future call-request enforcement seam. It trusts only the
 // server's PhoneVerified state on the session user.
 func (a *API) requireVerifiedPhone(next http.HandlerFunc) http.HandlerFunc {

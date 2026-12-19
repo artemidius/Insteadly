@@ -37,6 +37,12 @@ type Store struct {
 	authMu    sync.RWMutex
 	sessions  map[string]domain.Session
 	tokenUses map[string]time.Time
+
+	// directoryMu and callcardMu guard the Stage 3A health-data JSON files. They are
+	// separate from the order/auth locks; confirmation reads directory state while
+	// holding callcardMu (never the reverse).
+	directoryMu sync.RWMutex
+	callcardMu  sync.RWMutex
 }
 
 // lease is one in-memory scheduler claim held by owner until until.
@@ -51,7 +57,7 @@ func New(dir string) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("local storage: dir is required")
 	}
-	for _, sub := range []string{"orders", "blobs"} {
+	for _, sub := range []string{"orders", "blobs", "directory", "callcard"} {
 		p := filepath.Join(dir, sub)
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			return nil, fmt.Errorf("local storage: create %s: %w", p, err)

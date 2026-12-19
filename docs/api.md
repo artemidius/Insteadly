@@ -351,3 +351,40 @@ the unguessable call ID plus matching `AccountSid`/`CallSid` form fields. Form b
 `{callID}` is the adapter's 32-hex call identifier, not an order ID. These endpoints are
 mounted by the same `http.Server` as the JSON API; see [twilio.md](twilio.md) for the
 public-URL/tunnel setup and signature troubleshooting.
+
+## MVP Stage 3A — directory, call cards and requests
+
+All Stage 3A routes are same-origin JSON, return `Cache-Control: no-store`, reject unknown
+fields and require `Content-Type: application/json` for mutations. Bodies are bounded per
+route. Errors use the same envelope; card-field errors name fields only and never echo
+values. New resources are owner-scoped and answer `404` for another user's resource.
+Auth mode matrix: `off` → `501`, legacy `cookie` → `404`, `firebase` without a session →
+`401`; missing identity service → `501`. Call-card, assistant and request routes also
+require the server-verified phone (`403 phone_verification_required`). Directory search
+requires an account but not a phone. No public directory route or public search API exists.
+
+| Method / path | Auth | Body / response |
+|---|---|---|
+| `POST /api/v1/directory/search` | account | Body `{market_id, query?, specialty_code?, city?, district?, limit?, cursor?}` (max 8 KiB); `200 {market_id, practices[], specialties[], next_cursor}`, `404 market_unavailable`, `503 directory_unavailable`. Query text is never in a URL/log. |
+| `GET /api/v1/directory/practices/{id}` | account | `200` practice projection; unknown/invisible/unverified → `404 not_found`. |
+| `GET /api/v1/call-cards/requirements?locale=` | account + verified phone | `200 {legal:{ready, required:[…]}, max_credit_spend_cap, locales}`. Unavailable shipping call consent returns `ready:false` and an empty `required`. |
+| `POST /api/v1/call-cards` | account + verified phone | Body card fields (no server fields), max 32 KiB; `201` draft card with `revision`. |
+| `GET /api/v1/call-cards` | account + verified phone | `200` owner cards, newest first. |
+| `GET /api/v1/call-cards/{id}` | account + verified phone | `200` owner card; cross-user `404`. |
+| `PUT /api/v1/call-cards/{id}` | account + verified phone | Full draft + `expected_revision`; `200` updated card; `409 card_changed` / `card_confirmed`. |
+| `POST /api/v1/call-cards/{id}/confirm` | account + verified phone | Body `{expected_revision, reviewed:true, authorized_to_book:true, accepted_consent:[{document_id, version}]}`; `200 {call_request, call_card}`; `409 card_changed`/`consent_required`, `503 legal_unavailable`; idempotent. |
+| `POST /api/v1/intake/assistant/drafts` | account + verified phone | Body `{locale, market_id, message, draft}` (max 16 KiB); `200 {draft, follow_up_questions, safety}`; `429 rate_limited` (hourly per-user limit or process-wide in-flight cap), `503 assistant_unavailable`, `502 assistant_invalid_response`. Never persists or submits. |
+| `GET /api/v1/call-requests` | account + verified phone | `200` owner confirmed requests (status/policy/candidates), newest first. |
+| `GET /api/v1/call-requests/{id}` | account + verified phone | `200` owner request/candidate snapshot; cross-user `404`. |
+
+Success resources are returned directly (matching the API convention), except the
+documented envelopes for search, requirements, assistant and confirmation. Call-card
+responses include only the fields described in `docs/directory-and-call-cards.md`; client
+user IDs, phone state, status, revision, consent, authorization and confirmation time are
+server-owned. Directory results include stated opening hours, provenance, supported call
+languages and specialty labels, never an availability/"open now" claim. The UI states that
+availability is confirmed by calling and labels synthetic test data.
+
+No Stage 3A route creates an Order, payment, credit, schedule, call or appointment. The
+existing public catalogue/markets, auth/account/orders/webhooks and `/en/...` routes keep
+their contracts. See [directory-and-call-cards.md](directory-and-call-cards.md).

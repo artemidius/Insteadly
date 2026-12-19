@@ -8,7 +8,13 @@ import { Consent } from './auth/Consent'
 import { Login } from './auth/Login'
 import { Register } from './auth/Register'
 import { useAuth } from './auth/AuthProvider'
+import { CallCardDetailPage } from './callcards/CallCardDetailPage'
+import { CallCardListPage } from './callcards/CallCardListPage'
+import { CallCardNewPage } from './callcards/CallCardNewPage'
 import { Dashboard } from './dashboard/Dashboard'
+import { SearchPage } from './directory/SearchPage'
+import { RequestDetailPage } from './requests/RequestDetailPage'
+import { RequestsPage } from './requests/RequestsPage'
 import { I18nProvider, useI18n } from './i18n'
 import { RouterProvider, pathWithReturn, returnPathFromSearch, signInPath, useRouter } from './router'
 
@@ -111,6 +117,43 @@ function AccountRoute() {
   return <Account />
 }
 
+function FirebaseRequired({ children }: { children: ReactNode }) {
+  const { config, user } = useAuth()
+  const { path, search, navigate } = useRouter()
+  const { t } = useI18n()
+  if (!config) return null
+  if (config.auth.mode !== 'firebase') {
+    return (
+      <main className="centered">
+        <section className="auth-form">
+          <h1>{t('firebase_required_title')}</h1>
+          <p>{t('firebase_required_body')}</p>
+          <button type="button" onClick={() => navigate('/app/')}>
+            {t('back_to_app')}
+          </button>
+        </section>
+      </main>
+    )
+  }
+  if (!user) return <Redirect to={signInPath(`${path}${search}`)} />
+  return <>{children}</>
+}
+
+function CallCardRoute() {
+  const { path } = useRouter()
+  const segments = path.split('/').filter(Boolean)
+  if (segments.length === 3 && segments[2] === 'new') return <CallCardNewPage />
+  if (segments.length === 3) return <CallCardDetailPage />
+  return <CallCardListPage />
+}
+
+function RequestRoute() {
+  const { path } = useRouter()
+  const segments = path.split('/').filter(Boolean)
+  if (segments.length === 3) return <RequestDetailPage />
+  return <RequestsPage />
+}
+
 function ConsentRoute() {
   const { config, user, pendingIdentity } = useAuth()
   if (!config) return null
@@ -127,6 +170,27 @@ function Routes() {
   if (path === '/app/sign-up') return <SignUpRoute />
   if (path === '/app/consent') return <ConsentRoute />
   if (path === '/app/account') return <AccountRoute />
+  if (path === '/app/search') {
+    return (
+      <FirebaseRequired>
+        <SearchPage />
+      </FirebaseRequired>
+    )
+  }
+  if (path === '/app/call-cards' || path === '/app/call-cards/' || path.startsWith('/app/call-cards/')) {
+    return (
+      <FirebaseRequired>
+        <CallCardRoute />
+      </FirebaseRequired>
+    )
+  }
+  if (path === '/app/requests' || path === '/app/requests/' || path.startsWith('/app/requests/')) {
+    return (
+      <FirebaseRequired>
+        <RequestRoute />
+      </FirebaseRequired>
+    )
+  }
   if (path === '/app' || path === '/app/' || path === '/dashboard' || path.startsWith('/dashboard/') || path === '/orders' || path.startsWith('/orders/')) {
     return (
       <AuthRequired>

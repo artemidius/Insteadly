@@ -12,6 +12,7 @@ import (
 	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	dialogueopenai "github.com/artemidius/insteadly/internal/adapters/dialogue/openai"
 	identityfirebase "github.com/artemidius/insteadly/internal/adapters/identity/firebase"
+	"github.com/artemidius/insteadly/internal/adapters/intake/llm"
 	notifylog "github.com/artemidius/insteadly/internal/adapters/notify/log"
 	notifywebhook "github.com/artemidius/insteadly/internal/adapters/notify/webhook"
 	"github.com/artemidius/insteadly/internal/adapters/password/bcrypt"
@@ -35,32 +36,32 @@ import (
 // buildStorage returns the order/blob storage, the scheduler store, the auth store, and a
 // closer for the durable handle. In postgres mode blobs stay on the local adapter (C5 does
 // not build a Postgres blob store), so Local.Dir remains required.
-func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, io.Closer, error) {
+func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, ports.DirectoryStore, ports.CallCardStore, io.Closer, error) {
 	switch c.Provider {
 	case "local":
 		store, err := local.New(c.Local.Dir)
 		if err != nil {
-			return nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, err
 		}
-		return store, store, store, store, nopCloser{}, nil
+		return store, store, store, store, store, store, nopCloser{}, nil
 	case "postgres":
 		blobs, err := local.New(c.Local.Dir)
 		if err != nil {
-			return nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, err
 		}
 		openCtx, cancel := context.WithTimeout(ctx, storageOpenTimeout)
 		defer cancel()
 		store, err := postgres.New(openCtx, postgres.Config{DSN: c.Postgres.DSN, Logger: log})
 		if err != nil {
-			return nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, err
 		}
 		if err := store.Migrate(openCtx); err != nil {
 			_ = store.Close()
-			return nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, err
 		}
-		return compositeStorage{orders: store, blobs: blobs}, store, store, store, store, nil
+		return compositeStorage{orders: store, blobs: blobs}, store, store, store, store, store, store, nil
 	default:
-		return nil, nil, nil, nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
+		return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
 	}
 }
 
@@ -271,5 +272,28 @@ func buildPayments(c config.Payments, publicURL string, log *slog.Logger) (ports
 		return adapter, nil
 	default:
 		return nil, fmt.Errorf("unknown provider %q", c.Provider)
+	}
+}
+
+// buildIntakeAssistant selects the optional assistant adapter. "off" (the default)
+// returns nil: no adapter is constructed and no data can leave the server. A real
+// provider is built only with the explicit health-data approval and that provider's
+// existing configuration; the test fake is never selectable here.
+func buildIntakeAssistant(c config.IntakeAssistant, openai config.OpenAI, deepseek config.DeepSeek) (ports.IntakeAssistant, error) {
+	switch c.Provider {
+	case "off", "":
+		return nil, nil
+	case "openai":
+		if !c.HealthDataApproved || strings.TrimSpace(openai.APIKey) == "" {
+			return nil, fmt.Errorf("openai intake assistant requires health-data approval and an existing openai api key")
+		}
+		return llm.New(llm.Config{Provider: "openai", APIKey: openai.APIKey, BaseURL: openai.BaseURL, Model: openai.DialogueModel})
+	case "deepseek":
+		if !c.HealthDataApproved || strings.TrimSpace(deepseek.APIKey) == "" {
+			return nil, fmt.Errorf("deepseek intake assistant requires health-data approval and an existing deepseek api key")
+		}
+		return llm.New(llm.Config{Provider: "deepseek", APIKey: deepseek.APIKey, BaseURL: deepseek.BaseURL, Model: deepseek.DialogueModel})
+	default:
+		return nil, fmt.Errorf("unknown intake assistant provider %q", c.Provider)
 	}
 }

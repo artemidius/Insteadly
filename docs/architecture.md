@@ -638,3 +638,33 @@ worker over the existing `events.Hub`: `finished` + non-nil `Outcome`, deduped b
 | C5 | 🔵 code complete pending conductor verification: `internal/adapters/storage/postgres`, `internal/core/{scheduler,events}`, place-call + SSE in `httpapi`, Postgres-gated testcontainers suites |
 | C6 | 🔵 code complete pending conductor verification: users/sessions + cookie auth, Stripe Checkout + signed webhook + stub, ownership scoping, React+TS SPA embedded behind `webembed` |
 | C7 | 🔵 code complete pending conductor verification: `telephony/telnyx`, `dialogue/openai`, `core/recorder` + `runner.Config.Recorder`, `core/notify` + `notify/{log,webhook}`, config/env wiring; **no port/domain change**; no new module dep. Still later: durable outbox, CSRF/reset/rate limiting, Postgres blobs, deployment (Q5) |
+
+## Directory and call cards (MVP Stage 3A)
+
+Stage 3A extends the existing hexagon without changing the order spine:
+
+- Core: `internal/core/directory` (market/visibility/search/import validation),
+  `internal/core/callcard` (field validation, drafts/revisions, legal/phone revalidation,
+  explicit confirmation, request reads) and `internal/core/intake` (bounded assistant
+  service, strict proposal validation, safety and per-user rate limiting).
+- Ports: `DirectoryReader`/`DirectoryStore`, `CallConsentSource`, `IntakeAssistant`,
+  `CallCardStore`. Core imports no adapter; `make check-deps` stays green.
+- Adapters: `directory/fixture` (clearly synthetic test-only data), `catalogue/fixture`
+  (test-only enabled market), `intake/fake` (deterministic test fake), `intake/llm`
+  (provider-gated existing OpenAI/DeepSeek config over HTTP), and the existing legal fake
+  with a separate fixture call-consent scope. Local and Postgres stores implement the new
+  directory/call-card ports; migration `0005_directory_call_cards.sql` adds their tables
+  plus the appointment seam. Applied set is `{1,2,4,5}`; version 3 remains absent.
+- Composition (`internal/app`): production always builds `directory.Service` with
+  `AllowSynthetic=false`, leaves `CallCards.Legal` nil (shipping call consent absent) and
+  builds the assistant only when a provider is selected with explicit health-data approval
+  and existing credentials. The fixture/fakes are never selected by configuration.
+- Confirmation is one store transaction over the stored card revision: it marks the card
+  confirmed/immutable, creates an unscheduled `CallRequest`, stores the resolved practice
+  snapshot for a specific target (or the any-suitable policy) and appends the authorization
+  and consent rows. The service resolves the reviewed practice snapshot with the directory
+  visibility rule before the transaction; the store only persists it. No Order, credit,
+  schedule, call or appointment is written. The legacy `Order.MarkPaid` path is untouched.
+- The browser fixture server (`internal/httpapi/e2e_account_fixture_test.go`, test-only)
+  composes the synthetic directory/catalogue, fixture legal scope, deterministic assistant
+  and seeded sessions. Production composition does not import these modules.

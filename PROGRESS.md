@@ -87,6 +87,18 @@
   GA4/deployment gates remain open; no live provider is called by this stage. See
   [docs/identity.md](docs/identity.md). Verification evidence is in the pull request and
   the dated session log below.
+- **MVP Phase 2 Stage 3A (directory/search + call-card form/draft/assistant/confirm): in
+  review/open — [PR #30](https://github.com/artemidius/Insteadly/pull/30).** Adds the directory domain/store/import/search, synthetic test-only
+  fixture, call-card drafts/validation/explicit consent/phone-gated confirmation, confirmed
+  `CallRequest` + candidate snapshot/policy, appointment seam, authenticated `/api/v1`
+  routes and `/app/search`, `/app/call-cards*`, `/app/requests*` screens, migration
+  `0005_directory_call_cards` (applied set `{1,2,4,5}`; version 3 remains absent), and a
+  test-only browser fixture/journeys. Production search/confirmation are fail-closed
+  (shipping market/directory gate and separate call-consent scope unavailable); assistant
+  defaults `off` and real provider use needs explicit health-data approval. No purchases,
+  credits, Stripe checkout/webhooks, ledger, calls, scheduler or appointment creation is
+  added. G1/G2/D6/phone/Firebase/deployment gates remain open. See
+  [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
 - **Current chunk:** none. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). The
   remaining work is the real-phone M0/M1 exits and the documented C8 hardening seams.
 - **First action of the next session:** run the real-phone gates with the operator ready —

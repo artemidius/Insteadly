@@ -1,11 +1,21 @@
 import type {
   ApiErrorBody,
+  AssistantDraftResponse,
+  CallCard,
+  CallCardConfirmInput,
+  CallCardFields,
+  CallCardRequirements,
+  CallRequest,
   CheckoutResponse,
   ConsentsResponse,
+  DirectorySearchInput,
+  DirectorySearchResponse,
   LegalDocumentVersion,
   Order,
   OrderCreateInput,
+  Practice,
   PublicClientConfig,
+  PublicMarket,
   User,
 } from './types'
 
@@ -158,5 +168,76 @@ export const api = {
 
   eventsURL(id: string): string {
     return `/api/v1/orders/${encodeURIComponent(id)}/events`
+  },
+
+  // --- Stage 3A ---
+
+  async publicMarkets(): Promise<PublicMarket[]> {
+    const body = await request<{ markets: PublicMarket[] }>('/api/v1/public/markets')
+    return body.markets ?? []
+  },
+
+  directorySearch(input: DirectorySearchInput): Promise<DirectorySearchResponse> {
+    return request<DirectorySearchResponse>('/api/v1/directory/search', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  getPractice(id: string): Promise<Practice> {
+    return request<Practice>(`/api/v1/directory/practices/${encodeURIComponent(id)}`)
+  },
+
+  callCardRequirements(locale: string): Promise<CallCardRequirements> {
+    return request<CallCardRequirements>(`/api/v1/call-cards/requirements?locale=${encodeURIComponent(locale)}`)
+  },
+
+  listCallCards(): Promise<CallCard[]> {
+    return request<CallCard[]>('/api/v1/call-cards')
+  },
+
+  getCallCard(id: string): Promise<CallCard> {
+    return request<CallCard>(`/api/v1/call-cards/${encodeURIComponent(id)}`)
+  },
+
+  createCallCard(input: CallCardFields): Promise<CallCard> {
+    return request<CallCard>('/api/v1/call-cards', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  updateCallCard(id: string, expectedRevision: number, input: CallCardFields): Promise<CallCard> {
+    return request<CallCard>(`/api/v1/call-cards/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ expected_revision: expectedRevision, ...input }),
+    })
+  },
+
+  confirmCallCard(id: string, input: CallCardConfirmInput): Promise<{ call_request: CallRequest; call_card: CallCard }> {
+    return request<{ call_request: CallRequest; call_card: CallCard }>(
+      `/api/v1/call-cards/${encodeURIComponent(id)}/confirm`,
+      { method: 'POST', body: JSON.stringify(input) },
+    )
+  },
+
+  assistantDraft(input: {
+    locale: string
+    market_id: string
+    message: string
+    draft: CallCardFields
+  }): Promise<AssistantDraftResponse> {
+    return request<AssistantDraftResponse>('/api/v1/intake/assistant/drafts', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  listCallRequests(): Promise<CallRequest[]> {
+    return request<CallRequest[]>('/api/v1/call-requests')
+  },
+
+  getCallRequest(id: string): Promise<CallRequest> {
+    return request<CallRequest>(`/api/v1/call-requests/${encodeURIComponent(id)}`)
   },
 }
