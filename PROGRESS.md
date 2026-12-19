@@ -18,10 +18,11 @@
   appointments is merged as [PR #32](https://github.com/artemidius/Insteadly/pull/32)
   (`8bf1034`)** (migration `0007_call_requests_scheduling.sql`; applied set
   `{1,2,4,5,6,7}`; no version 3). **Stage 4B owner-only live translated transcript and
-  migration `0008_transcript_segments.sql` are in review/open as
-  [PR #33](https://github.com/artemidius/Insteadly/pull/33) on `feat/mvp-phase4b`**
-  (applied set `{1,2,4,5,6,7,8}`; no version 3); real-phone, G3a/b/c, legal/provider,
-  live-translation and consumer/tax/credit-term/retention gates remain open.
+  migration `0008_transcript_segments.sql` merged as
+  [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`)** (applied set
+  `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete; Stage 5 pilot readiness is
+  planning. Real-phone, G3a/b/c, legal/provider, live-translation and
+  consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -127,13 +128,13 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 3 Stage 4B — live translated transcript, translation
-  worker/adapters, transcript storage/SSE/UI and migration 0008 on `feat/mvp-phase4b`,
-  **in review/open**. Stage 4A is merged. Active stack = Giggy (STT/TTS) + DeepSeek
-  (dialogue). Stage 4B capture/translator default off; the real translator requires the
-  explicit health-data approval flag.
-- **First action of the next session:** review/merge 4B without changing 4A
-  scheduling/credit/outcome/appointment/cancel semantics; keep all live/legal/provider/
+- **Current chunk:** MVP Phase 4 Stage 5 — pilot readiness planning on `feat/mvp-phase5`
+  (notifications, support/audit, retention/export/delete, ops/runbooks, SEO/LLM launch).
+  Stage 4A/4B are merged. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
+  capture/translator default off; the real translator requires explicit health-data
+  approval.
+- **First action of the next session:** write the Stage 5 plan in reviewable increments,
+  reusing existing call/credit/transcript/auth seams; keep all live/legal/provider/
   retention/support gates open. Promote the existing real-phone M0/M1 gates when an
   operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
@@ -187,10 +188,11 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 4B implemented and in review/open (Europe/Vienna)
+### 2026-12-19 — MVP Stage 4B merged; Stage 4 complete (Europe/Vienna)
 
-- Opened [PR #33](https://github.com/artemidius/Insteadly/pull/33) from `feat/mvp-phase4b`
-  to `main` (in review/open). Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
+- Merged [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`); all four
+  CI jobs were green and the independent review approved after the live-ordering fix.
+  Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
   + `Translator`/`TranscriptSink` ports, owner-only `internal/core/transcript` service
   (bounded queue/overflow marker, per-request sequence, retention read filter, translation
   lease/retry worker, snapshot-first hub), deterministic test translator fake and
