@@ -2,22 +2,69 @@
   "id": "subprocessors",
   "slug": "legal/subprocessors",
   "locale": "en",
-  "title": "Subprocessors (draft)",
-  "description": "Draft subprocessor information for Insteadly, pending owner and legal review.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "title": "Subprocessors (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional subprocessor information for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with subprocessors",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "note",
-      "text": "This is a draft. No subprocessors are approved or listed in this draft."
+      "type": "provisional_notice"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Who is responsible"
     },
     {
       "type": "paragraph",
-      "text": "A reviewed list will be published only after the owner and counsel approve it. No vendor, provider or credential is listed here until then."
+      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
     },
     {
-      "type": "note",
-      "text": "This document is a draft and must not be treated as final."
+      "type": "heading",
+      "level": 2,
+      "text": "Current service"
+    },
+    {
+      "type": "paragraph",
+      "text": "The current demo runs without live payment, telephony or email providers. No subprocessor receives health or call data from this demo."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Service categories"
+    },
+    {
+      "type": "list",
+      "items": [
+        "Hosting and storage for the application and its data.",
+        "Payment processing if paid call packs are enabled.",
+        "Telephony and speech services for calls when live calling is enabled.",
+        "Email delivery for notifications and support when email is enabled."
+      ]
+    },
+    {
+      "type": "paragraph",
+      "text": "Before a provider processes personal data for a live service, it will be named on this page with its purpose. No vendor, provider or credential is listed here until that step is complete."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Questions about subprocessors can be sent to {{legal.contact_email}}."
     }
   ]
 }

@@ -35,10 +35,26 @@ type NavLink struct {
 	Order int    `json:"order"`
 }
 
-// BlockLink is an internal link to another page id in the same locale.
+// BlockLink is a content action or link to a reviewed page in the same locale or to one
+// of the existing app paths in allowedAppPaths.
 type BlockLink struct {
-	Label string `json:"label"`
-	Page  string `json:"page"`
+	Label   string `json:"label"`
+	Page    string `json:"page,omitempty"`
+	Href    string `json:"href,omitempty"`
+	Variant string `json:"variant,omitempty"`
+	CtaID   string `json:"cta_id,omitempty"`
+}
+
+// Card is a titled card used by cards and step blocks.
+type Card struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+// FAQItem is one question/answer pair.
+type FAQItem struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
 }
 
 // Block is one typed content block. Unknown types and unknown fields are rejected.
@@ -46,26 +62,37 @@ type Block struct {
 	Type    string      `json:"type"`
 	Level   int         `json:"level,omitempty"`
 	Text    string      `json:"text,omitempty"`
+	Title   string      `json:"title,omitempty"`
+	Variant string      `json:"variant,omitempty"`
 	Items   []string    `json:"items,omitempty"`
 	Ordered bool        `json:"ordered,omitempty"`
 	Headers []string    `json:"headers,omitempty"`
 	Rows    [][]string  `json:"rows,omitempty"`
 	Links   []BlockLink `json:"links,omitempty"`
+	Actions []BlockLink `json:"actions,omitempty"`
+	Cards   []Card      `json:"cards,omitempty"`
+	Steps   []Card      `json:"steps,omitempty"`
+	FAQ     []FAQItem   `json:"faq,omitempty"`
 }
 
 // Page is one localized content document.
 type Page struct {
-	ID            string   `json:"id"`
-	Slug          string   `json:"slug"`
-	Locale        string   `json:"locale"`
-	Title         string   `json:"title"`
-	Description   string   `json:"description"`
-	Reviewed      bool     `json:"reviewed"`
-	Updated       string   `json:"updated"`
-	Nav           *NavLink `json:"nav,omitempty"`
-	Blocks        []Block  `json:"blocks"`
-	Version       string   `json:"version,omitempty"`
-	EffectiveDate string   `json:"effective_date,omitempty"`
+	ID            string      `json:"id"`
+	Slug          string      `json:"slug"`
+	Locale        string      `json:"locale"`
+	Title         string      `json:"title"`
+	TitleAccent   string      `json:"title_accent,omitempty"`
+	Eyebrow       string      `json:"eyebrow,omitempty"`
+	Lead          string      `json:"lead,omitempty"`
+	Description   string      `json:"description"`
+	Reviewed      bool        `json:"reviewed"`
+	Provisional   bool        `json:"provisional,omitempty"`
+	Updated       string      `json:"updated"`
+	Nav           *NavLink    `json:"nav,omitempty"`
+	Actions       []BlockLink `json:"actions,omitempty"`
+	Blocks        []Block     `json:"blocks"`
+	Version       string      `json:"version,omitempty"`
+	EffectiveDate string      `json:"effective_date,omitempty"`
 
 	// Legal is derived from the source directory, never from the JSON document.
 	Legal bool `json:"-"`
@@ -117,16 +144,32 @@ var legalTokenFields = map[string]func(LegalIdentity) string{
 	"contact_email":      func(l LegalIdentity) string { return l.ContactEmail },
 }
 
+// allowedAppPaths are the only non-content destinations public actions may use. They are
+// existing app routes, not arbitrary or future URLs.
+var allowedAppPaths = map[string]bool{
+	"/app/":        true,
+	"/app/sign-in": true,
+	"/app/sign-up": true,
+	"/app/credits": true,
+}
+
+var actionVariantPattern = regexp.MustCompile(`^(primary|secondary|quiet)$`)
+var ctaIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+var noticeVariants = map[string]bool{"info": true, "warning": true, "provisional": true}
+
 var requiredMessageKeys = []string{
 	"site_name", "skip_link", "nav_label", "footer_label", "language_label", "app_link",
 	"cookie_settings", "consent_title", "consent_body", "consent_accept", "consent_reject",
 	"consent_close", "consent_off", "consent_accepted", "consent_rejected",
 	"consent_privacy_note", "draft_notice", "draft_token", "pricing_unavailable",
-	"pricing_title", "credit_rule_title", "markets_title", "market_available",
+	"pricing_title", "markets_title", "market_available",
 	"market_unavailable", "market_none", "pack_credits", "pack_price", "pack_validity",
-	"validity_month_one", "validity_month_other", "tax_pending_note", "service_not_orderable",
-	"not_found_title", "not_found_body", "not_found_home", "footer_note",
-	"market_city", "market_country", "market_availability", "credits_cta",
+	"validity_month_one", "validity_month_other", "not_found_title", "not_found_body",
+	"not_found_home", "footer_note", "market_city", "market_country", "market_availability",
+	"pricing_cta", "brand_home_label", "header_sign_in", "header_get_started",
+	"header_actions_label", "footer_product", "footer_company", "footer_legal",
+	"legal_version_label", "legal_effective_label", "legal_provisional_label",
+	"provisional_notice",
 }
 
 func readJSON(fsys fs.FS, name string, dst any) error {
@@ -398,19 +441,50 @@ func validatePage(page *Page, loc Locale, c *Content) error {
 	if len(page.Blocks) == 0 {
 		return fmt.Errorf("%s: at least one block is required", where)
 	}
-	texts := []string{page.Title, page.Description}
+	texts := []string{page.Title, page.TitleAccent, page.Eyebrow, page.Lead, page.Description}
 	if page.Nav != nil {
 		texts = append(texts, page.Nav.Label)
 	}
+	for _, action := range page.Actions {
+		texts = append(texts, action.Label)
+	}
+	hasProvisionalNotice := false
 	for i, block := range page.Blocks {
 		if err := validateBlock(block, page, c); err != nil {
 			return fmt.Errorf("%s: block[%d]: %w", where, i, err)
+		}
+		if block.Type == "provisional_notice" {
+			hasProvisionalNotice = true
+		}
+		if page.Title != "" {
+			heading := block.Text
+			if block.Type == "heading" {
+				heading = block.Text
+			} else if block.Title != "" {
+				heading = block.Title
+			} else {
+				heading = ""
+			}
+			if heading != "" && normalizeText(heading) == normalizeText(page.Title) {
+				return fmt.Errorf("%s: block[%d]: section heading repeats the page title", where, i)
+			}
 		}
 		texts = append(texts, blockTexts(block)...)
 	}
 	for _, text := range texts {
 		if err := validateTokens(text, page, c); err != nil {
 			return fmt.Errorf("%s: %w", where, err)
+		}
+	}
+	if page.Provisional {
+		if !page.Legal {
+			return fmt.Errorf("%s: only legal pages may be provisional", where)
+		}
+		if strings.TrimSpace(page.Version) == "" || strings.TrimSpace(page.EffectiveDate) == "" {
+			return fmt.Errorf("%s: provisional legal page requires version and effective_date", where)
+		}
+		if !hasProvisionalNotice {
+			return fmt.Errorf("%s: provisional legal page requires a provisional_notice block", where)
 		}
 	}
 	if page.Legal && page.Reviewed {
@@ -432,6 +506,10 @@ func validatePage(page *Page, loc Locale, c *Content) error {
 		}
 	}
 	return nil
+}
+
+func normalizeText(value string) string {
+	return strings.Join(strings.Fields(value), " ")
 }
 
 func validateBlock(block Block, page *Page, c *Content) error {
@@ -474,6 +552,63 @@ func validateBlock(block Block, page *Page, c *Content) error {
 				return fmt.Errorf("link label is required")
 			}
 		}
+	case "cards":
+		if strings.TrimSpace(block.Title) == "" {
+			return fmt.Errorf("cards title is required")
+		}
+		if block.Variant != "" && block.Variant != "trust" {
+			return fmt.Errorf("cards variant %q is not supported", block.Variant)
+		}
+		if len(block.Cards) == 0 {
+			return fmt.Errorf("cards are required")
+		}
+		for _, card := range block.Cards {
+			if strings.TrimSpace(card.Title) == "" || strings.TrimSpace(card.Text) == "" {
+				return fmt.Errorf("each card requires a title and text")
+			}
+		}
+	case "steps":
+		if strings.TrimSpace(block.Title) == "" {
+			return fmt.Errorf("steps title is required")
+		}
+		if len(block.Steps) == 0 {
+			return fmt.Errorf("steps are required")
+		}
+		for _, step := range block.Steps {
+			if strings.TrimSpace(step.Title) == "" || strings.TrimSpace(step.Text) == "" {
+				return fmt.Errorf("each step requires a title and text")
+			}
+		}
+	case "faq":
+		if strings.TrimSpace(block.Title) == "" {
+			return fmt.Errorf("faq title is required")
+		}
+		if len(block.FAQ) == 0 {
+			return fmt.Errorf("faq items are required")
+		}
+		for _, item := range block.FAQ {
+			if strings.TrimSpace(item.Question) == "" || strings.TrimSpace(item.Answer) == "" {
+				return fmt.Errorf("each faq item requires a question and answer")
+			}
+		}
+	case "cta":
+		if strings.TrimSpace(block.Title) == "" || strings.TrimSpace(block.Text) == "" {
+			return fmt.Errorf("cta requires a title and text")
+		}
+		if len(block.Actions) == 0 {
+			return fmt.Errorf("cta actions are required")
+		}
+	case "notice":
+		if strings.TrimSpace(block.Text) == "" {
+			return fmt.Errorf("notice text is required")
+		}
+		if !noticeVariants[block.Variant] {
+			return fmt.Errorf("notice variant must be info, warning or provisional")
+		}
+	case "provisional_notice":
+		if !page.Legal {
+			return fmt.Errorf("provisional_notice is only allowed on legal pages")
+		}
 	case "pack_table":
 		if page.ID != "pricing" {
 			return fmt.Errorf("pack_table is only allowed on the pricing page")
@@ -492,36 +627,78 @@ func validateBlock(block Block, page *Page, c *Content) error {
 	return nil
 }
 
-func validatePageLinks(page *Page, c *Content) error {
-	for _, block := range page.Blocks {
-		if block.Type != "links" {
-			continue
-		}
-		for _, link := range block.Links {
-			if strings.TrimSpace(link.Label) == "" {
-				return fmt.Errorf("link label is required")
-			}
-			target := c.Pages[page.Locale][link.Page]
-			if target == nil {
-				return fmt.Errorf("link target %q does not exist", link.Page)
-			}
-			if page.Reviewed && !target.Reviewed {
-				return fmt.Errorf("reviewed page links to unreviewed page %q", link.Page)
-			}
+func validateBlockActions(block Block, page *Page, c *Content) error {
+	links := append([]BlockLink(nil), block.Links...)
+	links = append(links, block.Actions...)
+	for _, link := range links {
+		if err := validateAction(link, page, c); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+func validatePageLinks(page *Page, c *Content) error {
+	for _, action := range page.Actions {
+		if err := validateAction(action, page, c); err != nil {
+			return fmt.Errorf("action: %w", err)
+		}
+	}
+	for _, block := range page.Blocks {
+		if err := validateBlockActions(block, page, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAction(link BlockLink, page *Page, c *Content) error {
+	if strings.TrimSpace(link.Label) == "" {
+		return fmt.Errorf("label is required")
+	}
+	if (link.Page == "") == (link.Href == "") {
+		return fmt.Errorf("action %q must target exactly one page or app path", link.Label)
+	}
+	if link.Variant != "" && !actionVariantPattern.MatchString(link.Variant) {
+		return fmt.Errorf("action %q has unsupported variant %q", link.Label, link.Variant)
+	}
+	if link.CtaID != "" && !ctaIDPattern.MatchString(link.CtaID) {
+		return fmt.Errorf("action %q has invalid cta_id %q", link.Label, link.CtaID)
+	}
+	if link.Href != "" {
+		if !allowedAppPaths[link.Href] {
+			return fmt.Errorf("action %q targets disallowed app path %q", link.Label, link.Href)
+		}
+		return nil
+	}
+	target := c.Pages[page.Locale][link.Page]
+	if target == nil {
+		return fmt.Errorf("action %q target page %q does not exist", link.Label, link.Page)
+	}
+	if page.Reviewed && !target.Reviewed {
+		return fmt.Errorf("reviewed page action %q links to unreviewed page %q", link.Label, link.Page)
+	}
+	return nil
+}
+
 func blockTexts(block Block) []string {
-	texts := []string{block.Text}
+	texts := []string{block.Text, block.Title}
 	texts = append(texts, block.Items...)
 	texts = append(texts, block.Headers...)
 	for _, row := range block.Rows {
 		texts = append(texts, row...)
 	}
-	for _, link := range block.Links {
+	for _, link := range append(append([]BlockLink(nil), block.Links...), block.Actions...) {
 		texts = append(texts, link.Label)
+	}
+	for _, card := range block.Cards {
+		texts = append(texts, card.Title, card.Text)
+	}
+	for _, step := range block.Steps {
+		texts = append(texts, step.Title, step.Text)
+	}
+	for _, item := range block.FAQ {
+		texts = append(texts, item.Question, item.Answer)
 	}
 	return texts
 }

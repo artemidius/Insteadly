@@ -2,14 +2,24 @@
   "id": "imprint",
   "slug": "legal/imprint",
   "locale": "en",
-  "title": "Imprint (draft)",
-  "description": "Draft imprint information for Insteadly, pending owner and legal review.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "title": "Imprint (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional imprint information for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with this imprint",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "note",
-      "text": "This is a draft. An imprint is required only where the applicable market or counsel says so. It is not published."
+      "type": "provisional_notice"
     },
     {
       "type": "heading",
@@ -39,8 +49,13 @@
       "text": "{{legal.contact_email}}"
     },
     {
-      "type": "note",
-      "text": "This document is a draft and must not be treated as final."
+      "type": "heading",
+      "level": 2,
+      "text": "Service"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is an AI voice assistant that makes appointment requests to medical practices on behalf of users. It does not provide medical advice and is not an emergency service."
     }
   ]
 }

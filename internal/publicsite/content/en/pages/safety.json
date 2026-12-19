@@ -3,81 +3,134 @@
   "slug": "safety",
   "locale": "en",
   "title": "Safety and limitations",
+  "eyebrow": "Clear limits, clear consent",
+  "lead": "Insteadly is built to make the call easier without pretending to be a person or a doctor. These are the limits you can rely on.",
   "description": "Insteadly is not an emergency service and does not give medical advice. Read how AI disclosure, consent, booking confirmation and data limits work.",
   "reviewed": true,
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "nav": {
     "label": "Safety",
     "order": 5
   },
+  "actions": [
+    {
+      "label": "How it works",
+      "page": "how-it-works",
+      "variant": "primary"
+    },
+    {
+      "label": "See pricing",
+      "page": "pricing",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "heading",
-      "level": 2,
-      "text": "What Insteadly is"
-    },
-    {
-      "type": "paragraph",
-      "text": "Insteadly is an AI voice assistant that makes phone calls to medical practices to request appointments. A person creates and confirms a call card, and the assistant uses only that call card."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Medical and emergency limits"
-    },
-    {
-      "type": "list",
-      "items": [
-        "Insteadly does not provide medical advice, diagnosis or treatment.",
-        "Insteadly is not an emergency service. If you need urgent medical help, contact your local emergency services now.",
-        "Insteadly does not replace advice from a qualified health professional.",
-        "Insteadly does not call emergency numbers or handle urgent clinical questions."
+      "type": "cards",
+      "title": "Designed for informed consent",
+      "cards": [
+        {
+          "title": "AI disclosure",
+          "text": "The assistant tells the practice that it is an AI at the start of the call. A practice can ask it to stop, and the call ends."
+        },
+        {
+          "title": "Your approved call card",
+          "text": "A person creates and confirms the call card. The assistant uses only that card and does not add unconfirmed medical details."
+        },
+        {
+          "title": "Explicit consent",
+          "text": "The call happens only after you confirm the card and consent to the call and its transcript."
+        },
+        {
+          "title": "Owner-only transcript",
+          "text": "The live translated transcript is shown to the owner of the request. Public pages never contain transcript or health data."
+        }
       ]
     },
     {
-      "type": "heading",
-      "level": 2,
-      "text": "AI disclosure"
-    },
-    {
-      "type": "paragraph",
-      "text": "The assistant tells the practice that it is an AI at the start of the call. A practice can ask the assistant to stop, and the call ends."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "No guaranteed booking"
-    },
-    {
-      "type": "paragraph",
-      "text": "A call may reach a practice that has no appointment available. Insteadly records an appointment only after the practice confirms it. A callback request is not a booking, and a failed call is not a booking."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Consent and data"
-    },
-    {
-      "type": "paragraph",
-      "text": "The call happens only after you confirm the call card and consent to the call and its transcript. Insteadly works from the approved card and does not add unconfirmed medical details. Privacy and cookie policies are published only after owner and legal review."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Limitations"
-    },
-    {
-      "type": "list",
-      "items": [
-        "Calls happen only during the practice's opening hours and within configured calling windows.",
-        "Call languages and markets are enabled only after review.",
-        "Insteadly does not guarantee real-time practice availability.",
-        "Insteadly does not provide a substitute for the practice's own instructions or official emergency guidance."
+      "type": "cards",
+      "title": "Medical and emergency limits",
+      "cards": [
+        {
+          "title": "Not medical advice",
+          "text": "Insteadly does not provide medical advice, diagnosis or treatment, and it does not replace advice from a qualified health professional."
+        },
+        {
+          "title": "Not an emergency service",
+          "text": "Insteadly does not call emergency numbers or handle urgent clinical questions."
+        },
+        {
+          "title": "No guaranteed appointment",
+          "text": "A practice may have no appointment available. An appointment is recorded only after the practice confirms it."
+        },
+        {
+          "title": "A callback is not a booking",
+          "text": "A callback request means the practice asked to be contacted again. A failed call is not a booking."
+        }
       ]
     },
     {
-      "type": "note",
-      "text": "If you need urgent medical help, contact local emergency services now."
+      "type": "notice",
+      "variant": "warning",
+      "title": "If you need urgent medical help",
+      "text": "Contact your local emergency services now. Do not wait for a call request to be handled."
+    },
+    {
+      "type": "cards",
+      "title": "Consent and data",
+      "cards": [
+        {
+          "title": "Data follows the request",
+          "text": "Account details, call-card details, outcomes and the transcript are used to provide the service you request."
+        },
+        {
+          "title": "Calls stay within the rules",
+          "text": "Calls happen only during the practice's opening hours and within configured calling windows."
+        },
+        {
+          "title": "No public health data",
+          "text": "Health details, transcript content and user identifiers do not appear in public pages, URLs or analytics."
+        },
+        {
+          "title": "You can ask about your data",
+          "text": "You can contact the operator about access, correction, export or deletion of your data."
+        }
+      ]
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Privacy policy",
+          "page": "privacy"
+        },
+        {
+          "label": "Cookie policy",
+          "page": "cookies"
+        },
+        {
+          "label": "Terms of service",
+          "page": "terms"
+        }
+      ]
+    },
+    {
+      "type": "cta",
+      "title": "Make a call with clear limits",
+      "text": "Start with a call card and decide whether to confirm the call. You can read the transcript as it happens.",
+      "actions": [
+        {
+          "label": "Get started",
+          "href": "/app/sign-up",
+          "variant": "primary",
+          "cta_id": "safety-signup"
+        },
+        {
+          "label": "Get help",
+          "page": "help",
+          "variant": "secondary"
+        }
+      ]
     }
   ]
 }

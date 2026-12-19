@@ -2,39 +2,94 @@
   "id": "help",
   "slug": "help",
   "locale": "en",
-  "title": "Help",
-  "description": "Help and support information for Insteadly.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "title": "Help and support",
+  "eyebrow": "Questions and contact",
+  "lead": "Find quick answers about call cards, consent and outcomes, or contact us with a question about your request.",
+  "description": "Help and support for Insteadly call cards, consent, transcripts and outcomes.",
+  "reviewed": true,
+  "updated": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get started",
+      "href": "/app/sign-up",
+      "variant": "primary",
+      "cta_id": "help-signup"
+    },
+    {
+      "label": "See pricing",
+      "page": "pricing",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "heading",
-      "level": 2,
-      "text": "Help"
-    },
-    {
-      "type": "paragraph",
-      "text": "This page is being prepared. Support contact details and data-rights paths will be published only with the owner's approved contact and legal details."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Common questions"
-    },
-    {
-      "type": "list",
-      "items": [
-        "How do I request a call? A request starts with a call card, which you review and confirm before any call is made.",
-        "How do I get help with a request? Support details will be listed here once they are approved."
+      "type": "faq",
+      "title": "Common questions",
+      "faq": [
+        {
+          "question": "What is a call card?",
+          "answer": "A call card is the request you build and confirm. It names the practice, the patient and what you want the call to cover."
+        },
+        {
+          "question": "When does Insteadly make the call?",
+          "answer": "Only after you confirm the call card and consent to the call and its transcript."
+        },
+        {
+          "question": "How do I know what happened?",
+          "answer": "You can follow a live translated transcript and see a structured outcome. A callback request is not a booking, and a failure is not a booking."
+        },
+        {
+          "question": "Does Insteadly give medical advice?",
+          "answer": "No. Insteadly does not diagnose, treat or replace advice from a health professional, and it is not an emergency service."
+        },
+        {
+          "question": "How do credits work?",
+          "answer": "The pricing page shows the current packs and credit rules. One credit is consumed per connected call to one practice."
+        },
+        {
+          "question": "How do I contact support?",
+          "answer": "Email {{legal.contact_email}} and include the request or call reference you are asking about."
+        }
       ]
     },
     {
-      "type": "paragraph",
-      "text": "Operator: {{legal.entity_name}}. Contact: {{legal.contact_email}}."
+      "type": "cards",
+      "title": "What you can do in the app",
+      "cards": [
+        {
+          "title": "Build a call card",
+          "text": "Describe the practice, the patient and the request in your own words."
+        },
+        {
+          "title": "Confirm consent",
+          "text": "Review the call card and confirm that Insteadly may make the call."
+        },
+        {
+          "title": "Follow the call",
+          "text": "Read the live translated transcript and receive a structured outcome."
+        },
+        {
+          "title": "Manage your account",
+          "text": "Review your requests and the credits attached to your account."
+        }
+      ]
     },
     {
-      "type": "note",
-      "text": "This is a draft. It is not linked from navigation and is not indexed."
+      "type": "cta",
+      "title": "Still need a hand?",
+      "text": "Email {{legal.contact_email}} with the details of your question. We will use the operator contact shown on this page.",
+      "actions": [
+        {
+          "label": "Read how it works",
+          "page": "how-it-works",
+          "variant": "primary"
+        },
+        {
+          "label": "About Insteadly",
+          "page": "about",
+          "variant": "secondary"
+        }
+      ]
     }
   ]
 }

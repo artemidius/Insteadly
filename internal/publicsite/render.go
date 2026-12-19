@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,8 @@ type linkView struct {
 	Label   string
 	Href    string
 	Current bool
+	Variant string
+	CtaID   string
 }
 
 type langOption struct {
@@ -40,15 +43,38 @@ type marketRow struct {
 	Availability string
 }
 
+type cardView struct {
+	Title  string
+	Text   string
+	Number int
+}
+
+type faqView struct {
+	Question string
+	Answer   string
+}
+
+type footerGroup struct {
+	ID    string
+	Title string
+	Links []linkView
+}
+
 type blockView struct {
 	Type    string
 	Level   int
 	Text    string
+	Title   string
+	Variant string
 	Items   []string
 	Ordered bool
 	Headers []string
 	Rows    [][]string
 	Links   []linkView
+	Actions []linkView
+	Cards   []cardView
+	Steps   []cardView
+	FAQ     []faqView
 	Packs   []packRow
 	Markets []marketRow
 }
@@ -59,8 +85,11 @@ type view struct {
 	Lang                string
 	Dir                 string
 	Title               string
-	DocumentTitle       string
+	TitleAccent         string
+	Eyebrow             string
+	Lead                string
 	Description         string
+	DocumentTitle       string
 	RobotsMeta          string
 	Canonical           string
 	Hreflangs           []hreflangLink
@@ -71,11 +100,17 @@ type view struct {
 	Nonce               string
 	HomeHref            string
 	Nav                 []linkView
-	Footer              []linkView
+	FooterGroups        []footerGroup
 	Languages           []langOption
+	Actions             []linkView
 	Blocks              []blockView
 	Draft               bool
+	Provisional         bool
+	Legal               bool
+	Version             string
+	EffectiveDate       string
 	NotFound            bool
+	Hero                bool
 	AnalyticsConfigured bool
 	Messages            map[string]string
 }
@@ -124,22 +159,14 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 		AnalyticsConfigured: s.analyticsAllowed(locale.Code),
 	}
 
-	// Navigation and footer only ever contain reviewed pages.
 	for _, navPage := range s.content.ReviewedPages(locale.Code) {
-		href := PagePath(locale.Code, navPage)
-		label := navPage.Nav.Label
-		item := linkView{Label: label, Href: href}
+		item := linkView{Label: navPage.Nav.Label, Href: PagePath(locale.Code, navPage)}
 		if page != nil && page.ID == navPage.ID {
 			item.Current = true
 		}
 		v.Nav = append(v.Nav, item)
-		v.Footer = append(v.Footer, linkView{Label: label, Href: href})
 	}
-	for _, p := range s.content.Pages[locale.Code] {
-		if p.Reviewed && p.Legal {
-			v.Footer = append(v.Footer, linkView{Label: p.Title, Href: PagePath(locale.Code, p)})
-		}
-	}
+	v.FooterGroups = s.footerGroups(locale.Code, messages, page)
 
 	if opts.notFound {
 		v.Title = messages["not_found_title"]
@@ -157,10 +184,22 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 		return view{}, fmt.Errorf("publicsite: render without page or not-found marker")
 	}
 	v.Title = resolveLegalTokens(page.Title, s.content.Identity, messages["draft_token"], page.Reviewed)
+	v.TitleAccent = resolveLegalTokens(page.TitleAccent, s.content.Identity, messages["draft_token"], page.Reviewed)
+	v.Eyebrow = resolveLegalTokens(page.Eyebrow, s.content.Identity, messages["draft_token"], page.Reviewed)
+	v.Lead = resolveLegalTokens(page.Lead, s.content.Identity, messages["draft_token"], page.Reviewed)
 	v.Description = resolveLegalTokens(page.Description, s.content.Identity, messages["draft_token"], page.Reviewed)
-	v.DocumentTitle = v.Title + " | " + siteName
+	v.DocumentTitle = v.Title
+	if v.TitleAccent != "" {
+		v.DocumentTitle += " " + v.TitleAccent
+	}
+	v.DocumentTitle += " | " + siteName
 	v.Draft = !page.Reviewed
 	v.NotFound = false
+	v.Legal = page.Legal
+	v.Provisional = page.Provisional
+	v.Version = page.Version
+	v.EffectiveDate = page.EffectiveDate
+	v.Hero = page.ID == "home"
 
 	for _, loc := range s.content.Locales {
 		option := langOption{Code: loc.Code, Name: loc.Name, Current: loc.Code == locale.Code}
@@ -174,9 +213,83 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 
 	v.Canonical, v.Hreflangs, v.RobotsMeta = s.seoFor(locale, page, opts.host, opts.indexable)
 	v.JSONLD = s.jsonLD(locale, page, opts.indexable, v.Canonical)
+	resolve := func(text string) string {
+		return resolveLegalTokens(text, s.content.Identity, messages["draft_token"], page.Reviewed)
+	}
+	v.Actions = s.buildLinks(page.Locale, page.Actions, resolve)
 	v.Blocks = s.buildBlocks(locale, page, opts, messages)
 	v.ConfigJSON = s.configJSON(locale, page, opts, v.AnalyticsConfigured)
 	return v, nil
+}
+
+func (s *Site) footerGroups(locale string, messages map[string]string, current *Page) []footerGroup {
+	var groups []footerGroup
+	productLinks := make([]linkView, 0)
+	for _, navPage := range s.content.ReviewedPages(locale) {
+		item := linkView{Label: navPage.Nav.Label, Href: PagePath(locale, navPage)}
+		if current != nil && current.ID == navPage.ID {
+			item.Current = true
+		}
+		productLinks = append(productLinks, item)
+	}
+	if len(productLinks) > 0 {
+		groups = append(groups, footerGroup{ID: "footer-product", Title: messages["footer_product"], Links: productLinks})
+	}
+
+	companyPages := make([]*Page, 0)
+	legalPages := make([]*Page, 0)
+	for _, page := range s.content.Pages[locale] {
+		if !page.Reviewed {
+			continue
+		}
+		switch {
+		case page.Legal:
+			legalPages = append(legalPages, page)
+		case page.Nav == nil:
+			companyPages = append(companyPages, page)
+		}
+	}
+	sort.Slice(companyPages, func(i, j int) bool { return companyPages[i].ID < companyPages[j].ID })
+	if len(companyPages) > 0 {
+		groups = append(groups, footerGroup{ID: "footer-company", Title: messages["footer_company"], Links: s.footerPageLinks(locale, companyPages, current)})
+	}
+
+	legalOrder := []string{"privacy", "terms", "cookies", "imprint", "subprocessors"}
+	orderedLegal := make([]*Page, 0, len(legalPages))
+	seen := make(map[string]bool, len(legalPages))
+	for _, id := range legalOrder {
+		for _, page := range legalPages {
+			if page.ID == id {
+				orderedLegal = append(orderedLegal, page)
+				seen[id] = true
+				break
+			}
+		}
+	}
+	extras := make([]*Page, 0)
+	for _, page := range legalPages {
+		if !seen[page.ID] {
+			extras = append(extras, page)
+		}
+	}
+	sort.Slice(extras, func(i, j int) bool { return extras[i].ID < extras[j].ID })
+	orderedLegal = append(orderedLegal, extras...)
+	if len(orderedLegal) > 0 {
+		groups = append(groups, footerGroup{ID: "footer-legal", Title: messages["footer_legal"], Links: s.footerPageLinks(locale, orderedLegal, current)})
+	}
+	return groups
+}
+
+func (s *Site) footerPageLinks(locale string, pages []*Page, current *Page) []linkView {
+	links := make([]linkView, 0, len(pages))
+	for _, page := range pages {
+		links = append(links, linkView{
+			Label:   page.Title,
+			Href:    PagePath(locale, page),
+			Current: current != nil && current.ID == page.ID,
+		})
+	}
+	return links
 }
 
 type renderOptions struct {
@@ -189,6 +302,23 @@ type renderOptions struct {
 	notFound         bool
 }
 
+func (s *Site) buildLinks(locale string, links []BlockLink, resolve func(string) string) []linkView {
+	views := make([]linkView, 0, len(links))
+	for _, link := range links {
+		href := link.Href
+		if href == "" {
+			href = PagePath(locale, s.content.PageByID(locale, link.Page))
+		}
+		views = append(views, linkView{
+			Label:   resolve(link.Label),
+			Href:    href,
+			Variant: link.Variant,
+			CtaID:   link.CtaID,
+		})
+	}
+	return views
+}
+
 func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messages map[string]string) []blockView {
 	draftToken := messages["draft_token"]
 	resolve := func(text string) string {
@@ -196,8 +326,14 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 	}
 	blocks := make([]blockView, 0, len(page.Blocks))
 	for _, block := range page.Blocks {
-		bv := blockView{Type: block.Type, Level: block.Level, Ordered: block.Ordered}
+		bv := blockView{
+			Type:    block.Type,
+			Level:   block.Level,
+			Ordered: block.Ordered,
+			Variant: block.Variant,
+		}
 		bv.Text = resolve(block.Text)
+		bv.Title = resolve(block.Title)
 		for _, item := range block.Items {
 			bv.Items = append(bv.Items, resolve(item))
 		}
@@ -211,9 +347,16 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 			}
 			bv.Rows = append(bv.Rows, out)
 		}
-		for _, link := range block.Links {
-			target := s.content.PageByID(locale.Code, link.Page)
-			bv.Links = append(bv.Links, linkView{Label: resolve(link.Label), Href: PagePath(locale.Code, target)})
+		bv.Links = s.buildLinks(locale.Code, block.Links, resolve)
+		bv.Actions = s.buildLinks(locale.Code, block.Actions, resolve)
+		for _, card := range block.Cards {
+			bv.Cards = append(bv.Cards, cardView{Title: resolve(card.Title), Text: resolve(card.Text)})
+		}
+		for i, step := range block.Steps {
+			bv.Steps = append(bv.Steps, cardView{Title: resolve(step.Title), Text: resolve(step.Text), Number: i + 1})
+		}
+		for _, item := range block.FAQ {
+			bv.FAQ = append(bv.FAQ, faqView{Question: resolve(item.Question), Answer: resolve(item.Answer)})
 		}
 		switch block.Type {
 		case "pack_table":
@@ -232,9 +375,8 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 			}
 		case "market_table":
 			for _, market := range opts.markets {
-				available := market.Enabled && market.Gates.All()
 				availability := messages["market_unavailable"]
-				if available {
+				if market.Enabled && market.Gates.All() {
 					availability = messages["market_available"]
 				}
 				bv.Markets = append(bv.Markets, marketRow{
@@ -255,7 +397,8 @@ func (s *Site) analyticsAllowed(locale string) bool {
 	}
 	privacy := s.content.PageByID(locale, "privacy")
 	cookies := s.content.PageByID(locale, "cookies")
-	return privacy != nil && privacy.Reviewed && cookies != nil && cookies.Reviewed
+	return privacy != nil && privacy.Reviewed && !privacy.Provisional &&
+		cookies != nil && cookies.Reviewed && !cookies.Provisional
 }
 
 func (s *Site) configJSON(locale Locale, page *Page, opts renderOptions, analyticsConfigured bool) template.JS {

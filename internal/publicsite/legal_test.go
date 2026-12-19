@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -21,20 +22,32 @@ func reviewFixtureLegal(t *testing.T, fsys fstest.MapFS) {
 		name := "content/en/legal/" + id + ".json"
 		page := readMapJSON(t, fsys, name)
 		page["reviewed"] = true
+		page["provisional"] = false
 		page["version"] = "test-" + id + "-1"
 		page["effective_date"] = "2026-12-18"
 		writeMapJSON(t, fsys, name, page)
 	}
 }
 
-func TestRequiredLegalManifestFailsClosedWithDraftContent(t *testing.T) {
-	fsys := embeddedMap(t)
-	site := siteFor(t, fsys, defaultCfg(), nil)
-	if _, err := site.RequiredLegalDocuments(context.Background(), "en"); !errors.Is(err, ports.ErrLegalUnavailable) {
-		t.Fatalf("draft required docs err = %v, want ErrLegalUnavailable", err)
+func TestShippedProvisionalLegalDocsAreRequiredAndReady(t *testing.T) {
+	site := siteFor(t, embeddedFS, defaultCfg(), nil)
+	if !site.LegalReady() {
+		t.Fatal("shipped reviewed, versioned, dated provisional legal set is not ready")
 	}
-	if site.LegalReady() {
-		t.Error("draft legal pages reported ready")
+	docs, err := site.RequiredLegalDocuments(context.Background(), "en")
+	if err != nil {
+		t.Fatalf("RequiredLegalDocuments: %v", err)
+	}
+	if len(docs) != 2 || docs[0].ID != "privacy" || docs[1].ID != "terms" {
+		t.Fatalf("docs = %+v, want privacy and terms", docs)
+	}
+	for _, doc := range docs {
+		if doc.Version != "phase6-placeholder-1" || doc.EffectiveDate != "2026-12-19" {
+			t.Errorf("provisional legal metadata = %+v", doc)
+		}
+		if !strings.Contains(doc.Title, "provisional") {
+			t.Errorf("provisional legal title does not identify its status: %q", doc.Title)
+		}
 	}
 	content, err := Load(embeddedFS)
 	if err != nil {
@@ -45,6 +58,40 @@ func TestRequiredLegalManifestFailsClosedWithDraftContent(t *testing.T) {
 	}
 	if strings.Contains(string(mustRead(t, embeddedFS, "content/en/legal/privacy.json")), "fixture-privacy") {
 		t.Error("fixture legal version leaked into shipped content")
+	}
+}
+
+func TestIdentityReplacementFlowsThroughPublicPages(t *testing.T) {
+	fsys := embeddedMap(t)
+	identity := readMapJSON(t, fsys, "content/legal-identity.json")
+	identity["entity_name"] = "Example Operator GmbH"
+	identity["registered_address"] = "Example Street 1, 1010 Vienna"
+	identity["contact_email"] = "contact@example.test"
+	writeMapJSON(t, fsys, "content/legal-identity.json", identity)
+	site := siteFor(t, fsys, defaultCfg(), nil)
+	for _, path := range []string{
+		"/en/about", "/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies",
+		"/en/legal/imprint", "/en/legal/subprocessors", "/en/help",
+	} {
+		rec := request(t, site, http.MethodGet, path, "example.test")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s status = %d", path, rec.Code)
+			continue
+		}
+		body := bodyOf(rec)
+		if !strings.Contains(body, "contact@example.test") {
+			t.Errorf("%s did not resolve replacement contact", path)
+		}
+		if path == "/en/about" || path == "/en/legal/privacy" || path == "/en/legal/terms" || path == "/en/legal/imprint" {
+			for _, needle := range []string{"Example Operator GmbH", "Example Street 1, 1010 Vienna"} {
+				if !strings.Contains(body, needle) {
+					t.Errorf("%s did not resolve replacement identity %q", path, needle)
+				}
+			}
+		}
+		if strings.Contains(body, "Dohn Doe, Foobar GmbH") || strings.Contains(body, "{{legal.") {
+			t.Errorf("%s leaked the shipped placeholder or a raw token", path)
+		}
 	}
 }
 
@@ -78,6 +125,18 @@ func TestRequiredLegalDocumentsOneDraftOrUnknownLocaleFailsWholeSet(t *testing.T
 	page := readMapJSON(t, fsys, "content/en/legal/terms.json")
 	page["reviewed"] = false
 	writeMapJSON(t, fsys, "content/en/legal/terms.json", page)
+	// A reviewed safety page links to the terms page, so remove that link in this
+	// failure fixture; the required-legal set must still fail as a whole.
+	safety := readMapJSON(t, fsys, "content/en/pages/safety.json")
+	blocks := safety["blocks"].([]any)
+	kept := make([]any, 0, len(blocks))
+	for _, block := range blocks {
+		if block.(map[string]any)["type"] != "links" {
+			kept = append(kept, block)
+		}
+	}
+	safety["blocks"] = kept
+	writeMapJSON(t, fsys, "content/en/pages/safety.json", safety)
 	site := siteFor(t, fsys, defaultCfg(), nil)
 	if _, err := site.RequiredLegalDocuments(context.Background(), "en"); !errors.Is(err, ports.ErrLegalUnavailable) {
 		t.Fatalf("one draft err = %v", err)

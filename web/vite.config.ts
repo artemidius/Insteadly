@@ -7,6 +7,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    fs: {
+      // styles.css imports the canonical public-site design system from the repo root.
+      allow: ['..'],
+    },
     proxy: {
       '/api': 'http://127.0.0.1:8080',
       '/webhooks': 'http://127.0.0.1:8080',

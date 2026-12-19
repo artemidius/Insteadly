@@ -34,6 +34,7 @@ func TestE2EGA4FixtureServer(t *testing.T) {
 		name := "content/en/legal/" + id + ".json"
 		page := readMapJSON(t, fsys, name)
 		page["reviewed"] = true
+		page["provisional"] = false
 		page["version"] = "2026-12-18.e2e-fixture"
 		page["effective_date"] = "2026-12-18"
 		writeMapJSON(t, fsys, name, page)

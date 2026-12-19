@@ -2,90 +2,144 @@
   "id": "home",
   "slug": "",
   "locale": "en",
-  "title": "Phone calls to medical practices, handled by AI",
+  "title": "We'll make the call,",
+  "title_accent": "you get the appointment.",
+  "eyebrow": "Vienna · Medical appointment calls",
+  "lead": "Insteadly is an AI voice assistant that phones medical practices and requests appointments on your behalf — no hold music, no phone tag.",
   "description": "Insteadly is an AI voice assistant that calls medical practices to request appointments on your behalf, with a live translated transcript and a clear outcome.",
   "reviewed": true,
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "nav": {
     "label": "Home",
     "order": 1
   },
+  "actions": [
+    {
+      "label": "Get started",
+      "href": "/app/sign-up",
+      "variant": "primary",
+      "cta_id": "home-hero-signup"
+    },
+    {
+      "label": "See pricing",
+      "page": "pricing",
+      "variant": "secondary"
+    },
+    {
+      "label": "How it works",
+      "page": "how-it-works",
+      "variant": "quiet"
+    }
+  ],
   "blocks": [
     {
-      "type": "heading",
-      "level": 2,
-      "text": "Phone calls to medical practices, handled by AI"
-    },
-    {
-      "type": "paragraph",
-      "text": "Insteadly places phone calls to medical practices on your behalf, starting with appointment requests. You describe what you need in a call card. An AI voice assistant calls the practice, discloses that it is an AI, and works only from the call card you confirmed."
-    },
-    {
-      "type": "paragraph",
-      "text": "Insteadly is for people who find phone calls difficult, who are more comfortable in another language, or who want a simple way to ask a practice for an appointment."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "What happens step by step"
-    },
-    {
-      "type": "list",
-      "items": [
-        "You create a call card with the practice, the patient and the request, and you confirm that Insteadly may make the call.",
-        "The AI calls the practice during its opening hours, says that it is an AI, and uses only the facts you approved.",
-        "You follow the call as a live translated transcript in your own language.",
-        "You receive a structured outcome: an appointment, a callback request, or a clear failure reason."
-      ],
-      "ordered": true
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "What Insteadly does not do"
-    },
-    {
-      "type": "list",
-      "items": [
-        "It does not give medical advice or diagnose conditions.",
-        "It is not an emergency service. If you need urgent help, contact emergency services.",
-        "It does not guarantee that a practice will offer an appointment or that a time is available.",
-        "It does not record a booking unless the call with the practice confirms it."
-      ]
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Availability"
-    },
-    {
-      "type": "paragraph",
-      "text": "Insteadly is not yet orderable in any market. Markets and call languages will be listed on the markets page only after they pass all readiness gates."
-    },
-    {
-      "type": "links",
-      "links": [
+      "type": "steps",
+      "title": "From request to confirmed outcome",
+      "text": "Every call follows the same consent-first path.",
+      "steps": [
         {
-          "label": "How it works",
-          "page": "how-it-works"
+          "title": "Build your call card",
+          "text": "Tell us the practice, the patient and what you need. You review every detail before any call is made."
         },
         {
-          "label": "Pricing",
-          "page": "pricing"
+          "title": "Confirm the call",
+          "text": "You explicitly allow Insteadly to call on your behalf and consent to the call and its transcript."
         },
         {
-          "label": "Markets",
-          "page": "markets"
+          "title": "The AI calls",
+          "text": "The assistant says it is an AI at the start and uses only the facts in your approved call card."
         },
         {
-          "label": "Safety",
-          "page": "safety"
+          "title": "Follow the transcript",
+          "text": "Read the conversation as a live translated transcript in your own language."
+        },
+        {
+          "title": "Get a clear outcome",
+          "text": "See an appointment, a callback request or a clear reason the call did not succeed."
         }
       ]
     },
     {
-      "type": "note",
-      "text": "Pricing is rendered from the current server-side catalogue. It shows the current product rules and is not a purchase offer."
+      "type": "cards",
+      "title": "Built around clear consent and limits",
+      "text": "Insteadly is designed to keep you in control of every call.",
+      "variant": "trust",
+      "cards": [
+        {
+          "title": "You start the call",
+          "text": "No call is placed until you confirm the call card and consent to the call."
+        },
+        {
+          "title": "AI is disclosed",
+          "text": "The practice hears that the assistant is an AI, and it can end the call at any time."
+        },
+        {
+          "title": "Outcomes stay honest",
+          "text": "An appointment is recorded only after the practice confirms it."
+        },
+        {
+          "title": "No medical advice",
+          "text": "Insteadly does not diagnose, treat or replace advice from a health professional."
+        }
+      ]
+    },
+    {
+      "type": "cards",
+      "title": "What Insteadly does and does not do",
+      "cards": [
+        {
+          "title": "It makes the call",
+          "text": "The assistant calls the practice, follows your approved call card and reports a structured result."
+        },
+        {
+          "title": "It does not book without confirmation",
+          "text": "A callback request and a failed call are not bookings. An appointment exists only when the practice confirms it."
+        },
+        {
+          "title": "It is not an emergency service",
+          "text": "If you need urgent medical help, contact local emergency services now."
+        },
+        {
+          "title": "It does not guarantee an appointment",
+          "text": "A practice may have no appointment available, and Insteadly does not promise that a time exists."
+        }
+      ]
+    },
+    {
+      "type": "cta",
+      "title": "Simple call packs",
+      "text": "See the current packs and credit validity in the app.",
+      "actions": [
+        {
+          "label": "Explore pricing",
+          "page": "pricing",
+          "variant": "secondary"
+        },
+        {
+          "label": "Choose a call pack",
+          "href": "/app/credits",
+          "variant": "primary",
+          "cta_id": "home-pricing-cta"
+        }
+      ]
+    },
+    {
+      "type": "cta",
+      "title": "Ready to hand over the call?",
+      "text": "Create your account, build a call card and confirm when you want the assistant to call.",
+      "actions": [
+        {
+          "label": "Get started",
+          "href": "/app/sign-up",
+          "variant": "primary",
+          "cta_id": "home-final-signup"
+        },
+        {
+          "label": "See how it works",
+          "page": "how-it-works",
+          "variant": "secondary"
+        }
+      ]
     }
   ]
 }

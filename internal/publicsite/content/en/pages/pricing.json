@@ -3,18 +3,29 @@
   "slug": "pricing",
   "locale": "en",
   "title": "Pricing",
-  "description": "Current Insteadly call pack facts from the server-side catalogue, including call credits, price, validity in months and the current product rule for using a credit.",
+  "eyebrow": "Call packs and credits",
+  "lead": "Choose a call pack that fits how many practices you need help reaching. Prices, credits and validity come from the current catalogue.",
+  "description": "Current Insteadly call packs from the server-side catalogue, including call credits, price, validity and the product rule for using a credit.",
   "reviewed": true,
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "nav": {
     "label": "Pricing",
     "order": 3
   },
-  "blocks": [
+  "actions": [
     {
-      "type": "paragraph",
-      "text": "This page shows the current call packs from the server-side catalogue. Pricing is shown for information only: the service is not yet orderable in any market."
+      "label": "Get started",
+      "href": "/app/sign-up",
+      "variant": "primary",
+      "cta_id": "pricing-hero-signup"
     },
+    {
+      "label": "Sign in",
+      "href": "/app/sign-in",
+      "variant": "secondary"
+    }
+  ],
+  "blocks": [
     {
       "type": "heading",
       "level": 2,
@@ -33,7 +44,7 @@
     },
     {
       "type": "paragraph",
-      "text": "The following is the current product rule, not a final contractual term. Final consumer and legal wording is still under review."
+      "text": "The following product rule applies to every connected practice call."
     },
     {
       "type": "list",
@@ -54,8 +65,9 @@
       "text": "Each pack is valid for its listed number of calendar months from a successful purchase. Validity is measured on the local calendar of the market timezone, with month-end dates clamped to the last day of the target month. The resulting expiry is stored as a UTC instant and is exclusive. No expiry date exists until a purchase exists."
     },
     {
-      "type": "note",
-      "text": "Ordering is not available in this stage. Final consumer terms are still under review."
+      "type": "notice",
+      "variant": "info",
+      "text": "The app uses the same live catalogue when you choose a pack, so the credits, price and validity you see there match this page."
     }
   ]
 }

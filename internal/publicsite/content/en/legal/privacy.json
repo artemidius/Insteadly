@@ -2,14 +2,24 @@
   "id": "privacy",
   "slug": "legal/privacy",
   "locale": "en",
-  "title": "Privacy policy (draft)",
-  "description": "Draft privacy policy for Insteadly, pending owner and legal review.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "title": "Privacy policy (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional privacy policy for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with this policy",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "note",
-      "text": "This is a draft legal document. It is not published, not linked and not indexed. It must be reviewed by the owner's counsel before publication."
+      "type": "provisional_notice"
     },
     {
       "type": "heading",
@@ -23,29 +33,44 @@
     {
       "type": "heading",
       "level": 2,
-      "text": "What we intend to collect"
+      "text": "What we collect"
     },
     {
       "type": "list",
       "items": [
-        "Account and contact details needed to provide the service.",
+        "Account and contact details you give us.",
         "Call-card details needed to make the call you request.",
-        "Call outcomes and the transcript you are shown.",
-        "Payment, credit and receipt records when purchasing becomes available."
+        "Call outcomes and the transcript shown to you.",
+        "Payment, credit and receipt records if you buy a call pack.",
+        "Messages you send to support."
       ]
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "What we do not intend to do"
+      "text": "How we use your data"
     },
     {
       "type": "list",
       "items": [
-        "We do not put health or personal details on public pages.",
-        "We do not put health data, user identifiers or transcript content in URLs or analytics.",
-        "We do not receive card data; card data is handled by the payment processor."
+        "To place and report the appointment calls you request.",
+        "To run your account, credits and any purchases.",
+        "To provide support and keep the service secure.",
+        "To meet legal and accounting obligations."
       ]
+    },
+    {
+      "type": "paragraph",
+      "text": "We do not put health or personal details on public pages. We do not put health data, user identifiers or transcript content in URLs or analytics. We do not receive card data; a payment processor handles card data when payments are enabled."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Who receives data"
+    },
+    {
+      "type": "paragraph",
+      "text": "We use service providers for hosting, payments, email and call infrastructure. The subprocessors page describes the providers used for the current service."
     },
     {
       "type": "heading",
@@ -54,11 +79,25 @@
     },
     {
       "type": "paragraph",
-      "text": "You will be able to ask for access, correction, export and deletion when the account area is available. Contact: {{legal.contact_email}}."
+      "text": "You can contact {{legal.contact_email}} to ask for access, correction, export or deletion of your data. You can change your optional analytics choice in cookie settings at any time."
     },
     {
-      "type": "note",
-      "text": "No production launch occurs while this page is a draft."
+      "type": "heading",
+      "level": 2,
+      "text": "Retention"
+    },
+    {
+      "type": "paragraph",
+      "text": "We keep records only for as long as needed to provide the service and meet legal obligations. We will explain a specific retention period when you ask us about your data."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Questions about this policy can be sent to {{legal.contact_email}}."
     }
   ]
 }
