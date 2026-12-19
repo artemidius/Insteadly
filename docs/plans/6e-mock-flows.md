@@ -1,6 +1,6 @@
 # Stage 6E — Mock-backed customer flows
 
-**Status:** planned (not started) · 2026-12-19
+**Status:** 6E1 merged (`cd2ee51`); 6E2 implemented on `phase6/mock-flows-2` (PR open) · 2026-12-19
 **Base:** clean worktree `/Users/q/Insteadly-phase6` on `main` `112fe14`.
 **Scope source:** `docs/plans/mvp-phase6.md` §0, §5.4, §5.5; composition rules from
 `docs/plans/6c-auth-app.md` §3.5/§5 and `docs/plans/6d-payments-test.md` §2–§3; email

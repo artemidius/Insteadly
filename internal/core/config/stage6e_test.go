@@ -38,10 +38,12 @@ func TestDemoModeDefaultsAndParses(t *testing.T) {
 		t.Errorf("summary demo.mode = %v", valid.Summary()["demo.mode"])
 	}
 
+	if _, err := load("", append(paymentTestEnv(), "INSTEADLY_DEMO_MODE=mock", "INSTEADLY_CALLS_ENABLED=true")); err != nil {
+		t.Fatalf("demo mode must allow calls.enabled (the mock runner is forced): %v", err)
+	}
 	for name, env := range map[string][]string{
 		"unknown mode":         {"INSTEADLY_DEMO_MODE=on"},
 		"no payment catalogue": {"INSTEADLY_DEMO_MODE=mock"},
-		"calls enabled":        append(paymentTestEnv(), "INSTEADLY_DEMO_MODE=mock", "INSTEADLY_CALLS_ENABLED=true"),
 		"production":           append(paymentTestEnv(), "INSTEADLY_DEMO_MODE=mock", "INSTEADLY_ENVIRONMENT=production"),
 	} {
 		t.Run(name, func(t *testing.T) {

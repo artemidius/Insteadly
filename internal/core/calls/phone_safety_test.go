@@ -59,4 +59,11 @@ func TestDialingGateRejectsTestVerifiedPhone(t *testing.T) {
 	if failure != "phone_verification_required" || transient {
 		t.Fatalf("test-verified phone reached the dialing gate: failure=%q transient=%v", failure, transient)
 	}
+	// The explicit demo allowance lets the marker pass only the phone check; the next
+	// real gate (consent/market) still applies.
+	svc.AllowTestPhone = true
+	_, failure, _ = svc.dialingGate(ctx, req, domain.CallCard{})
+	if failure == "phone_verification_required" {
+		t.Fatal("demo allowance did not accept the test marker")
+	}
 }

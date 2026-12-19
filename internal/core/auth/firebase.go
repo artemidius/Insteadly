@@ -293,10 +293,7 @@ func (s *FirebaseService) RequestDeletion(ctx context.Context, userID domain.Use
 // routes. Accepts the server's authoritative provider PhoneVerified state, or the
 // separate test-only marker only while the non-production test fallback is enabled.
 func (s *FirebaseService) RequireVerifiedPhone(user domain.User) error {
-	if user.PhoneVerified {
-		return nil
-	}
-	if s.testPhoneFallbackAllowed() && user.PhoneTestVerified && strings.TrimSpace(user.PhoneNumber) != "" {
+	if PhoneVerifiedForCall(user, s.testPhoneFallbackAllowed()) {
 		return nil
 	}
 	return ports.ErrPhoneVerificationRequired

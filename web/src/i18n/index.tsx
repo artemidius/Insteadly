@@ -23,6 +23,10 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       demo_banner_title: 'Demo data.',
       demo_banner_body:
         'Not real practices. Use sample details only and do not enter real patient information.',
+      demo_seed_preparing: 'Preparing demo data…',
+      demo_seed_error: 'Demo data could not be prepared. The rest of the dashboard still works.',
+      demo_seed_retry: 'Try again',
+      demo_seed_phone: 'Verify your phone to prepare demo call requests and appointments.',
       disabled_title: 'Sign-in is not available',
       disabled_body: 'User accounts are not configured for this deployment.',
       not_found_title: 'Page not found',
