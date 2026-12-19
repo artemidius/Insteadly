@@ -41,6 +41,15 @@
   requires legal review plus Firebase Admin/auth configuration. The live public site and
   SPA are no longer placeholders. See
   [docs/runbooks/demo-deployment.md](docs/runbooks/demo-deployment.md).
+- **Phase 6 Stage 6B (design system + redesigned public site):** implemented on
+  `phase6/design-public` for PR review (owner visual approval pending). Adds the shared
+  `design-system.css` (SSR + SPA tokens), redesigned public header/footer/hero/cards/steps/
+  FAQ/CTA, reviewed Help/About (indexable), and reviewed/versioned/effective-dated
+  **provisional** legal pages with placeholder operator `Dohn Doe, Foobar GmbH`
+  (`insteadly@job-adapter.com`). Provisional legal pages stay noindex; optional analytics
+  stays off until they are non-provisional. No auth, Stripe, mock call data or new locale.
+  `make verify` PASS; 124 Vitest tests PASS; 98 Playwright tests PASS. No deploy/live smoke
+  was run in this PR.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -202,6 +211,39 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-19 — Stage 6B shared design system and redesigned public site (Europe/Vienna)
+
+- Implemented the approved 6B plan from clean `origin/main` (`112fe14`) on branch
+  `phase6/design-public`; the plan file was committed first as
+  `docs/plans/6b-design-public.md`.
+- Added `internal/publicsite/assets/design-system.css` with brand/semantic tokens, fluid
+  type, logical-property components, opt-in `.ds-*` classes and reduced-motion handling.
+  The SSR layout links it before `site.css`; `web/src/styles.css` imports the same file
+  (with Vite `server.fs.allow`) and no longer redeclares core tokens. Contract tests guard
+  tokens, components, the layout order, the SPA import and the absence of duplicated tokens.
+- Rebuilt the SSR public site around one page-title H1, page header treatment (eyebrow,
+  accent title line, lead, actions), structured cards/steps/FAQ/CTA/notice blocks,
+  grouped header/footer navigation, language switcher, brand icon and the existing consent
+  dialog with its IDs, storage key/version and CTA hooks preserved. Public actions validate
+  against reviewed page IDs or `/app/`, `/app/sign-in`, `/app/sign-up`, `/app/credits`.
+- Rewrote all marketing/Help/About content and added reviewed, versioned,
+  effective-dated provisional legal pages with the exact placeholder identity
+  `Dohn Doe, Foobar GmbH` and contact `insteadly@job-adapter.com`. Legal pages are noindex
+  and footer-linked; Help/About are indexable; analytics remains off while privacy/cookies
+  are provisional. Pack cards remain server-rendered from `ActivePacks`; the pack-fact guard
+  still passes. No auth, Stripe, mock data or new locale was added.
+- Updated Go and web tests plus Playwright lists/loops for Help/About, legal pages,
+  no-JS 320px navigation, mobile/RTL overflow, pricing CTA hrefs and visual evidence.
+- Verification: `go test -race ./internal/publicsite/...` PASS; `make verify` PASS
+  (race suite, dependency guard, Node-free build; optional golangci-lint skipped because
+  not installed); `cd web && npm ci && npm run typecheck && npm test && npm run build` PASS
+  (124 tests); `make build` PASS; `cd web && npm run test:e2e` PASS (98 Playwright tests,
+  including axe, no-JS, mobile/RTL and visual capture). Manually inspected the final site
+  in Chrome at 1440, 768, 390 and 320px; 17 screenshots live under
+  `docs/evidence/phase6b/`. No console errors or failed same-origin requests were observed.
+- **Remaining exit gate:** owner visual approval of the home/pricing desktop+mobile set.
+  The live smoke/publish step runs after merge/deploy and was not performed here.
 
 ### 2026-12-19 — Live demo deployed at insteadly.org (Europe/Vienna)
 

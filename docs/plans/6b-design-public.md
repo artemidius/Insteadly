@@ -1,6 +1,6 @@
 # Stage 6B — Shared design system and redesigned SSR public site
 
-**Status:** planned (not started) · 2026-12-19
+**Status:** implemented; PR open (owner visual approval pending) · 2026-12-19
 **Base:** clean worktree `/Users/q/Insteadly-phase6` on `main` `06a0949`.
 **Scope source:** `docs/plans/mvp-phase6.md` §0 (owner update) and §4 (design brief).
 **Visual floor:** the recovered placeholder at `docs/design/placeholder-baseline/`
