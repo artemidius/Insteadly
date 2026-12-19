@@ -61,10 +61,13 @@ afterEach(() => {
 
 describe('SPA routes and guards', () => {
   it('shows the fail-closed disabled state in off mode instead of a sign-in form', async () => {
-    installFetch({ config: config('off'), me: 'none' })
+    const fetchMock = installFetch({ config: config('off'), me: 'none' })
     renderAt('/app/sign-in')
     expect(await screen.findByRole('heading', { name: 'Sign-in is not available' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Email')).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).endsWith('/api/v1/auth/me')),
+    ).toBe(false)
   })
 
   it('renders the legacy cookie login and preserves an allowlisted return path', async () => {

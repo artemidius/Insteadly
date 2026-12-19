@@ -1,10 +1,14 @@
 # Pilot readiness, sign-off checklist and owners
 
-**Status:** Stage 5C is in review/open. This checklist does **not** claim a pilot or
-production launch. Merging Stage 5A/5B/5C, a green build, the local preflight and the
-local browser smoke are not the Stage 5 exit. The exit still requires every live/legal/
-provider/backup/support sign-off in
-[docs/plans/mvp-phase5.md §10.2 and §11.3](../plans/mvp-phase5.md).
+**Status:** Stage 5 is code complete and all increments are merged; a public demo is live
+at <https://insteadly.org> (2026-12-19). This checklist does **not** claim a pilot or
+production launch. Merging Stage 5A/5B/5C, a green build, the local preflight, the local
+browser smoke and the demo deployment are not the Stage 5 exit. The exit still requires
+every live/legal/provider/backup/support sign-off in
+[docs/plans/mvp-phase5.md §10.2 and §11.3](../plans/mvp-phase5.md). The demo runs auth off,
+local storage, stub providers and calls/scheduler/packs/notifications/support/retention/
+metrics/rate limits off; its runtime details and owner gates are in
+[demo-deployment.md](demo-deployment.md).
 
 ## Local preflight (read-only, no live calls)
 
@@ -62,6 +66,11 @@ launch record, not a checkout change.
   allowlist provisioning, privacy-admin operators, grant workflow/two-person operation,
   production admin credentials and host/DB authentication. No production staff credential
   exists here.
+- [x] **Demo deployment:** public site + embedded SPA are live at
+  <https://insteadly.org> (2026-12-19), on the existing nginx/TLS host. This is a
+  code-complete demo only: auth off/accounts disabled, local storage, stub providers,
+  calls/scheduler/packs/notifications/support/retention/metrics/rate limits off. It does
+  not close any production/pilot gate.
 - [ ] **Operations/deployment:** production deployment, data region, secret store and
   rotation, backup schedule/encryption/off-site storage, production restore drill,
   monitoring/alert routing/on-call, trusted-proxy and distributed rate limits. Metrics/

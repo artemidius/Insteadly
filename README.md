@@ -34,6 +34,22 @@ the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
 [docs/deepseek.md](docs/deepseek.md)). The original Mistral C2 stack is retired; its adapters
 and protocol doc were removed and remain in git history.
 
+## Live demo
+
+**<https://insteadly.org>** is live (deployed 2026-12-19) as a **demo**, not a production
+or pilot launch. The public SSR site is at `/en/`, the embedded SPA at `/app/`, and health
+at `/healthz`; `/` redirects to `/en/`. It runs on the existing owner-managed nginx/TLS
+host with `environment=development`, `auth.mode=off`, local storage, stub
+payment/telephony/dialogue/STT/TTS providers, and calls, scheduler, call packs,
+transcript, notifications, support, retention, metrics and rate limits off. Accounts are
+currently disabled: `/app/` loads the real SPA and shows its safe sign-in-disabled state.
+Enabling accounts or live features requires the owner legal and Firebase/provider gates
+documented in [docs/runbooks/demo-deployment.md](docs/runbooks/demo-deployment.md). No
+live calls, payments, email or provider credentials are used. See the
+[home screenshot](docs/evidence/live-home.png) and
+[app screenshot](docs/evidence/live-app.png). The production/pilot deployment, legal,
+Firebase, provider, payment and search-console gates remain open.
+
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
 `8bf1034`). Stage 4B (owner-only live translated transcript) is merged as
