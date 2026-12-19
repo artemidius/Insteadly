@@ -160,3 +160,30 @@ only behind the authenticated `/api/v1` resources and `/app/search`; the new UI 
 production config. G2 directory/licensing and G1 legal/call-consent gates remain open; no
 real practice data or legal text is authored here. See
 [directory-and-call-cards.md](directory-and-call-cards.md).
+
+## Stage 5C boundary (SEO/LLM launch measurement and pilot readiness)
+
+Stage 5C adds **no** public pages, markets, locales, indexable content, sitemap entries,
+JSON-LD, canonical/hreflang metadata, robots rules or analytics. It does not change the
+reviewed English set (`home`, `how-it-works`, `pricing`, `markets`, `safety`), and
+`help`, `about`, the legal drafts and unreviewed locale fixtures remain noindex/unlinked
+and outside sitemaps/hreflang/JSON-LD. The origin/host gate stays fail-closed.
+
+New tests lock the boundary: the Stage 5A/5B `/app/notifications`,
+`/app/appointments`, `/app/support`, account/export and API routes stay noindex/no-store
+or robots-disallowed, and no private path appears in sitemap, hreflang, JSON-LD, robots
+allow rules or public navigation. Unreviewed locales remain noindex and are not listed.
+These tests are not a content or locale approval; a locale is never added by a code or
+config flag alone, and adding one requires the reviewed content/legal/locale checklist
+(translation, legal/medical/claims review, locale metadata, hreflang/sitemap/allowlist,
+RTL/QA, support/legal contact and market enablement).
+
+Owner steps for Search Console, Bing, GA4 (privacy/cookie/consent review required before
+enabling), production crawler/CDN/WAF evidence, referral measurement and the prompt-panel
+baseline live in [docs/runbooks/seo-measurement.md](runbooks/seo-measurement.md) and
+[docs/seo/prompt-baseline.md](seo/prompt-baseline.md). No Search Console/Bing/GA4/crawler/
+LLM call is made by this repository or its tests; no ranking/citation/indexing outcome is
+guaranteed. Pilot readiness, sign-off owners and the read-only local preflight are in
+[docs/runbooks/pilot-readiness.md](runbooks/pilot-readiness.md); the deterministic local
+smoke is [docs/runbooks/pilot-smoke.md](runbooks/pilot-smoke.md). All live/legal/provider/
+backup/support gates remain open and no pilot or production launch is claimed.

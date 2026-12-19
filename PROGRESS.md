@@ -23,10 +23,13 @@
   `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete. **Stage 5A notifications +
   audited support merged as [PR #34](https://github.com/artemidius/Insteadly/pull/34)
   (`c257b03`)** (migrations `0009`, `0010`; applied set `{1,2,4,5,6,7,8,9,10}`; version 3
-  stays absent). **Stage 5B retention/export/delete/operations is in review/open as
-  [PR #35](https://github.com/artemidius/Insteadly/pull/35) on `feat/mvp-phase5b`** (migration `0011_retention_deletion.sql`; applied set
-  `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays absent); 5C SEO/pilot remains unstarted. Real-phone, G3a/b/c, legal/provider, live-translation and
-  consumer/tax/credit-term/retention/support gates remain open.
+  stays absent). **Stage 5B retention/export/delete/operations merged as
+  [PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`)** (migration
+  `0011_retention_deletion.sql`; applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays
+  absent); 5C SEO/LLM + pilot is in review/open as
+  [PR #36](https://github.com/artemidius/Insteadly/pull/36) on `feat/mvp-phase5c` (no migration).
+  Real-phone, G3a/b/c, legal/provider,
+  live-translation and consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -132,18 +135,21 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 4 Stage 5B — retention/export/delete + operations is **in
-  review/open** as [PR #35](https://github.com/artemidius/Insteadly/pull/35) on
-  `feat/mvp-phase5b` (migration `0011_retention_deletion.sql`; applied set
-  `{1,2,4,5,6,7,8,9,10,11}`). Stage 5A merged; Stage 4 complete. Active stack = Giggy
-  (STT/TTS) + DeepSeek (dialogue). Stage 4B capture/translator default off; the real
-  translator requires explicit health-data approval. Notifications/email/support and
-  retention/export/deletion/metrics/rate limits default off; notifications/support and
-  retention/deletion are refused in production.
-- **First action of the next session:** review and merge 5B; implement 5C only after that
-  and only as the reviewed SEO/pilot increment. Keep the 5B policy/holds/export-scope,
-  live/legal/provider/support/retention/backup/monitoring gates open; no production
-  deployment, live provider, real user/health data or production backup is claimed.
+- **Current chunk:** MVP Phase 4 Stage 5C — SEO/LLM launch measurement and pilot
+  readiness on `feat/mvp-phase5c` is **in review/open** as
+  [PR #36](https://github.com/artemidius/Insteadly/pull/36) (no migration). Stage 5A/5B
+  merged; Stage 4 complete. It adds private-noindex/reviewed-locale boundary tests,
+  owner SEO/LLM measurement + prompt-baseline templates, the read-only
+  `insteadly-preflight` command, the isolated deterministic local pilot smoke and the
+  pilot sign-off checklist. Stage 5C does not change product behavior or indexability
+  and closes no live gate. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage
+  4B capture/translator default off; the real translator requires explicit health-data
+  approval. Notifications/email/support and retention/export/deletion/metrics/rate limits
+  default off; notifications/support and retention/deletion are refused in production.
+- **First action of the next session:** review 5C against its PR evidence, keep Stage 5
+  live/legal/provider/payment/phone/retention/backup/support gates open, and run the
+  owner sign-off checklist only after the live gates are exercised. Do not claim a pilot
+  or production launch from 5C tests or preflight.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -195,9 +201,45 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 5B retention/export/delete + operations (in review/open)
+### 2026-12-19 — MVP Stage 5C SEO/LLM launch measurement + pilot readiness in review/open ([PR #36](https://github.com/artemidius/Insteadly/pull/36), Europe/Vienna)
 
-- Implemented 5B only on `feat/mvp-phase5b`: `0011_retention_deletion.sql` (holds/runs/
+- Implemented 5C only on `feat/mvp-phase5c` from merged 5B (`f7a248c`), with **no
+  migration** (version 3 still absent), no product/payment/call/credit/transcript/
+  notification/support/retention behavior change and no indexability or public-content
+  change. Only the reviewed English Stage 1 pages remain indexable.
+- Added tests locking the reviewed/noindex boundary: private `/app` routes
+  (`notifications`, `appointments`, `support`, account/export and API) are noindex/
+  no-store or robots-disallowed and absent from sitemaps, hreflang, JSON-LD, robots allow
+  rules and public navigation; unreviewed locale fixtures stay noindex/unlisted; origin/
+  host fail-closed behavior remains.
+- Added owner-run [SEO measurement](docs/runbooks/seo-measurement.md) and
+  [prompt-baseline](docs/seo/prompt-baseline.md) templates (Search Console/Bing/GA4/
+  crawler/referral/prompt steps, no guarantees, no live calls, no health/PII), the
+  read-only `cmd/insteadly-preflight` report (local `OpenReadOnly`/Postgres migration
+  read helpers; no migration or provider call; owner gates printed open), and the
+  isolated deterministic pilot smoke (`web/e2e/pilot.spec.ts`) with a pilot-only fixture
+  mode (fake email capture, staff/grant fixture, synthetic retention policy, mutable
+  clock, synthetic active-attempt/deletion-block and kill-switch hooks). It covers the
+  synthetic purchase/call/appointment, exact notification/email/preferences/bounce,
+  support/transcript/audit/denial, export/IDOR, credit-expiry+retention+hold/financial
+  retention, provider-once deletion with session revocation/active-call wait/proof/idempotence
+  and the actor/reason-gated dialing switch.
+- Added [pilot readiness and sign-off owners](docs/runbooks/pilot-readiness.md) and
+  [pilot smoke checklist](docs/runbooks/pilot-smoke.md), runbook command/link checks,
+  and updated README/stage register/public-site/architecture docs. No pilot or production
+  launch is claimed; every live/legal/provider/payment/phone/retention/support/backup/
+  monitoring/SEO gate remains open.
+- Evidence: `make verify` PASS (race suite, dependency guard, Node-free build; its
+  optional golangci-lint step was skipped because the binary was not installed);
+  targeted 5C race tests PASS; `make test-postgres` PASS; `npm test` 122 tests PASS;
+  `npm run typecheck` and `npm run build` PASS; `make web-e2e` 59 tests PASS (including 7
+  pilot tests); pinned `golangci-lint v2.15.0` 0 issues. No live Search Console/Bing/GA4/
+  crawler/email/Stripe/telephony/LLM/Firebase/backup call was made.
+
+### 2026-12-19 — MVP Stage 5B retention/export/delete + operations merged (Europe/Vienna)
+
+- Merged [PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`) after
+  independent review fixes and green CI. Implemented 5B only on `feat/mvp-phase5b`: `0011_retention_deletion.sql` (holds/runs/
   deletion state+steps/export audit/restrictions/retention lease, nullable request FKs
   with `ON DELETE SET NULL`, scan indexes; no seeds/periods/version 3) and the applied set
   `{1,2,4,5,6,7,8,9,10,11}`. Stage 5A notification/support semantics, call/credit/

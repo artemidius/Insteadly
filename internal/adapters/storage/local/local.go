@@ -87,6 +87,28 @@ type lease struct {
 	until time.Time
 }
 
+// OpenReadOnly opens an existing local data directory for inspection without creating
+// directories or files. It is used by the read-only pilot preflight command. Reads of
+// missing state files behave exactly as in a normal store.
+func OpenReadOnly(dir string) (*Store, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, fmt.Errorf("local storage: dir is required")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("local storage: inspect dir: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("local storage: dir is not a directory")
+	}
+	return &Store{
+		dir:       dir,
+		leases:    make(map[domain.OrderID]lease),
+		sessions:  make(map[string]domain.Session),
+		tokenUses: make(map[string]time.Time),
+	}, nil
+}
+
 // New creates the storage directories eagerly so an unwritable path fails at startup
 // rather than on the first write.
 func New(dir string) (*Store, error) {

@@ -1,9 +1,12 @@
-# Stage 5B operations runbooks
+# Stage 5 operations runbooks
 
-These runbooks document the local/test-operable Stage 5B controls. They do **not** close
+These runbooks document the local/test-operable Stage 5B operations controls and the
+Stage 5C owner-run SEO/LLM measurement and pilot-readiness checks. They do **not** close
 the production gates: deployment, data region, secret store, production backup storage,
-encryption/off-site copies, monitoring/alert routing, trusted-proxy IP semantics and
-distributed limits remain open owner gates. No runbook command uses real user/health
+encryption/off-site copies, monitoring/alert routing, trusted-proxy IP semantics,
+distributed limits, Search Console/Bing/GA4/crawler verification, review of content/
+locales, email/provider credentials, support credentials, payments and all carried
+Stage 3/4 live gates remain open owner gates. No runbook command uses real user/health
 data, real credentials or a live provider.
 
 | Runbook | Use |
@@ -15,6 +18,9 @@ data, real credentials or a live provider.
 | [backup-restore.md](backup-restore.md) | Local backup/restore scripts and the restore drill |
 | [logs-metrics-alerts.md](logs-metrics-alerts.md) | Loopback metrics, log redaction, alert queries/thresholds |
 | [secrets.md](secrets.md) | Secret inventory, presence checks, rotation and no-secret-in-logs |
+| [seo-measurement.md](seo-measurement.md) | Owner-run Search Console/Bing/GA4/crawler/referral measurement; no live calls |
+| [pilot-readiness.md](pilot-readiness.md) | Open gates, sign-off owners and read-only preflight (`cmd/insteadly-preflight`) |
+| [pilot-smoke.md](pilot-smoke.md) | Deterministic loopback end-to-end pilot journey and expected observations |
 
 All operator CLI mutations require `--actor` and `--reason`; audit and proof rows store
 safe codes/counts only, never content, emails, tokens or provider payloads.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,12 +13,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
 	directoryfixture "github.com/artemidius/insteadly/internal/adapters/directory/fixture"
+	emailfake "github.com/artemidius/insteadly/internal/adapters/email/fake"
 	idfake "github.com/artemidius/insteadly/internal/adapters/identity/fake"
 	intakefake "github.com/artemidius/insteadly/internal/adapters/intake/fake"
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
@@ -30,11 +35,13 @@ import (
 	"github.com/artemidius/insteadly/internal/core/calls"
 	"github.com/artemidius/insteadly/internal/core/config"
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
+	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/intake"
 	"github.com/artemidius/insteadly/internal/core/notifications"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/support"
 	"github.com/artemidius/insteadly/internal/core/transcript"
 	"github.com/artemidius/insteadly/internal/httpapi"
 	"github.com/artemidius/insteadly/internal/publicsite"
@@ -52,6 +59,7 @@ type e2eClaims struct {
 	EmailVerified bool   `json:"email_verified"`
 	Phone         string `json:"phone,omitempty"`
 	SignProvider  string `json:"provider,omitempty"`
+	Nonce         string `json:"nonce,omitempty"`
 	AuthTime      int64  `json:"auth_time"`
 	IssuedAt      int64  `json:"iat"`
 	ExpiresAt     int64  `json:"exp"`
@@ -93,9 +101,41 @@ func e2eVerifyToken(raw string) (domain.VerifiedIdentity, error) {
 	}, nil
 }
 
+// fixtureClock is the test-only mutable clock shared by the fixture services. The
+// cached base is fixed; hooks may move the offset for the isolated pilot fixture.
+type fixtureClock struct {
+	base   time.Time
+	offset atomic.Int64
+}
+
+func (c *fixtureClock) Now() time.Time {
+	return c.base.Add(time.Duration(c.offset.Load()) * time.Second)
+}
+
+func (c *fixtureClock) SetOffset(seconds int64) { c.offset.Store(seconds) }
+
+func (c *fixtureClock) Advance(seconds int64) { c.offset.Add(seconds) }
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
 type e2eCallsRunner struct {
 	store      *local.Store
-	now        time.Time
+	now        func() time.Time
 	transcript *transcript.Service
 }
 
@@ -117,7 +157,8 @@ func (r *e2eCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Ord
 	if err != nil {
 		return domain.Order{}, err
 	}
-	start := r.now.Add(2 * time.Hour)
+	now := r.now()
+	start := now.Add(2 * time.Hour)
 	outcome := domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
 		DateTime: start, EndsAt: func() *time.Time { v := start.Add(30 * time.Minute); return &v }(), Doctor: "Synthetic Doctor One",
 		Practice: attempt.DialPractice.Name, ConfirmationCode: "E2E-SYNTHETIC",
@@ -127,15 +168,15 @@ func (r *e2eCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Ord
 		// test-only fixture never records audio and the real agent is not used here.
 		r.transcript.EmitTranscript(ports.TranscriptUtterance{
 			CallID: attemptID, Speaker: domain.SpeakerAssistant,
-			Text: "Guten Tag, ich bin der KI-Assistent.", At: r.now,
+			Text: "Guten Tag, ich bin der KI-Assistent.", At: now,
 		})
 		r.transcript.EmitTranscript(ports.TranscriptUtterance{
 			CallID: attemptID, Speaker: domain.SpeakerPractice,
-			Text: "Ich hätte gern einen Termin.", At: r.now,
+			Text: "Ich hätte gern einen Termin.", At: now,
 		})
 		r.transcript.EmitTranscript(ports.TranscriptUtterance{
 			CallID: attemptID, Speaker: domain.SpeakerAssistant,
-			Text: "Einen Moment bitte.", At: r.now,
+			Text: "Einen Moment bitte.", At: now,
 		})
 		// Let the browser fixture observe the calling state and live transcript while
 		// the call is still in progress before the run finalizes.
@@ -151,6 +192,12 @@ func (r *e2eCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Ord
 	return domain.Order{ID: id, Status: domain.OrderFinished, Outcome: &outcome}, nil
 }
 
+func writeFixtureJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
 // TestE2EAccountFixtureServer is a test-only browser fixture. It serves the real embedded
 // SPA/API with the fake legal source and an opaque-token test verifier, plus a
 // test-only seeded app-session endpoint. It is skipped in normal test runs.
@@ -162,6 +209,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	if port == "" {
 		port = "18082"
 	}
+	pilotMode := os.Getenv("INSTEADLY_E2E_PILOT") == "1"
 	cfg := config.Config{
 		Environment: "development",
 		HTTP:        config.HTTP{Addr: "127.0.0.1:" + port, PublicURL: "http://127.0.0.1:" + port},
@@ -291,15 +339,26 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Store: store, Catalogue: testCatalogue, Payments: packAdapter, Reconciler: packAdapter,
 		Requests: store, TestMode: true,
 	}
-	// Test-only Stage 4A composition. The browser fixture shares one fixed clock with
-	// the local call store, a loopback fake runner and the real scheduler/finalizer. No
-	// real telephony, credits provider or LLM is contacted.
+	// Test-only Stage 4A composition. The browser fixture shares one clock with the local
+	// call store, a loopback fake runner and the real scheduler/finalizer. No real
+	// telephony, credits provider or LLM is contacted.
 	callsNow := time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
-	store.SetClock(func() time.Time { return callsNow })
+	clock := &fixtureClock{base: callsNow}
+	clockNow := clock.Now
+	store.SetClock(clockNow)
+	if pilotMode {
+		creditsService.Now = clockNow
+	}
+	logBuf := &lockedBuffer{}
+	logWriter := io.Discard
+	if pilotMode {
+		logWriter = logBuf
+	}
+	testLog := slog.New(slog.NewTextHandler(logWriter, nil))
 	transcriptService := &transcript.Service{
 		Store: store.TranscriptStore(), Consent: legal, Translator: translatorfake.New(),
-		Events: transcript.NewHub(32), Clock: func() time.Time { return callsNow },
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Events: transcript.NewHub(32), Clock: clockNow,
+		Log: testLog,
 		Config: transcript.Config{
 			Enabled: true, Retention: 24 * time.Hour, QueueDepth: 32,
 			PollInterval: 25 * time.Millisecond, TranslationBackoff: time.Second,
@@ -311,20 +370,87 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	callsService := &calls.Service{
 		Store: store.CallStore(), Credits: creditsService, Resolver: directoryService,
 		Catalogue: testCatalogue, Consent: legal, Users: store, Cards: store,
-		Runner: &e2eCallsRunner{store: store, now: callsNow, transcript: transcriptService},
+		Runner: &e2eCallsRunner{store: store, now: clockNow, transcript: transcriptService},
 		Events: calls.NewStatusHub(32), Registry: calls.NewActiveRegistry(),
-		Clock: func() time.Time { return callsNow }, Profiles: calls.DefaultProfiles(),
+		Clock: clockNow, Profiles: calls.DefaultProfiles(),
 	}
-	// Test-only Stage 5A composition: synthetic policy defaults, no email sender (off), no
-	// network. The browser test drives the idempotent sweep explicitly after a call.
+	// Test-only Stage 5A composition. The non-pilot fixture keeps its original synthetic
+	// policy with email disabled. The isolated pilot fixture uses a test-only policy with
+	// both channels enabled plus an in-memory fake sender (no network) and the credit
+	// expiry sweep, so the pilot journey can verify exact in-app/email behaviour.
+	notificationPolicy := notifications.Policy{Version: "synthetic-e2e-policy", Defaults: notifications.Defaults{
+		CallOutcomesEmail: false, CallOutcomesInApp: true, CreditExpiryEmail: false, CreditExpiryInApp: true,
+	}}
+	var emailSender *emailfake.Sender
+	var emailSenderPort ports.EmailSender
+	var expiryExpirer notifications.ExpiryExpirer
+	var expiryInterval time.Duration
+	if pilotMode {
+		notificationPolicy = notifications.Policy{Version: "synthetic-e2e-pilot-policy", Defaults: notifications.Defaults{
+			CallOutcomesEmail: true, CallOutcomesInApp: true, CreditExpiryEmail: true, CreditExpiryInApp: true,
+		}}
+		emailSender = emailfake.New()
+		emailSenderPort = emailSender
+		expiryExpirer = creditsService
+		expiryInterval = time.Minute
+	}
 	notificationService := &notifications.Service{
-		Store: store, Source: store, Auth: store,
-		Policy: notifications.Policy{Version: "synthetic-e2e-policy", Defaults: notifications.Defaults{
-			CallOutcomesEmail: false, CallOutcomesInApp: true, CreditExpiryEmail: false, CreditExpiryInApp: true,
-		}},
+		Store: store, Source: store, Auth: store, Sender: emailSenderPort,
+		Policy: notificationPolicy, EmailFrom: "pilot-no-reply@example.test", HashKey: "synthetic-e2e-hash-key",
+		PublicOrigin: base, Expiry: expiryExpirer, ExpiryInterval: expiryInterval,
 		ReviewedLocales: []string{"en"}, DefaultLocale: "en", Tick: time.Second,
-		Now: func() time.Time { return callsNow }, WorkerID: "e2e-notify",
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now: clockNow, WorkerID: "e2e-notify", Log: testLog,
+	}
+	var supportService *support.Service
+	var privacyService *dataprivacy.Service
+	var pilotAdmin, pilotAgent domain.User
+	if pilotMode {
+		ctx := context.Background()
+		var err error
+		pilotAdmin, _, err = store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+			FirebaseUID: "pilot-privacy-admin-uid", Email: "pilot-privacy-admin@example.test", EmailVerified: true,
+		})
+		if err != nil {
+			t.Fatalf("pilot admin user: %v", err)
+		}
+		pilotAgent, _, err = store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+			FirebaseUID: "pilot-support-agent-uid", Email: "pilot-support-agent@example.test", EmailVerified: true,
+		})
+		if err != nil {
+			t.Fatalf("pilot agent user: %v", err)
+		}
+		supportService = &support.Service{
+			Store: store, Users: store, Calls: callsService.Store, Credits: creditsService,
+			Transcript: transcriptService.Store, MaxGrantTTL: time.Hour, Now: clockNow, Log: testLog,
+		}
+		if err := supportService.AddOperator(ctx, support.OperatorInput{
+			ActorID: pilotAdmin.ID, TargetID: pilotAdmin.ID, Role: domain.SupportRolePrivacyAdmin,
+			Actor: "e2e-fixture", Reason: "synthetic pilot bootstrap", Bootstrap: true,
+		}); err != nil {
+			t.Fatalf("pilot admin operator: %v", err)
+		}
+		if err := supportService.AddOperator(ctx, support.OperatorInput{
+			ActorID: pilotAdmin.ID, TargetID: pilotAgent.ID, Role: domain.SupportRoleSupportAgent,
+			Actor: "e2e-fixture", Reason: "synthetic pilot support agent",
+		}); err != nil {
+			t.Fatalf("pilot agent operator: %v", err)
+		}
+		privacyService = &dataprivacy.Service{
+			Store: store, Policy: dataprivacy.Policy{
+				Version: "synthetic-e2e-pilot-policy",
+				Retention: dataprivacy.RetentionPolicy{
+					CallHealth: 24 * time.Hour, Notifications: 24 * time.Hour, EmailSuppressions: 24 * time.Hour,
+					LegalAcceptances: 24 * time.Hour, LegalAcceptancesOnDeletion: "delete",
+					DataRightsRecords: 24 * time.Hour, SupportAuditRetain: true, FinancialPurge: false,
+				},
+				Export: dataprivacy.ExportPolicy{
+					IncludeSupportAuditSummaries: false, IncludeThirdPartySpeech: false,
+				},
+			},
+			Notifications: store, Calls: callsService, Support: store, Authorizer: supportService,
+			Auth: store, Identity: store, CardStore: store, CallStore: callsService.Store,
+			Transcript: transcriptService.Store, Credits: creditsService, Batch: 100, Log: testLog, Now: clockNow,
+		}
 	}
 	application := &app.App{
 		Config:        cfg,
@@ -341,8 +467,10 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Calls:         callsService,
 		Transcript:    transcriptService,
 		Notifications: notificationService,
+		Support:       supportService,
+		DataPrivacy:   privacyService,
 		PackPayments:  packAdapter,
-		Log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:           testLog,
 	}
 	apiServer := httpapi.New(cfg, application, "e2e")
 
@@ -379,14 +507,14 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		}
 		if _, err := creditsService.GrantAdmin(r.Context(), corecredits.AdminGrantInput{
 			UserID: user.ID, Credits: 2, MarketID: "at-vienna", MarketTimezone: "Europe/Vienna",
-			ExpiresAt: callsNow.AddDate(0, 1, 0), Actor: "e2e", Reason: "synthetic fixture credits",
+			ExpiresAt: clockNow().AddDate(0, 1, 0), Actor: "e2e", Reason: "synthetic fixture credits",
 			IdempotencyKey: "e2e-calls-" + string(user.ID),
 		}); err != nil {
 			http.Error(w, "fixture credits failed", http.StatusInternalServerError)
 			return
 		}
 		if err := store.CallStore().WriteCallControl(r.Context(), domain.CallControl{
-			DialingEnabled: true, Actor: "e2e", Reason: "synthetic fixture", UpdatedAt: callsNow,
+			DialingEnabled: true, Actor: "e2e", Reason: "synthetic fixture", UpdatedAt: clockNow(),
 		}); err != nil {
 			http.Error(w, "fixture control failed", http.StatusInternalServerError)
 			return
@@ -525,6 +653,401 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			http.Redirect(w, r, base+"/app/credits?checkout=success&purchase="+url.QueryEscape(string(purchase.ID)), http.StatusFound)
 		})
 	}
+	if pilotMode {
+		mux.HandleFunc("/__e2e/clock", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			if q.Get("reset") == "1" {
+				clock.SetOffset(0)
+			}
+			if raw := q.Get("offset_seconds"); raw != "" {
+				seconds, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil {
+					http.Error(w, "offset_seconds must be an integer", http.StatusBadRequest)
+					return
+				}
+				clock.SetOffset(seconds)
+			}
+			if raw := q.Get("advance_seconds"); raw != "" {
+				seconds, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil {
+					http.Error(w, "advance_seconds must be an integer", http.StatusBadRequest)
+					return
+				}
+				clock.Advance(seconds)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/logs", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = io.WriteString(w, logBuf.String())
+		})
+		mux.HandleFunc("/__e2e/notifications/sweep", func(w http.ResponseWriter, r *http.Request) {
+			if err := notificationService.SweepFacts(r.Context()); err != nil {
+				http.Error(w, "fixture notification sweep failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/notifications/status", func(w http.ResponseWriter, r *http.Request) {
+			status, err := notificationService.Status(r.Context())
+			if err != nil {
+				http.Error(w, "fixture notification status failed", http.StatusInternalServerError)
+				return
+			}
+			counts := make(map[string]int, len(status.Email))
+			for state, count := range status.Email {
+				counts[string(state)] = count
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{"pending": status.Pending, "email": counts})
+		})
+		mux.HandleFunc("/__e2e/notifications/email", func(w http.ResponseWriter, _ *http.Request) {
+			sent := emailSender.Sent()
+			out := make([]map[string]any, 0, len(sent))
+			for _, message := range sent {
+				out = append(out, map[string]any{
+					"provider_message_id": "fake:" + message.IdempotencyKey,
+					"idempotency_key":     message.IdempotencyKey,
+					"recipient":           message.Recipient,
+					"subject":             message.Subject,
+					"text":                message.Text,
+					"html":                message.HTML,
+				})
+			}
+			writeFixtureJSON(w, http.StatusOK, out)
+		})
+		mux.HandleFunc("/__e2e/notifications/bounce", func(w http.ResponseWriter, r *http.Request) {
+			providerMessageID := strings.TrimSpace(r.URL.Query().Get("provider_message_id"))
+			if providerMessageID == "" {
+				http.Error(w, "provider_message_id is required", http.StatusBadRequest)
+				return
+			}
+			kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+			if kind == "" {
+				kind = "bounce"
+			}
+			if err := notificationService.ApplyEmailFeedback(r.Context(), providerMessageID, kind); err != nil {
+				http.Error(w, "fixture feedback failed", http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/support/grant", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			operatorEmail := strings.TrimSpace(q.Get("operator"))
+			subjectID := strings.TrimSpace(q.Get("subject"))
+			if operatorEmail == "" || subjectID == "" {
+				http.Error(w, "operator and subject are required", http.StatusBadRequest)
+				return
+			}
+			scope := strings.TrimSpace(q.Get("scope"))
+			if scope == "" {
+				scope = domain.SupportScopeMetadata
+			}
+			subjectType := strings.TrimSpace(q.Get("subject_type"))
+			if subjectType == "" {
+				subjectType = domain.SupportSubjectCallRequest
+			}
+			ttl := int64(300)
+			if raw := q.Get("ttl_seconds"); raw != "" {
+				parsed, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || parsed <= 0 {
+					http.Error(w, "ttl_seconds must be a positive integer", http.StatusBadRequest)
+					return
+				}
+				ttl = parsed
+			}
+			operator, err := store.GetUserByEmail(r.Context(), operatorEmail)
+			if err != nil {
+				http.Error(w, "operator not found", http.StatusNotFound)
+				return
+			}
+			grant, err := supportService.CreateGrant(r.Context(), support.GrantInput{
+				ActorID: pilotAdmin.ID, OperatorID: operator.ID, SubjectType: subjectType,
+				SubjectID: subjectID, Scope: scope, TicketRef: "E2E-TICKET",
+				Reason:    "synthetic pilot support grant",
+				ExpiresAt: clockNow().Add(time.Duration(ttl) * time.Second),
+			})
+			if err != nil {
+				http.Error(w, "fixture grant failed", http.StatusBadRequest)
+				return
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{"id": grant.ID, "expires_at": grant.ExpiresAt})
+		})
+		mux.HandleFunc("/__e2e/privacy/counts", func(w http.ResponseWriter, r *http.Request) {
+			userID := domain.UserID(strings.TrimSpace(r.URL.Query().Get("user")))
+			if userID == "" {
+				http.Error(w, "user is required", http.StatusBadRequest)
+				return
+			}
+			counts := make(map[string]int, len(domain.DataClasses))
+			for _, class := range domain.DataClasses {
+				count, err := privacyService.Store.CountUserClass(r.Context(), userID, class)
+				if err != nil {
+					http.Error(w, "fixture counts failed", http.StatusInternalServerError)
+					return
+				}
+				counts[class] = count
+			}
+			if events, err := supportService.Store.ListOperatorAuditForUser(r.Context(), userID, 100000); err == nil {
+				counts[domain.DataClassSupportAudit] = len(events)
+			}
+			writeFixtureJSON(w, http.StatusOK, counts)
+		})
+		mux.HandleFunc("/__e2e/privacy/deletion-status", func(w http.ResponseWriter, r *http.Request) {
+			userID := domain.UserID(strings.TrimSpace(r.URL.Query().Get("user")))
+			if userID == "" {
+				http.Error(w, "user is required", http.StatusBadRequest)
+				return
+			}
+			req, steps, err := privacyService.DeletionStatus(r.Context(), userID)
+			if errors.Is(err, ports.ErrNotFound) {
+				writeFixtureJSON(w, http.StatusOK, map[string]any{"found": false})
+				return
+			}
+			if err != nil {
+				http.Error(w, "fixture deletion status failed", http.StatusInternalServerError)
+				return
+			}
+			stepViews := make([]map[string]any, 0, len(steps))
+			for _, step := range steps {
+				stepViews = append(stepViews, map[string]any{
+					"data_class": step.DataClass, "state": step.State,
+					"rows_deleted": step.RowsDeleted, "rows_retained": step.RowsRetained,
+					"error_class": step.ErrorClass,
+				})
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{
+				"found": true, "data_state": req.DataState, "data_attempts": req.DataAttempts,
+				"last_error_class": req.LastErrorClass, "policy_version": req.PolicyVersion,
+				"data_completed_at": req.DataCompletedAt, "steps": stepViews,
+			})
+		})
+		mux.HandleFunc("/__e2e/privacy/deletions/run", func(w http.ResponseWriter, r *http.Request) {
+			processed, err := privacyService.ProcessDeletions(r.Context(), 100)
+			if err != nil {
+				http.Error(w, "fixture deletion worker failed", http.StatusInternalServerError)
+				return
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{"processed": processed})
+		})
+		mux.HandleFunc("/__e2e/retention/run", func(w http.ResponseWriter, r *http.Request) {
+			result, err := privacyService.RunRetention(r.Context(), "e2e-fixture", "synthetic pilot retention")
+			if err != nil {
+				http.Error(w, "fixture retention failed", http.StatusInternalServerError)
+				return
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{
+				"run_id": result.RunID, "claimed": result.Claimed, "counts": result.Counts,
+			})
+		})
+		mux.HandleFunc("/__e2e/retention/last-run", func(w http.ResponseWriter, r *http.Request) {
+			runs, err := privacyService.Store.ListRetentionRuns(r.Context(), 1)
+			if err != nil {
+				http.Error(w, "fixture retention runs failed", http.StatusInternalServerError)
+				return
+			}
+			if len(runs) == 0 {
+				writeFixtureJSON(w, http.StatusOK, map[string]any{"found": false})
+				return
+			}
+			run := runs[0]
+			writeFixtureJSON(w, http.StatusOK, map[string]any{
+				"found": true, "run_id": run.ID, "policy_version": run.PolicyVersion,
+				"state": run.State, "counts": run.Counts, "error_class": run.ErrorClass,
+			})
+		})
+		mux.HandleFunc("/__e2e/retention/hold", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			hold, err := privacyService.AddHold(r.Context(), dataprivacy.HoldInput{
+				UserID: strings.TrimSpace(q.Get("user")), DataClass: strings.TrimSpace(q.Get("class")),
+				ReasonCode: strings.TrimSpace(q.Get("reason_code")), TicketRef: strings.TrimSpace(q.Get("ticket")),
+				Actor: string(pilotAdmin.ID),
+			})
+			if err != nil {
+				http.Error(w, "fixture hold failed", http.StatusBadRequest)
+				return
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{"id": hold.ID, "data_class": hold.DataClass})
+		})
+		mux.HandleFunc("/__e2e/retention/hold/release", func(w http.ResponseWriter, r *http.Request) {
+			holdID := strings.TrimSpace(r.URL.Query().Get("id"))
+			if holdID == "" {
+				http.Error(w, "id is required", http.StatusBadRequest)
+				return
+			}
+			if err := privacyService.ReleaseHold(r.Context(), holdID, string(pilotAdmin.ID), "synthetic pilot hold release"); err != nil {
+				http.Error(w, "fixture hold release failed", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/identity/state", func(w http.ResponseWriter, r *http.Request) {
+			uid := strings.TrimSpace(r.URL.Query().Get("uid"))
+			deleted, calls := 0, 0
+			for _, candidate := range provider.DeletedUIDs() {
+				if candidate == uid {
+					deleted++
+				}
+			}
+			for _, candidate := range provider.DeleteCalls() {
+				if candidate == uid {
+					calls++
+				}
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "calls": calls})
+		})
+		mux.HandleFunc("/__e2e/user/state", func(w http.ResponseWriter, r *http.Request) {
+			user, err := store.GetUser(r.Context(), domain.UserID(strings.TrimSpace(r.URL.Query().Get("user"))))
+			if err != nil {
+				http.Error(w, "user not found", http.StatusNotFound)
+				return
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{
+				"status":           string(user.Status),
+				"email_tombstoned": user.Email == domain.DeletionTombstoneEmail(user.ID),
+				"phone_present":    user.PhoneNumber != "", "phone_verified": user.PhoneVerified,
+			})
+		})
+		mux.HandleFunc("/__e2e/credits/grant", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			creditsCount, err := strconv.Atoi(strings.TrimSpace(q.Get("credits")))
+			if err != nil || creditsCount <= 0 {
+				http.Error(w, "credits must be a positive integer", http.StatusBadRequest)
+				return
+			}
+			expiresIn := int64(3600)
+			if raw := q.Get("expires_in_seconds"); raw != "" {
+				parsed, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || parsed <= 0 {
+					http.Error(w, "expires_in_seconds must be a positive integer", http.StatusBadRequest)
+					return
+				}
+				expiresIn = parsed
+			}
+			user, err := store.GetUserByEmail(r.Context(), strings.TrimSpace(q.Get("email")))
+			if err != nil {
+				http.Error(w, "user not found", http.StatusNotFound)
+				return
+			}
+			if _, err := creditsService.GrantAdmin(r.Context(), corecredits.AdminGrantInput{
+				UserID: user.ID, Credits: creditsCount, MarketID: "at-vienna", MarketTimezone: "Europe/Vienna",
+				ExpiresAt: clockNow().Add(time.Duration(expiresIn) * time.Second),
+				Actor:     "e2e-fixture", Reason: "synthetic pilot credits",
+				IdempotencyKey: fmt.Sprintf("e2e-credit-%s-%d", user.ID, time.Now().UnixNano()),
+			}); err != nil {
+				http.Error(w, "fixture credit grant failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/calls/scheduler", func(w http.ResponseWriter, r *http.Request) {
+			if err := callsService.RunOnce(r.Context()); err != nil {
+				http.Error(w, "fixture scheduler failed", http.StatusInternalServerError)
+				return
+			}
+			waitCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			if err := callsService.Wait(waitCtx); err != nil {
+				http.Error(w, "fixture scheduler wait failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/calls/seed-active", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			user, err := store.GetUserByEmail(r.Context(), strings.TrimSpace(q.Get("email")))
+			if err != nil {
+				http.Error(w, "user not found", http.StatusNotFound)
+				return
+			}
+			request, err := store.CallStore().GetCallRequest(r.Context(), user.ID, domain.CallRequestID(strings.TrimSpace(q.Get("request"))))
+			if err != nil {
+				http.Error(w, "call request not found", http.StatusNotFound)
+				return
+			}
+			if len(request.Candidates) == 0 {
+				http.Error(w, "call request has no candidate", http.StatusBadRequest)
+				return
+			}
+			candidate := request.Candidates[0]
+			now := clockNow()
+			attempt, err := store.CallStore().CreateAttempt(r.Context(), domain.CallAttempt{
+				ID: domain.NewCallID(), RequestID: request.ID, UserID: user.ID, CandidateID: candidate.ID,
+				PracticeID: candidate.PracticeID, AttemptNumber: request.Attempts + 1,
+				Status: domain.AttemptPreparing, DialPractice: candidate.PracticeSnapshot,
+				MarketTimezone: "Europe/Vienna", LanguagePack: "de", STTLanguage: "de-AT",
+				ScheduledFor: now,
+			})
+			if err != nil {
+				http.Error(w, "fixture active attempt failed", http.StatusBadRequest)
+				return
+			}
+			for _, status := range []domain.CallAttemptStatus{domain.AttemptScheduled, domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+				_, err = store.CallStore().UpdateAttempt(r.Context(), attempt.ID, func(a *domain.CallAttempt) error {
+					a.Status = status
+					if status == domain.AttemptInCall {
+						a.ConnectedAt = &now
+						a.StartedAt = &now
+					}
+					return nil
+				})
+				if err != nil {
+					http.Error(w, "fixture active attempt update failed", http.StatusInternalServerError)
+					return
+				}
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{"attempt_id": attempt.ID})
+		})
+		mux.HandleFunc("/__e2e/calls/finish-active", func(w http.ResponseWriter, r *http.Request) {
+			attemptID := domain.CallID(strings.TrimSpace(r.URL.Query().Get("attempt")))
+			if attemptID == "" {
+				http.Error(w, "attempt is required", http.StatusBadRequest)
+				return
+			}
+			now := clockNow()
+			outcome := domain.Outcome{
+				Kind: domain.OutcomeAborted, AbortSource: domain.AbortConsumer,
+				Detail: "synthetic active call ended by fixture",
+			}
+			if _, err := store.CallStore().UpdateAttempt(r.Context(), attemptID, func(a *domain.CallAttempt) error {
+				a.Status = domain.AttemptFinished
+				a.Outcome = &outcome
+				a.FinishedAt = &now
+				return nil
+			}); err != nil {
+				http.Error(w, "fixture active attempt finish failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		mux.HandleFunc("/__e2e/calls/switch", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			actor := strings.TrimSpace(q.Get("actor"))
+			reason := strings.TrimSpace(q.Get("reason"))
+			if actor == "" || reason == "" {
+				http.Error(w, "actor and reason are required", http.StatusBadRequest)
+				return
+			}
+			control := domain.CallControl{Actor: actor, Reason: reason, UpdatedAt: clockNow()}
+			switch q.Get("mode") {
+			case "enable":
+				control.DialingEnabled = true
+			case "disable":
+				control.DialingEnabled = false
+			case "cancel-active":
+				control.DialingEnabled = false
+				control.CancelActive = true
+			default:
+				http.Error(w, "mode must be enable, disable or cancel-active", http.StatusBadRequest)
+				return
+			}
+			if err := store.CallStore().WriteCallControl(r.Context(), control); err != nil {
+				http.Error(w, "fixture call switch failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	mux.HandleFunc("/__e2e/seed-session", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		email := strings.TrimSpace(query.Get("email"))
@@ -539,6 +1062,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			Email:         email,
 			EmailVerified: true,
 			SignProvider:  "password",
+			Nonce:         fmt.Sprintf("%d", time.Now().UnixNano()),
 			AuthTime:      now.Unix(),
 			IssuedAt:      now.Unix(),
 			ExpiresAt:     now.Add(10 * time.Minute).Unix(),

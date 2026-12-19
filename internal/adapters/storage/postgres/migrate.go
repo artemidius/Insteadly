@@ -124,3 +124,45 @@ func migrationVersion(name string) (int, error) {
 	}
 	return version, nil
 }
+
+// ExpectedMigrationVersions returns the sorted migration versions embedded in this
+// binary without opening a database. Preflight uses it to compare with the schema state.
+func ExpectedMigrationVersions() ([]int, error) {
+	names, err := migrationNames(migrationFS)
+	if err != nil {
+		return nil, err
+	}
+	versions := make([]int, 0, len(names))
+	for _, name := range names {
+		version, err := migrationVersion(name)
+		if err != nil {
+			return nil, err
+		}
+		versions = append(versions, version)
+	}
+	sort.Ints(versions)
+	return versions, nil
+}
+
+// AppliedMigrationVersions reads the recorded schema_migrations versions without
+// creating, migrating or otherwise mutating the database.
+func (s *Store) AppliedMigrationVersions(ctx context.Context) ([]int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: read schema_migrations: %w", err)
+	}
+	defer rows.Close()
+	versions := make([]int, 0)
+	for rows.Next() {
+		var version int
+		if err := rows.Scan(&version); err != nil {
+			return nil, fmt.Errorf("postgres: scan schema_migrations: %w", err)
+		}
+		versions = append(versions, version)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: read schema_migrations: %w", err)
+	}
+	sort.Ints(versions)
+	return versions, nil
+}
