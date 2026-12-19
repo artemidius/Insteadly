@@ -93,3 +93,33 @@ The visual baseline recovered from the host backup is recorded under
 `docs/design/placeholder-baseline/`. Real legal identity/documents, real directory,
 live telephony/transcripts and live payments remain the next pass and must not be claimed
 as final production.
+
+## Phase 7 — full production launch (2026-12-19, run 4)
+
+Kickoff: take Insteadly fully into production under `docs/plans/mvp-phase7-production.md`.
+Repo `artemidius/Insteadly`, base `main` (`8aeb4f9`), clean worktree
+`/Users/q/Insteadly-phase7`. The stale primary checkout and its uncommitted B2B
+subscription-billing work are not used. Merge authority: granted for this run (squash,
+delete branch after merge). Worktree/branch: `phase7/production`.
+
+Owner-confirmed inputs: operator **Insteadly S.r.l.**, Via Campania 38A,
+80017 Melito di Napoli (NA), Italy; Firebase for phone verification; Stripe must move to
+live production mode. The legal pack is final-form but still needs the company registration
+fields and Italian/EU counsel review. No registration data, legal approval, directory
+record or provider agreement may be invented.
+
+**Boundaries:** one-time call packs only (5/€3.99/1 month, 10/€6.99/3 months,
+20/€12.99/6 months) with expiring credits; no subscriptions, clinic B2B plans, coupons,
+new prices, WhatsApp/Telegram, native apps or extra markets; keep the Phase 6 redesign;
+no demo/test data, test-phone fallback, mock providers, test-mode UI or provisional legal
+pages in production; no real payments or calls to real clinics until the owner approvals
+and legal gates are recorded.
+
+| # | Stage | Branch | Plan | Status |
+|---|---|---|---|---|
+| 1 | 7A — final legal identity/pages, consent/version design, withdrawal review, DPIA/ROPA/DPA/TIA and owner decisions | `phase7/legal-decisions` | `docs/plans/7a-legal-decisions.md` | ⏳ planned |
+| 2 | 7B — Firebase production auth, real phone/SMS, Apple, production Admin/OAuth, Postgres sessions, remove test phone and demo accounts | `phase7/firebase-auth` | `docs/plans/7b-firebase-auth.md` | ⏳ planned |
+| 3 | 7C — Stripe live mode, live Prices/tax, Checkout/webhook/receipts, refunds/withdrawal, reconciliation | `phase7/stripe-live` | `docs/plans/7c-stripe-live.md` | ⏳ planned |
+| 4 | 7D — real sourced directory, market gates, production telephony/calls, clinic consent/AI disclosure, live transcript/outcome/appointment | `phase7/directory-calls` | `docs/plans/7d-directory-calls.md` | ⏳ planned |
+| 5 | 7E — production notifications, support, retention/export/deletion, Postgres/secrets/backups/monitoring/rate limits | `phase7/account-ops` | `docs/plans/7e-account-ops.md` | ⏳ planned |
+| 6 | 7F — remove demo mode/labels/seeds/test data, production environment, SEO/analytics, launch locales, full journey and owner sign-off | `phase7/launch` | `docs/plans/7f-launch.md` | ⏳ planned |
