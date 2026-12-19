@@ -178,18 +178,21 @@ func (a *API) cancelCallRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
 		return
 	case errors.Is(err, ports.ErrNotEligible), errors.Is(err, ports.ErrConflict):
-		// The state changed between the read and the cancel. Return the authoritative
-		// owner projection instead of pretending a terminal request was cancelled.
+		// The state changed during several atomic retry rounds. Report the authoritative
+		// terminal state; never answer 200 without a durable cancel effect.
 		detail, derr := a.app.Calls.GetRequestDetail(r.Context(), user.ID, id)
 		if derr != nil {
 			a.writeStoreError(w, r, derr)
 			return
 		}
-		if detail.Request.Status == domain.RequestCompleted {
+		switch detail.Request.Status {
+		case domain.RequestCompleted:
 			writeError(w, http.StatusConflict, "already_completed", "a completed call request cannot be cancelled")
-			return
+		case domain.RequestCancelled:
+			writeJSON(w, http.StatusOK, callRequestProjection(detail))
+		default:
+			writeError(w, http.StatusConflict, "cancel_conflict", "the call request changed while cancelling; retry")
 		}
-		writeJSON(w, http.StatusOK, callRequestProjection(detail))
 		return
 	default:
 		a.writeStoreError(w, r, err)
@@ -238,7 +241,7 @@ func (a *API) callRequestEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	header := w.Header()
 	header.Set("Content-Type", "text/event-stream")
-	header.Set("Cache-Control", "no-cache")
+	header.Set("Cache-Control", "no-store")
 	header.Set("Connection", "keep-alive")
 	header.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)

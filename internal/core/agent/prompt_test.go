@@ -136,7 +136,7 @@ func TestPromptGreetingVariants(t *testing.T) {
 }
 
 func TestPleaseRepeatPromptText(t *testing.T) {
-	if !strings.Contains(pleaseRepeatPrompt, "wiederholen") {
-		t.Errorf("repeat prompt = %q", pleaseRepeatPrompt)
+	if !strings.Contains(languagePack(testOrder()).PleaseRepeat, "wiederholen") {
+		t.Errorf("repeat prompt = %q", languagePack(testOrder()).PleaseRepeat)
 	}
 }

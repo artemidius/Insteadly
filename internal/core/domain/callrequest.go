@@ -99,15 +99,21 @@ type CallBrief struct {
 // CallAttempt is one durable call attempt. Internal health/credit/finalization fields
 // are never serialized to the owner.
 type CallAttempt struct {
-	ID                  CallID               `json:"id"`
-	RequestID           CallRequestID        `json:"request_id"`
-	UserID              UserID               `json:"user_id"`
-	CandidateID         string               `json:"candidate_id"`
-	PracticeID          PracticeID           `json:"practice_id"`
-	AttemptNumber       int                  `json:"attempt_number"`
-	Status              CallAttemptStatus    `json:"status"`
-	Outcome             *Outcome             `json:"outcome"`
-	DialPractice        Practice             `json:"dial_practice"`
+	ID            CallID            `json:"id"`
+	RequestID     CallRequestID     `json:"request_id"`
+	UserID        UserID            `json:"user_id"`
+	CandidateID   string            `json:"candidate_id"`
+	PracticeID    PracticeID        `json:"practice_id"`
+	AttemptNumber int               `json:"attempt_number"`
+	Status        CallAttemptStatus `json:"status"`
+	Outcome       *Outcome          `json:"outcome"`
+	DialPractice  Practice          `json:"dial_practice"`
+	// Selected certified language profile and market timezone, persisted when the attempt
+	// is scheduled. The engine projection uses these instead of hardcoded values.
+	LanguagePack        string               `json:"language_pack,omitempty"`
+	STTLanguage         string               `json:"stt_language,omitempty"`
+	TTSVoice            string               `json:"tts_voice,omitempty"`
+	MarketTimezone      string               `json:"market_timezone,omitempty"`
 	ConnectedAt         *time.Time           `json:"connected_at,omitempty"`
 	RunnerError         bool                 `json:"runner_error,omitempty"`
 	CreditReservationID *CreditReservationID `json:"credit_reservation_id,omitempty"`

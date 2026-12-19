@@ -808,6 +808,12 @@ func TestStage4AReserveEligibilityCallLinkOutstandingAndMaxSpend(t *testing.T) {
 		Actor: "test", Reason: "duplicate call", IdempotencyKey: "duplicate-call"}); !errors.Is(err, ports.ErrConflict) {
 		t.Fatalf("duplicate call-id reserve err = %v", err)
 	}
+	otherOwned := domain.CallRequest{ID: "other-owned", UserID: f.other, MarketID: "at-vienna", Status: domain.RequestConfirmed}
+	f.requests.requests[otherOwned.ID] = otherOwned
+	if _, err := f.svc.Reserve(ctx, ReserveInput{UserID: f.user, RequestID: otherOwned.ID,
+		Actor: "test", Reason: "foreign", IdempotencyKey: "foreign"}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("foreign request reserve err = %v, want not found", err)
+	}
 	reserved, consumed, err := f.svc.RequestCreditUsage(ctx, f.user, req)
 	if err != nil || reserved != 0 || consumed != 1 {
 		t.Fatalf("usage after consume = %d/%d err=%v", reserved, consumed, err)

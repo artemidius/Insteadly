@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/artemidius/insteadly/internal/core/agent/langpack"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -232,6 +233,14 @@ func (a *Agent) Run(ctx context.Context, order domain.Order, call AudioSession,
 	if err := ctx.Err(); err != nil {
 		return domain.Outcome{}, err
 	}
+	if order.Brief != nil {
+		if order.Brief.LanguagePack == "" {
+			return domain.Outcome{}, errors.New("agent: call language pack is required")
+		}
+		if _, ok := langpack.Get(order.Brief.LanguagePack); !ok {
+			return domain.Outcome{}, fmt.Errorf("agent: unknown call language pack %q", order.Brief.LanguagePack)
+		}
+	}
 
 	callCtx, cancelCall := context.WithTimeout(ctx, a.cfg.MaxCallDuration)
 	defer cancelCall()
@@ -440,7 +449,7 @@ func (a *Agent) handleUtterance(ctx context.Context, call AudioSession, l *liste
 		if st.emptyUtterances > 1 {
 			return utteranceStep{}, a.mapError(false, errEmptyTranscript)
 		}
-		res := a.speakFixedInterruptible(ctx, call, l, st, []string{pleaseRepeatPrompt})
+		res := a.speakFixedInterruptible(ctx, call, l, st, []string{languagePack(st.order).PleaseRepeat})
 		if res.err != nil {
 			return utteranceStep{}, res.err
 		}
@@ -615,7 +624,7 @@ func (a *Agent) recoverSource(ctx context.Context, session ports.DialogueSession
 	}
 	a.log.Info("agent: outcome recovery", "reason", reason.code(), "used", st.recoveries.used)
 	return func(turnCtx context.Context) (ports.AssistantTurn, error) {
-		return a.recoverOutcome(turnCtx, session, reason)
+		return a.recoverOutcome(turnCtx, session, reason, languagePack(st.order))
 	}, nil
 }
 

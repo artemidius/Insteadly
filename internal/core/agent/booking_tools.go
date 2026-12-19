@@ -316,7 +316,8 @@ func (e *bookingExecutor) ValidateOutcome(out *domain.Outcome) error {
 	// The additive end/confirmation fields are call-request-path only. Legacy nil-brief
 	// booked outcomes keep their previous JSON shape byte-for-byte.
 	if e.brief != nil {
-		out.BookedSlot.EndsAt = e.confirmation.end
+		endsAt := e.confirmation.end
+		out.BookedSlot.EndsAt = &endsAt
 		out.BookedSlot.ConfirmationCode = e.confirmation.code
 	}
 	return nil

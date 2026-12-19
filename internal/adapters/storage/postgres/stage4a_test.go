@@ -94,9 +94,18 @@ func TestStage4ACallAttemptStoreLedgerAndAppointmentRoundTrip(t *testing.T) {
 			ID: domain.PracticeID(practiceID), MarketID: "at-vienna", Name: "Synthetic Practice One",
 			PhoneE164: "+99900000001", OpeningHours: domain.OpeningHours{Timezone: "Europe/Vienna"},
 		},
+		LanguagePack: "de", STTLanguage: "de-CUSTOM", TTSVoice: "voice-custom", MarketTimezone: "Europe/Berlin",
 	}
 	if _, err := callsStore.CreateAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateAttempt: %v", err)
+	}
+	storedAttempt, err := callsStore.GetAttempt(ctx, attemptID)
+	if err != nil {
+		t.Fatalf("GetAttempt: %v", err)
+	}
+	if storedAttempt.LanguagePack != "de" || storedAttempt.STTLanguage != "de-CUSTOM" ||
+		storedAttempt.TTSVoice != "voice-custom" || storedAttempt.MarketTimezone != "Europe/Berlin" {
+		t.Fatalf("persisted profile/timezone = %+v", storedAttempt)
 	}
 	// One-active-attempt constraint.
 	second := attempt

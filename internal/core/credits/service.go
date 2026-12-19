@@ -599,13 +599,15 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 	if err := requireAudit(in.Actor, in.Reason, in.IdempotencyKey); err != nil {
 		return domain.CreditReservation{}, err
 	}
-	req, err := s.requestForReserve(ctx, in.UserID, in.RequestID)
-	if err != nil {
-		return domain.CreditReservation{}, err
-	}
+	var req domain.CallRequest
 	var out domain.CreditReservation
 	now := s.now()
-	err = s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
+	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
+		var err error
+		req, err = s.requestForReserve(ctx, in.UserID, in.RequestID)
+		if err != nil {
+			return err
+		}
 		if existing, ok, err := tx.FindReservationByIdempotencyKey(in.UserID, in.IdempotencyKey); err != nil {
 			return err
 		} else if ok {
@@ -704,6 +706,52 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 		return ports.ErrInsufficientCredits
 	})
 	return out, err
+}
+
+// WithUserLock runs fn under the same per-user lock/transaction that serializes credit
+// writes. Callers use it to make a product-state transition (for example owner cancel)
+// atomic with respect to Reserve's eligibility recheck.
+func (s *Service) WithUserLock(ctx context.Context, userID domain.UserID, fn func() error) error {
+	if s == nil || s.Store == nil || fn == nil {
+		return ports.ErrInvalidInput
+	}
+	return s.Store.WithUserLock(ctx, userID, func(ports.CreditTx) error { return fn() })
+}
+
+// ReleaseOutstandingForRequest releases every still-reserved credit for one request. It
+// is idempotent and exists for the pre-dial cancel/recovery fence; scheduling itself
+// always releases the reservation it received from Reserve.
+func (s *Service) ReleaseOutstandingForRequest(ctx context.Context, userID domain.UserID,
+	requestID domain.CallRequestID, actor, reason string) error {
+	if s == nil || s.Store == nil || userID == "" || requestID == "" ||
+		strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
+		return ports.ErrInvalidInput
+	}
+	var ids []domain.CreditReservationID
+	err := s.Store.WithUserLock(ctx, userID, func(tx ports.CreditTx) error {
+		reservations, err := tx.ListReservations(userID)
+		if err != nil {
+			return err
+		}
+		for _, r := range reservations {
+			if r.RequestID == requestID && r.State == domain.ReservationReserved {
+				ids = append(ids, r.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := s.Release(ctx, ReleaseInput{
+			UserID: userID, ReservationID: id, Actor: actor, Reason: reason,
+			IdempotencyKey: "call-cancel-release:" + string(id),
+		}); err != nil && !errors.Is(err, ports.ErrReservationState) {
+			return err
+		}
+	}
+	return nil
 }
 
 // RequestCreditUsage returns the number of reserved and consumed credits for one

@@ -37,6 +37,8 @@ type CreditAPI interface {
 	Consume(ctx context.Context, in credits.ConsumeInput) (domain.CreditReservation, error)
 	Release(ctx context.Context, in credits.ReleaseInput) (domain.CreditReservation, error)
 	RequestCreditUsage(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID) (reserved, consumed int, err error)
+	WithUserLock(ctx context.Context, userID domain.UserID, fn func() error) error
+	ReleaseOutstandingForRequest(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID, actor, reason string) error
 }
 
 // Runner is the slice of runner.Runner this package invokes for one attempt.
@@ -236,53 +238,63 @@ func (s *Service) GetAppointment(ctx context.Context, userID domain.UserID, id d
 // Cancel is the owner+verified-phone cancellation operation. It never accepts a user,
 // attempt, reservation or abort source from the client.
 func (s *Service) Cancel(ctx context.Context, userID domain.UserID, id domain.CallRequestID) (domain.CallRequest, CancelOutcome, error) {
-	req, err := s.Store.GetCallRequest(ctx, userID, id)
-	if err != nil {
-		return domain.CallRequest{}, "", err
-	}
 	now := s.now()
-	switch req.Status {
-	case domain.RequestCompleted:
-		return req, "", ErrAlreadyCompleted
-	case domain.RequestCancelled:
-		return req, CancelAlready, nil
-	case domain.RequestCalling:
-		updated, err := s.Store.MarkCancelRequested(ctx, userID, id, now)
+	// Serialize through the store's atomic state transitions. If an operation loses a
+	// race, re-read the authoritative state and apply the matching action; never return a
+	// success status without a durable effect.
+	for round := 0; round < 4; round++ {
+		req, err := s.Store.GetCallRequest(ctx, userID, id)
 		if err != nil {
-			if errors.Is(err, ports.ErrConflict) {
-				return req, "", ErrAlreadyCompleted
-			}
 			return domain.CallRequest{}, "", err
 		}
-		s.cancelActiveAttempt(ctx, userID, id, domain.ErrAbortConsumer)
-		s.publish(updated)
-		return updated, CancelCalling, nil
-	default:
-		updated, reservationID, err := s.Store.CancelRequestPreDial(ctx, userID, id, "owner", now)
-		if err != nil {
-			if errors.Is(err, ports.ErrConflict) {
-				return req, "", ErrAlreadyCompleted
+		switch req.Status {
+		case domain.RequestCompleted:
+			return req, "", ErrAlreadyCompleted
+		case domain.RequestCancelled:
+			return req, CancelAlready, nil
+		case domain.RequestCalling:
+			updated, err := s.Store.MarkCancelRequested(ctx, userID, id, now)
+			if err == nil {
+				s.cancelActiveAttempt(ctx, userID, id, domain.ErrAbortConsumer)
+				s.publish(updated)
+				return updated, CancelCalling, nil
+			}
+			if errors.Is(err, ports.ErrConflict) || errors.Is(err, ports.ErrNotEligible) {
+				continue
 			}
 			return domain.CallRequest{}, "", err
-		}
-		if reservationID != nil {
-			// Cancel commits first; a release failure leaves the request cancelled and the
-			// reservation is retried by recovery. It never restores a call or a charge.
-			if _, rerr := s.Credits.Release(ctx, credits.ReleaseInput{
-				UserID: userID, ReservationID: *reservationID, Actor: "owner",
-				Reason:         "owner cancelled call request before dial",
-				IdempotencyKey: "call-cancel-release:" + string(*reservationID),
-			}); rerr != nil {
-				s.log().Warn("calls: pre-dial cancel reservation release deferred",
-					"request_id", id, "reservation_id", *reservationID)
+		case domain.RequestConfirmed, domain.RequestNeedsCredits, domain.RequestScheduled:
+			var (
+				updated       domain.CallRequest
+				reservationID *domain.CreditReservationID
+			)
+			err := s.Credits.WithUserLock(ctx, userID, func() error {
+				var cerr error
+				updated, reservationID, cerr = s.Store.CancelRequestPreDial(ctx, userID, id, "owner", now)
+				return cerr
+			})
+			if err == nil {
+				// Release any outstanding reservation for this request, including one that
+				// won a concurrent Reserve before this cancel acquired the user lock.
+				if rerr := s.Credits.ReleaseOutstandingForRequest(ctx, userID, id, "owner",
+					"owner cancelled call request before dial"); rerr != nil {
+					s.log().Warn("calls: pre-dial cancel reservation release deferred", "request_id", id)
+				}
+				_ = reservationID
+				s.publish(updated)
+				return updated, CancelPreDial, nil
 			}
+			if errors.Is(err, ports.ErrConflict) || errors.Is(err, ports.ErrNotEligible) {
+				continue
+			}
+			return domain.CallRequest{}, "", err
+		default:
+			return domain.CallRequest{}, "", ports.ErrInvalidInput
 		}
-		if updated.Status == domain.RequestCancelled && updated.CancelledAt != nil && updated.CancelledAt.Equal(now) {
-			s.publish(updated)
-			return updated, CancelPreDial, nil
-		}
-		return updated, CancelAlready, nil
 	}
+	// The store kept changing for several atomic rounds. Return an error rather than
+	// claiming a cancel that did not commit; a true terminal state is handled above.
+	return domain.CallRequest{}, "", ports.ErrNotEligible
 }
 
 func (s *Service) cancelActiveAttempt(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID, cause error) {
@@ -291,7 +303,9 @@ func (s *Service) cancelActiveAttempt(ctx context.Context, userID domain.UserID,
 		return
 	}
 	for _, a := range attempts {
-		if a.Status == domain.AttemptDialing || a.Status == domain.AttemptRinging || a.Status == domain.AttemptInCall {
+		if a.Status == domain.AttemptPreparing || a.Status == domain.AttemptScheduled ||
+			a.Status == domain.AttemptDialing || a.Status == domain.AttemptRinging ||
+			a.Status == domain.AttemptInCall {
 			s.Registry.Cancel(a.ID, cause)
 			return
 		}
@@ -342,7 +356,7 @@ func appointmentFromAttempt(req domain.CallRequest, attempt domain.CallAttempt, 
 		return nil, false
 	}
 	slot := out.BookedSlot
-	if slot.DateTime.IsZero() || slot.EndsAt.IsZero() || !slot.EndsAt.After(slot.DateTime) {
+	if slot.DateTime.IsZero() || slot.EndsAt == nil || slot.EndsAt.IsZero() || !slot.EndsAt.After(slot.DateTime) {
 		return nil, false
 	}
 	if attempt.StartedAt == nil || !slot.DateTime.After(*attempt.StartedAt) {
@@ -392,6 +406,16 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 	}
 	if outcome.Kind == domain.OutcomeCallbackNeeded && outcome.CallbackAt == nil {
 		outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "the callback time was missing"}
+	}
+	// A durable owner cancel wins unless the attempt already produced a valid booked or
+	// callback terminal result. It must never fall through to a retry/requeue.
+	terminalBooked := (outcome.Kind == domain.OutcomeBooked && !appointmentInvalid) ||
+		outcome.Kind == domain.OutcomeCallbackNeeded
+	if req.CancelRequestedAt != nil && !terminalBooked {
+		outcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
+		appointment = nil
+		appointmentInvalid = false
+		runnerError = false
 	}
 	if appointmentInvalid {
 		runnerError = false

@@ -114,11 +114,13 @@ type Outcome struct {
 
 // BookedSlot is the appointment the clinic confirmed.
 type BookedSlot struct {
-	DateTime         time.Time `json:"date_time"`
-	EndsAt           time.Time `json:"ends_at,omitempty"`
-	Doctor           string    `json:"doctor"`
-	Practice         string    `json:"practice"`
-	ConfirmationCode string    `json:"confirmation_code,omitempty"`
+	DateTime time.Time `json:"date_time"`
+	// EndsAt and ConfirmationCode are call-request-path additions. Pointers keep legacy
+	// nil-brief JSON free of zero ends_at / empty confirmation_code fields.
+	EndsAt           *time.Time `json:"ends_at,omitempty"`
+	Doctor           string     `json:"doctor"`
+	Practice         string     `json:"practice"`
+	ConfirmationCode string     `json:"confirmation_code,omitempty"`
 }
 
 var (

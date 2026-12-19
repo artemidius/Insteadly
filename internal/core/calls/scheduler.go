@@ -215,6 +215,11 @@ func (s *Service) prepareRequest(ctx context.Context, req domain.CallRequest) {
 		s.completeWithoutAttempt(ctx, req, failure)
 		return
 	}
+	marketTimezone, err := s.marketTimezone(ctx, req.MarketID)
+	if err != nil {
+		s.completeWithoutAttempt(ctx, req, "market_unavailable")
+		return
+	}
 	// Resolve any-suitable candidates once at scheduling; specific is revalidated.
 	candidates, err := s.Store.ListCandidates(ctx, req.UserID, req.ID)
 	if err != nil {
@@ -247,7 +252,7 @@ func (s *Service) prepareRequest(ctx context.Context, req domain.CallRequest) {
 		s.completeWithoutAttempt(ctx, req, "no_candidate")
 		return
 	}
-	brief := callBrief(card, req, practice, profile)
+	brief := callBrief(card, req, practice, profile, marketTimezone)
 	next, ok := NextAllowed(now, practice, brief, s.Config.WindowHorizonDays)
 	if !ok {
 		s.completeWithoutAttempt(ctx, req, "no_call_window")
@@ -291,6 +296,8 @@ func (s *Service) prepareRequest(ctx context.Context, req domain.CallRequest) {
 		ID: domain.NewCallID(), RequestID: req.ID, UserID: req.UserID,
 		CandidateID: selected.ID, PracticeID: practice.ID, AttemptNumber: nextNumber,
 		Status: domain.AttemptPreparing, DialPractice: practice, ScheduledFor: next,
+		LanguagePack: profile.PromptPack, STTLanguage: profile.STTLanguage,
+		TTSVoice: profile.TTSVoice, MarketTimezone: marketTimezone,
 	}
 	attempt, err = s.Store.CreateAttempt(ctx, attempt)
 	if err != nil {
@@ -449,15 +456,33 @@ func consentCurrent(ctx context.Context, source ports.CallConsentSource, req dom
 	return true
 }
 
-func callBrief(card domain.CallCard, req domain.CallRequest, practice domain.Practice, profile Profile) *domain.CallBrief {
+// marketTimezone reads the selected market's IANA timezone from the server catalogue.
+// It is deliberately separate from the practice's opening-hours timezone.
+func (s *Service) marketTimezone(ctx context.Context, marketID string) (string, error) {
+	snapshot, err := s.Catalogue.Snapshot(ctx)
+	if err != nil || snapshot.Validate() != nil {
+		return "", errors.New("calls: market catalogue unavailable")
+	}
+	for _, market := range snapshot.Markets {
+		if market.ID == marketID && strings.TrimSpace(market.Timezone) != "" {
+			return market.Timezone, nil
+		}
+	}
+	return "", errors.New("calls: market timezone unavailable")
+}
+
+func callBrief(card domain.CallCard, req domain.CallRequest, practice domain.Practice, profile Profile, marketTimezone string) *domain.CallBrief {
 	tz := practice.OpeningHours.Timezone
 	if tz == "" {
 		tz = "Europe/Vienna"
 	}
+	if marketTimezone == "" {
+		marketTimezone = tz
+	}
 	return &domain.CallBrief{
 		CallLanguage: req.CallLanguage, LanguagePack: profile.PromptPack,
 		STTLanguage: profile.STTLanguage, TTSVoice: profile.TTSVoice,
-		PracticeTimezone: tz, MarketTimezone: tz,
+		PracticeTimezone: tz, MarketTimezone: marketTimezone,
 		PreferredDays:        append([]string(nil), card.Preferences.PreferredDays...),
 		PreferredTimeWindows: append([]domain.TimeWindow(nil), card.Preferences.PreferredTimeWindows...),
 		Exclusions:           card.Preferences.Exclusions, Notes: card.Preferences.Notes,
@@ -590,7 +615,18 @@ func (s *Service) runScheduled(ctx context.Context, req domain.CallRequest) {
 		s.cancelPreDialAttempt(ctx, req, "candidate_unavailable")
 		return
 	}
-	brief := callBrief(card, req, practice, profile)
+	persistedProfile := profile
+	if active.LanguagePack != "" {
+		persistedProfile = Profile{CallLanguage: req.CallLanguage, PromptPack: active.LanguagePack,
+			STTLanguage: active.STTLanguage, TTSVoice: active.TTSVoice}
+	}
+	marketTimezone := active.MarketTimezone
+	if marketTimezone == "" {
+		if tz, tzErr := s.marketTimezone(ctx, req.MarketID); tzErr == nil {
+			marketTimezone = tz
+		}
+	}
+	brief := callBrief(card, req, practice, persistedProfile, marketTimezone)
 	// Recheck the allowed window immediately before dialing; a reservation is held.
 	if !AllowedNow(now, practice, brief) {
 		next, ok := NextAllowed(now, practice, brief, s.Config.WindowHorizonDays)
@@ -672,9 +708,10 @@ func (s *Service) runScheduled(ctx context.Context, req domain.CallRequest) {
 	}
 	attempt.RunnerError = runnerOperationalError(runErr)
 	if attempt.Status != domain.AttemptFinished {
-		// The engine failed to persist a terminal state. Mark it failed/error and never
-		// create a second dial for the uncertain attempt.
-		outcome := domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "the call attempt did not finish cleanly"}
+		// The engine failed to persist a terminal state. If it may have connected, mark it
+		// as an abandoned connected attempt and finalize terminally; never auto-retry an
+		// uncertain dial. Only a provably not-connected failure may follow retry policy.
+		outcome := domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "attempt_abandoned", Detail: "the call attempt did not finish cleanly"}
 		if attempt.Status == domain.AttemptDialing || attempt.Status == domain.AttemptRinging || attempt.Status == domain.AttemptInCall {
 			now := s.now()
 			attempt.Status = domain.AttemptFinished
@@ -816,9 +853,35 @@ func (s *Service) recover(ctx context.Context, now time.Time, control domain.Cal
 	return nil
 }
 
+// recoverCancelledAttempt finalizes a durable owner-cancel that survived a crash or a
+// worker-state race. It never requeues and never starts another dial.
+func (s *Service) recoverCancelledAttempt(ctx context.Context, attempt domain.CallAttempt, now time.Time) {
+	outcome := domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
+	updated, err := s.Store.UpdateAttempt(ctx, attempt.ID, func(a *domain.CallAttempt) error {
+		a.Outcome = &outcome
+		if a.Status == domain.AttemptDialing || a.Status == domain.AttemptRinging || a.Status == domain.AttemptInCall {
+			a.Status = domain.AttemptFinished
+			a.FinishedAt = &now
+		}
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	if err := s.finalizeAttempt(ctx, updated, false); err != nil {
+		s.Log.Warn("calls: cancelled-attempt recovery finalization deferred", "request_id", attempt.RequestID, "attempt_id", attempt.ID)
+	}
+}
+
 func (s *Service) recoverAttempt(ctx context.Context, attempt domain.CallAttempt, now time.Time, control domain.CallControl) {
 	req, err := s.Store.GetCallRequest(ctx, attempt.UserID, attempt.RequestID)
 	if err != nil {
+		return
+	}
+	// A durable owner cancel wins for every non-terminal attempt state. Never requeue or
+	// redial; the connected-call credit rule is applied by finalizeAttempt.
+	if req.CancelRequestedAt != nil && attempt.Status != domain.AttemptFinished {
+		s.recoverCancelledAttempt(ctx, attempt, now)
 		return
 	}
 	switch attempt.Status {

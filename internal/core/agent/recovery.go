@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/artemidius/insteadly/internal/core/agent/langpack"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -34,21 +35,21 @@ func (r recoveryReason) code() string {
 	}
 }
 
-// recoveryInstruction is the fixed, core-owned German control instruction sent as a
+// recoveryInstruction is the selected reviewed-pack control instruction sent as a
 // system-role message. It never contains provider bodies, model prose, validation strings,
 // transcripts, patient values, or credentials.
-func recoveryInstruction(r recoveryReason) string {
+func recoveryInstruction(pack langpack.Pack, r recoveryReason) string {
 	switch r {
 	case recoveryInvalidOutcome:
-		return "Dein letzter Abschluss war ungültig. Rufe finish_call erneut mit genau einem vollständigen, schema-konformen Ergebnis auf und beachte alle bedingten Felder."
+		return pack.Recovery.InvalidOutcome
 	case recoveryToolConsistency:
-		return "Dein letztes Ergebnis passt nicht zu den tatsächlich ausgeführten Werkzeugen. Stelle das Ergebnis konsistent zum tatsächlichen Vorschlag und zur tatsächlichen Bestätigung her; erfinde keine Buchung und ändere keine bereits erfassten Angaben."
+		return pack.Recovery.ToolConsistency
 	case recoveryEmptyTurn:
-		return "Deine letzte Antwort war leer. Antworte jetzt kurz und hilfreich oder schließe mit genau einem gültigen finish_call ab."
+		return pack.Recovery.EmptyTurn
 	case recoveryStall:
-		return "Deine letzte Antwort ist ausgeblieben. Setze das Gespräch ohne Wiederholung bereits ausgeführter Werkzeuge fort und antworte oder schließe mit genau einem gültigen finish_call ab."
+		return pack.Recovery.Stall
 	default:
-		return "Setze das Gespräch mit genau einem gültigen finish_call fort."
+		return pack.Recovery.Default
 	}
 }
 
@@ -71,8 +72,8 @@ func (b *recoveryBudget) next(max int) error {
 // recoverOutcome asks the dialogue adapter for one control turn after a recoverable model
 // failure. The adapter preserves the triggering user/tool candidate and never represents
 // the instruction as user speech.
-func (a *Agent) recoverOutcome(ctx context.Context, session ports.DialogueSession, reason recoveryReason) (ports.AssistantTurn, error) {
-	turn, err := session.SendControl(ctx, recoveryInstruction(reason))
+func (a *Agent) recoverOutcome(ctx context.Context, session ports.DialogueSession, reason recoveryReason, pack langpack.Pack) (ports.AssistantTurn, error) {
+	turn, err := session.SendControl(ctx, recoveryInstruction(pack, reason))
 	if err != nil {
 		return nil, fmt.Errorf("dialogue control turn: %w", err)
 	}

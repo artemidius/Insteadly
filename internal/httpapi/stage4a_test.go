@@ -220,6 +220,9 @@ func TestStage4ARequestEventsSnapshotThenCancel(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("events status = %d", resp.StatusCode)
 	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("events Cache-Control = %q, want no-store", resp.Header.Get("Cache-Control"))
+	}
 	frames := startSSEReader(resp.Body)
 	snapshot := waitSSE(t, frames, func(ev sseEvent) bool { return ev.name == "request" })
 	if !strings.Contains(snapshot.data, `"status":"confirmed"`) {

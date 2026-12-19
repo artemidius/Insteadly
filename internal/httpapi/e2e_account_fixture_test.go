@@ -115,7 +115,7 @@ func (r *e2eCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Ord
 	}
 	start := r.now.Add(2 * time.Hour)
 	outcome := domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
-		DateTime: start, EndsAt: start.Add(30 * time.Minute), Doctor: "Synthetic Doctor One",
+		DateTime: start, EndsAt: func() *time.Time { v := start.Add(30 * time.Minute); return &v }(), Doctor: "Synthetic Doctor One",
 		Practice: attempt.DialPractice.Name, ConfirmationCode: "E2E-SYNTHETIC",
 	}}
 	if _, err := r.store.CallStore().UpdateAttempt(ctx, attemptID, func(a *domain.CallAttempt) error {

@@ -220,7 +220,9 @@ call-ID constraints and the scheduler integration. The applied migration set is
   window wait/backoff. A request that cannot reserve enters `needs_credits` and is retried;
   it never dials without a durable reservation. `Reserve` accepts only `confirmed` or
   `needs_credits`, rejects a second outstanding reservation or an already-used call ID, and
-  enforces the card's consumed-credit `max_credit_spend`.
+  enforces the card's consumed-credit `max_credit_spend`. The request ownership, eligible status
+  and call-link recheck happen inside the per-user lock/transaction; owner pre-dial cancel uses
+  the same user lock and releases any outstanding request reservation.
 - The scheduler is the sole orchestrator of the existing `Consume`/`Release` primitives and
   writes no ledger rows itself. Deterministic keys are `call-reserve:<attempt>`,
   `call-consume:<attempt>` and `call-release:<attempt>`. Finalization and crash recovery

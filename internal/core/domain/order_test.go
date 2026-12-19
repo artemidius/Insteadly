@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -383,5 +385,32 @@ func TestMarkPaidDoesNotChangeSpine(t *testing.T) {
 	}
 	if err := o.Transition(OrderPaid); !errors.Is(err, ErrInvalidTransition) {
 		t.Errorf("paid -> paid err = %v, want ErrInvalidTransition", err)
+	}
+}
+
+func TestLegacyBookedOutcomeJSONDoesNotGainCallRequestFields(t *testing.T) {
+	when := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
+	legacy := Outcome{Kind: OutcomeBooked, Detail: "booked", BookedSlot: &BookedSlot{DateTime: when, Doctor: "Dr. Legacy", Practice: "Legacy"}}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "ends_at") || strings.Contains(string(data), "confirmation_code") || strings.Contains(string(data), "abort_source") {
+		t.Fatalf("legacy outcome gained new fields: %s", data)
+	}
+	endsAt := when.Add(30 * time.Minute)
+	requestPath := Outcome{Kind: OutcomeBooked, Detail: "booked", AbortSource: AbortUnknown,
+		BookedSlot: &BookedSlot{DateTime: when, EndsAt: &endsAt, Doctor: "Dr. New", Practice: "New", ConfirmationCode: "CODE"}}
+	data, err = json.Marshal(requestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "abort_source") {
+		t.Fatalf("empty abort source should stay omitted: %s", data)
+	}
+	for _, field := range []string{"ends_at", "confirmation_code"} {
+		if !strings.Contains(string(data), field) {
+			t.Fatalf("call-request outcome missing %s: %s", field, data)
+		}
 	}
 }

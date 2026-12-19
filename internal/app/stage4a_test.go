@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -152,7 +153,7 @@ func TestStage4AConfirmedRequestBooksThroughExistingEngine(t *testing.T) {
 	outcome := domain.Outcome{
 		Kind: domain.OutcomeBooked, Detail: "booked",
 		BookedSlot: &domain.BookedSlot{
-			DateTime: start, EndsAt: start.Add(30 * time.Minute), Doctor: "Dr Synthetic",
+			DateTime: start, EndsAt: func() *time.Time { v := start.Add(30 * time.Minute); return &v }(), Doctor: "Dr Synthetic",
 			Practice: "Synthetic Practice One", ConfirmationCode: "CONF-SYNTHETIC",
 		},
 	}
@@ -555,4 +556,332 @@ func TestStage4ACrashRecoveryNeverRetriesUncertainConnectedAttempts(t *testing.T
 			t.Fatalf("connected consumer cancel must consume: %+v", balance)
 		}
 	})
+}
+
+type marketTZSource struct {
+	base ports.CatalogueSource
+	tz   string
+}
+
+func (s *marketTZSource) Snapshot(ctx context.Context) (domain.CatalogueSnapshot, error) {
+	snapshot, err := s.base.Snapshot(ctx)
+	if err != nil {
+		return snapshot, err
+	}
+	for i := range snapshot.Markets {
+		if snapshot.Markets[i].ID == "at-vienna" {
+			snapshot.Markets[i].Timezone = s.tz
+		}
+	}
+	return snapshot, nil
+}
+
+func TestStage4AConfiguredProfileAndMarketTimezoneReachEngine(t *testing.T) {
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.service.Profiles = map[string]calls.Profile{
+		"de": {CallLanguage: "de", PromptPack: "de", STTLanguage: "de-CUSTOM", TTSVoice: "voice-custom"},
+	}
+	h.service.Catalogue = &marketTZSource{base: h.service.Catalogue, tz: "Europe/Berlin"}
+	h.driveOnce(t)
+	ctx := context.Background()
+	attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("attempts = %+v err=%v", attempts, err)
+	}
+	attempt := attempts[0]
+	if attempt.LanguagePack != "de" || attempt.STTLanguage != "de-CUSTOM" || attempt.TTSVoice != "voice-custom" {
+		t.Fatalf("persisted attempt profile = %+v", attempt)
+	}
+	if attempt.MarketTimezone != "Europe/Berlin" {
+		t.Fatalf("persisted market timezone = %q, want Europe/Berlin", attempt.MarketTimezone)
+	}
+	if attempt.DialPractice.OpeningHours.Timezone != "Europe/Vienna" {
+		t.Fatalf("practice timezone was conflated with market timezone: %q", attempt.DialPractice.OpeningHours.Timezone)
+	}
+	order, err := h.store.CallAttemptStore().Get(ctx, domain.OrderID(attempt.ID))
+	if err != nil {
+		t.Fatalf("attempt projection: %v", err)
+	}
+	if order.Brief == nil || order.Brief.LanguagePack != "de" || order.Brief.STTLanguage != "de-CUSTOM" ||
+		order.Brief.TTSVoice != "voice-custom" || order.Brief.MarketTimezone != "Europe/Berlin" ||
+		order.Brief.PracticeTimezone != "Europe/Vienna" {
+		t.Fatalf("engine brief = %+v", order.Brief)
+	}
+}
+
+type cancelRaceStore struct {
+	ports.CallStore
+	fakeCallingOnce bool
+	getCalls        int
+	markCompleted   bool
+}
+
+func (s *cancelRaceStore) GetCallRequest(ctx context.Context, userID domain.UserID, id domain.CallRequestID) (domain.CallRequest, error) {
+	req, err := s.CallStore.GetCallRequest(ctx, userID, id)
+	if err != nil {
+		return req, err
+	}
+	if s.fakeCallingOnce && s.getCalls == 0 {
+		s.getCalls++
+		req.Status = domain.RequestCalling
+		req.CancelRequestedAt = nil
+		return req, nil
+	}
+	s.getCalls++
+	return req, nil
+}
+
+func (s *cancelRaceStore) MarkCancelRequested(ctx context.Context, userID domain.UserID, id domain.CallRequestID, now time.Time) (domain.CallRequest, error) {
+	if s.markCompleted {
+		outcome := domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "other", Detail: "safe"}
+		if _, err := s.CompleteRequest(ctx, userID, id, outcome, now); err != nil {
+			return domain.CallRequest{}, err
+		}
+		return domain.CallRequest{}, ports.ErrConflict
+	}
+	return s.CallStore.MarkCancelRequested(ctx, userID, id, now)
+}
+
+func TestStage4ACancelRetriesAndAppliesPreDialStateChange(t *testing.T) {
+	ctx := context.Background()
+	t.Run("calling race re-reads and applies pre-dial cancel", func(t *testing.T) {
+		h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+		h.driveOnce(t) // scheduled with a reservation
+		h.service.Store = &cancelRaceStore{CallStore: h.store.CallStore(), fakeCallingOnce: true}
+		updated, outcome, err := h.service.Cancel(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatalf("Cancel: %v", err)
+		}
+		if outcome != calls.CancelPreDial || updated.Status != domain.RequestCancelled {
+			t.Fatalf("cancel result = %+v outcome=%s", updated, outcome)
+		}
+		detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Request.Status != domain.RequestCancelled {
+			t.Fatalf("request was not durably cancelled: %+v", detail.Request)
+		}
+		balance, err := h.credits.Balance(ctx, h.user.ID)
+		if err != nil || balance.Available != 2 || balance.Reserved != 0 {
+			t.Fatalf("pre-dial race balance = %+v err=%v", balance, err)
+		}
+	})
+	t.Run("completed conflict returns real terminal state", func(t *testing.T) {
+		h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+		h.driveOnce(t)
+		h.service.Store = &cancelRaceStore{CallStore: h.store.CallStore(), fakeCallingOnce: true, markCompleted: true}
+		_, _, err := h.service.Cancel(ctx, h.user.ID, h.request.ID)
+		if !errors.Is(err, calls.ErrAlreadyCompleted) {
+			t.Fatalf("cancel err = %v, want ErrAlreadyCompleted", err)
+		}
+	})
+}
+
+func TestStage4ARecoveryHonorsCallingCancelBeforeDial(t *testing.T) {
+	ctx := context.Background()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCalling: %v", err)
+	}
+	if _, err := h.store.CallStore().MarkCancelRequested(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCancelRequested: %v", err)
+	}
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("recovery tick: %v", err)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeAborted ||
+		detail.Request.Outcome.AbortSource != domain.AbortConsumer {
+		t.Fatalf("recovered request = %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 {
+		t.Fatalf("recovery created another attempt: %+v", detail.Attempts)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 2 || balance.Reserved != 0 {
+		t.Fatalf("recovery balance = %+v err=%v", balance, err)
+	}
+}
+
+func TestStage4ADurableCancelOverridesRetryFinalization(t *testing.T) {
+	ctx := context.Background()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCalling: %v", err)
+	}
+	attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("attempts = %+v err=%v", attempts, err)
+	}
+	for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+		if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+			a.Status = status
+			return nil
+		}); err != nil {
+			t.Fatalf("advance attempt: %v", err)
+		}
+	}
+	if _, err := h.store.CallStore().MarkCancelRequested(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCancelRequested: %v", err)
+	}
+	// The engine persisted a retryable failure while the owner cancel was durable.
+	failed := domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "engine failure"}
+	if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+		a.Status = domain.AttemptFinished
+		a.Outcome = &failed
+		return nil
+	}); err != nil {
+		t.Fatalf("finish failed attempt: %v", err)
+	}
+	if err := h.service.RunOnce(ctx); err != nil {
+		t.Fatalf("recovery tick: %v", err)
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeAborted ||
+		detail.Request.Outcome.AbortSource != domain.AbortConsumer {
+		t.Fatalf("retry finalization ignored durable cancel: %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 {
+		t.Fatalf("durable cancel requeued: %+v", detail.Attempts)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 1 || balance.Reserved != 0 {
+		t.Fatalf("connected consumer cancel balance = %+v err=%v", balance, err)
+	}
+}
+
+type uncertainCallsRunner struct {
+	store *local.Store
+	runs  int
+}
+
+func (r *uncertainCallsRunner) Run(ctx context.Context, id domain.OrderID) (domain.Order, error) {
+	r.runs++
+	attemptID := domain.CallID(id)
+	for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+		if _, err := r.store.CallStore().UpdateAttempt(ctx, attemptID, func(a *domain.CallAttempt) error {
+			a.Status = status
+			return nil
+		}); err != nil {
+			return domain.Order{}, err
+		}
+	}
+	return domain.Order{}, errors.New("engine lost the terminal state")
+}
+
+func TestStage4AUncertainConnectedAttemptNeverAutoRetries(t *testing.T) {
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	runner := &uncertainCallsRunner{store: h.store}
+	h.service.Runner = runner
+	h.driveOnce(t)
+	ctx := context.Background()
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.FailReason != "attempt_abandoned" {
+		t.Fatalf("uncertain attempt request = %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 {
+		t.Fatalf("uncertain connected attempt retried: %+v", detail.Attempts)
+	}
+	if runner.runs != 1 {
+		t.Fatalf("runner runs = %d, want 1", runner.runs)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 2 || balance.Reserved != 0 {
+		t.Fatalf("uncertain attempt balance = %+v err=%v", balance, err)
+	}
+}
+
+func TestStage4AConcurrentCancelAndReserveLeavesNoReservation(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+		ctx := context.Background()
+		callID := domain.NewCallID()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var cancelErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := h.credits.Reserve(ctx, credits.ReserveInput{
+				UserID: h.user.ID, RequestID: h.request.ID, CallID: &callID,
+				Actor: "test", Reason: "race", IdempotencyKey: "race-reserve-" + string(callID),
+			})
+			_ = err
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, cancelErr = h.service.Cancel(ctx, h.user.ID, h.request.ID)
+		}()
+		close(start)
+		wg.Wait()
+		if cancelErr != nil {
+			t.Fatalf("iteration %d cancel err: %v", i, cancelErr)
+		}
+		detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.Request.Status != domain.RequestCancelled {
+			t.Fatalf("iteration %d request = %+v", i, detail.Request)
+		}
+		reserved, consumed, err := h.credits.RequestCreditUsage(ctx, h.user.ID, h.request.ID)
+		if err != nil || reserved != 0 || consumed != 0 {
+			t.Fatalf("iteration %d reservation after cancel = %d/%d err=%v", i, reserved, consumed, err)
+		}
+	}
+}
+
+func TestStage4AStoreFinalizeNeverRequeuesDurableOwnerCancel(t *testing.T) {
+	ctx := context.Background()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCalling: %v", err)
+	}
+	if _, err := h.store.CallStore().MarkCancelRequested(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCancelRequested: %v", err)
+	}
+	attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("attempts = %+v err=%v", attempts, err)
+	}
+	next := h.clock
+	updated, err := h.store.CallStore().FinalizeAttempt(ctx, domain.AttemptFinalization{
+		AttemptID: attempts[0].ID, RequestID: h.request.ID, UserID: h.user.ID,
+		CandidateID: attempts[0].CandidateID, CandidateStatus: domain.CandidateActive,
+		RequestStatus: domain.RequestNeedsCredits, NextAttemptAt: &next,
+		BlockedReason: "retry_backoff", Now: h.clock,
+	})
+	if err != nil {
+		t.Fatalf("FinalizeAttempt: %v", err)
+	}
+	if updated.Status != domain.RequestCompleted || updated.Outcome == nil ||
+		updated.Outcome.Kind != domain.OutcomeAborted ||
+		updated.Outcome.AbortSource != domain.AbortConsumer {
+		t.Fatalf("store requeued durable cancel: %+v", updated)
+	}
+	if updated.NextAttemptAt != nil || updated.CancelRequestedAt != nil {
+		t.Fatalf("store left retry/cancel state after terminal cancel: %+v", updated)
+	}
+	if err := h.credits.ReleaseOutstandingForRequest(ctx, h.user.ID, h.request.ID, "test", "cleanup"); err != nil {
+		t.Fatalf("cleanup release: %v", err)
+	}
 }

@@ -1,10 +1,13 @@
 package agent
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
 func TestAgentLabelsAbortedOutcomeOnlyOnCallRequestPath(t *testing.T) {
@@ -46,5 +49,59 @@ func TestBriefSlotAllowedUsesWeeklyCardPreferences(t *testing.T) {
 	}
 	if briefSlotAllowed(brief, start.Add(time.Hour), start.Add(time.Hour+30*time.Minute)) {
 		t.Fatal("outside-window slot was accepted")
+	}
+}
+
+func TestCallBriefSTTAndVoiceReachProviders(t *testing.T) {
+	order := testOrder()
+	order.Brief = &domain.CallBrief{
+		CallLanguage: "de", LanguagePack: "de", STTLanguage: "de-XX", TTSVoice: "voice-configured",
+		MarketTimezone: "Europe/Berlin", PracticeTimezone: "Europe/Vienna",
+	}
+	store := newFakeStore(order)
+	stt := &fakeSTT{script: fakeSTTScript{finals: []string{"Guten Tag, hier ist die Ordination."}}}
+	tts := &fakeTTS{}
+	dlg := textOnlyDialogue("Einen Moment bitte.")
+	cfg := testConfig(store)
+	cfg.STT, cfg.TTS, cfg.Dialogue = stt, tts, dlg
+	a := fastAgent(t, cfg)
+	call := newFakeCall()
+	ended := make(chan domain.CallEvent)
+	done := startAgent(t, a, order, call, ended)
+	waitFor(t, "greeting confirmed", func() bool {
+		call.mu.Lock()
+		defer call.mu.Unlock()
+		return len(call.marks) >= 2
+	})
+	call.push(utteranceAudio()...)
+	waitFor(t, "reply fed to TTS", func() bool {
+		tts.mu.Lock()
+		defer tts.mu.Unlock()
+		return strings.Contains(strings.Join(tts.texts, ""), "Einen Moment")
+	})
+	close(ended)
+	if _, err := resultOf(t, done); !errors.Is(err, ErrCallEnded) {
+		t.Fatalf("err = %v, want ErrCallEnded", err)
+	}
+	tts.mu.Lock()
+	var voices []string
+	for _, opt := range tts.opts {
+		voices = append(voices, opt.Voice)
+	}
+	tts.mu.Unlock()
+	if len(voices) == 0 || voices[0] != "voice-configured" {
+		t.Fatalf("TTS voices = %v, want configured voice", voices)
+	}
+	stt.mu.Lock()
+	opts := append([]ports.StreamOptions(nil), stt.opts...)
+	stt.mu.Unlock()
+	if len(opts) == 0 || opts[0].Language != "de-XX" {
+		t.Fatalf("STT options = %+v, want configured language", opts)
+	}
+	dlg.mu.Lock()
+	requests := append([]ports.SessionRequest(nil), dlg.requests...)
+	dlg.mu.Unlock()
+	if len(requests) == 0 || !strings.Contains(requests[0].SystemPrompt, `"time_zone":"Europe/Berlin"`) {
+		t.Fatalf("prompt did not use the market timezone: %+v", requests)
 	}
 }

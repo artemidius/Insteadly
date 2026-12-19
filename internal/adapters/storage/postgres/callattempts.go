@@ -145,12 +145,17 @@ func (s *Store) projectAttempt(ctx context.Context, id domain.CallID) (domain.Or
 	if tz == "" {
 		tz = "Europe/Vienna"
 	}
+	marketTZ := attempt.MarketTimezone
+	if marketTZ == "" {
+		marketTZ = tz
+	}
 	order.Brief = &domain.CallBrief{
 		CallLanguage:         req.CallLanguage,
-		LanguagePack:         "de",
-		STTLanguage:          "de-AT",
+		LanguagePack:         attempt.LanguagePack,
+		STTLanguage:          attempt.STTLanguage,
+		TTSVoice:             attempt.TTSVoice,
 		PracticeTimezone:     tz,
-		MarketTimezone:       tz,
+		MarketTimezone:       marketTZ,
 		PreferredDays:        append([]string(nil), card.Preferences.PreferredDays...),
 		PreferredTimeWindows: append([]domain.TimeWindow(nil), card.Preferences.PreferredTimeWindows...),
 		Exclusions:           card.Preferences.Exclusions,

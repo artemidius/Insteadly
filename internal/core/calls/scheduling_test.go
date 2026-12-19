@@ -124,7 +124,7 @@ func TestAppointmentFromAttemptCopiesOnlyValidatedToolFacts(t *testing.T) {
 	}
 	req := domain.CallRequest{ID: "request-1", UserID: "user-1"}
 	out := domain.Outcome{Kind: domain.OutcomeBooked, BookedSlot: &domain.BookedSlot{
-		DateTime: start, EndsAt: end, Doctor: "Dr Synthetic", Practice: "synthetic practice", ConfirmationCode: " CODE-1 ",
+		DateTime: start, EndsAt: &end, Doctor: "Dr Synthetic", Practice: "synthetic practice", ConfirmationCode: " CODE-1 ",
 	}}
 	appointment, ok := appointmentFromAttempt(req, attempt, &out)
 	if !ok || appointment == nil {
@@ -142,14 +142,16 @@ func TestAppointmentFromAttemptCopiesOnlyValidatedToolFacts(t *testing.T) {
 	if _, ok := appointmentFromAttempt(req, attempt, &domain.Outcome{Kind: domain.OutcomeBooked, BookedSlot: &badPractice}); ok {
 		t.Fatal("practice mismatch was accepted")
 	}
+	badEndValue := start
 	badEnd := *out.BookedSlot
-	badEnd.EndsAt = start
+	badEnd.EndsAt = &badEndValue
 	if _, ok := appointmentFromAttempt(req, attempt, &domain.Outcome{Kind: domain.OutcomeBooked, BookedSlot: &badEnd}); ok {
 		t.Fatal("end-before-start was accepted")
 	}
 	badTime := *out.BookedSlot
 	badTime.DateTime = started.Add(-time.Hour)
-	badTime.EndsAt = started.Add(-30 * time.Minute)
+	badEndValue = started.Add(-30 * time.Minute)
+	badTime.EndsAt = &badEndValue
 	if _, ok := appointmentFromAttempt(req, attempt, &domain.Outcome{Kind: domain.OutcomeBooked, BookedSlot: &badTime}); ok {
 		t.Fatal("past booking start was accepted")
 	}

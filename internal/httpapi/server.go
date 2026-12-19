@@ -98,7 +98,7 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.listCallRequests)))
 	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.getCallRequest)))
 	mux.HandleFunc("POST /api/v1/call-requests/{id}/cancel", noStore(a.accountWithVerifiedPhone(a.cancelCallRequest)))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", a.accountWithVerifiedPhone(a.callRequestEvents))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", noStore(a.accountWithVerifiedPhone(a.callRequestEvents)))
 	mux.HandleFunc("GET /api/v1/appointments", noStore(a.accountWithVerifiedPhone(a.listAppointments)))
 	mux.HandleFunc("GET /api/v1/appointments/{id}", noStore(a.accountWithVerifiedPhone(a.getAppointment)))
 
