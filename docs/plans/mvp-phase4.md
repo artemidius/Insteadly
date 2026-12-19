@@ -1,12 +1,13 @@
 # MVP Phase 3 (Stage 4) — call requests, call execution, appointments and live translated transcript
 
 **Status:** revised after plan review; ready for approval · 2026-12-19
-**Revision 2:** (1) connects the credit rule to the documented "one credit per connected
-call" rule: connected consumer/far-end/agent aborts consume, while trusted
-system/operator/runner/kill-switch aborts and pre-connect/system failures release; the
-engine exposes an additive abort source. (2) adds the owner+verified-phone request-cancel
-endpoint/UI and makes `cancelled` the pre-dial owner path only. Everything else is
-unchanged.
+**Revision 3 (credit-source consistency):** a connected abort consumes only for a
+trusted connected source (`consumer`, `far_end`/practice, `agent`, or an
+engine/provider-classified connected abort); an unrecognized/unknown/empty connected
+abort defaults to a system-failed release (do not charge without attribution). Trusted
+`system`/`operator`/`runner_shutdown`/`kill_switch` aborts and pre-connect/system-failed
+attempts release; legacy nil-brief outcomes are unchanged. Revision 2's owner-cancel
+endpoint and pre-dial `cancelled` path remain.
 **Planning branch:** `feat/mvp-phase4`, based on Stage 3B merge `920f51c` and the Stage 3
 close docs commit `2edf8a7`. This planning task commits only this document.
 **Scope:** Phase 3 of the MVP brief, delivered as **two separately reviewed increments**:
@@ -246,7 +247,7 @@ separate.
 | **4A-1** | Second engine composition over a `call_attempts` `ports.OrderStore` adapter; no Order rows, no legacy scheduler/API use, no engine rewrite (§2.2). | Reuses the call engine without overloading the prototype's Order aggregate; legacy behavior stays untouched. |
 | **4A-2** | Add explicit request states `confirmed`, `needs_credits`, `scheduled`, `calling`, `completed`, `cancelled`; request outcome is set only on `completed`. Specific/any_suitable candidates are snapshotted and ordered. | `scheduled` means a durable attempt + reservation exists; `needs_credits` makes the reservation rule visible and keeps no-call-without-credit fail-closed. |
 | **4A-3** | Reserve **when the next attempt is scheduled**, which may be before its allowed dial window; hold it through waiting/backoff and the call. A request that cannot reserve enters `needs_credits` and is retried. Release only for a cancelled/unused attempt or a non-chargeable result. | Matches Stage 3B's reservation-before-expiry rule (a reserved credit survives a scheduled call after lot expiry) and prevents no-call-without-a-durable-reservation. |
-| **4A-4** | Credit rule: consume one credit per connected call. Release only pre-connect failures (no-answer, busy, rejected-before-answer, dial/provider failure, no usable session) and system-failed attempts (runner operational error, provider failure, `failed/error`, overall timeout, abandoned attempt). A connected abort **consumes** when the actor is consumer, far-end/practice, agent, or unknown/empty; it **releases** only for trusted system/operator/runner-shutdown/kill-switch aborts. Booked/callback consume; connected non-system failures consume. Exact predicate in §3.4. | Aligns the brief §2.1 and README PAY-4 "one credit per connected call"; a user/consumer hang-up after connection is a connected call and is not a free default. A free user-abort rule would be an owner/legal term change, not this default. |
+| **4A-4** | Credit rule: consume one credit per connected call only when the attempt is specifically attributable as connected. Release pre-connect failures (no-answer, busy, rejected-before-answer, dial/provider failure, no usable session), system-failed attempts (runner operational error, provider failure, `failed/error`, overall timeout, abandoned attempt), and connected aborts whose source is unknown/empty or trusted `system`/`operator`/`runner_shutdown`/`kill_switch`. A connected abort **consumes** only for trusted connected sources `consumer`, `far_end`/practice, `agent`, or an engine/provider-classified connected abort. Booked/callback consume; connected non-system failures consume. Unknown/empty is a system-failed release (no charge without attribution). Exact predicate in §3.4. | Aligns the brief §2.1 and README PAY-4 "one credit per connected call"; a user/consumer hang-up after connection is a connected call and consumes because its source is consumer, not because unknown defaults to consume. A free user-abort rule would be an owner/legal term change, not this default. |
 | **4A-5** | One active attempt per request enforced by a unique active-attempt index, request lease and the engine's scheduled→dialing fence; one outstanding reservation per request/attempt. Crash recovery never auto-retries an unfinished, possibly-connected attempt. | No duplicate calls/spend; conservative recovery after uncertainty. |
 | **4A-6** | Recheck at scheduling: server-verified phone, current reviewed call consent + authorization snapshot, market enabled/all gates, call language profile certified, directory visibility, contact limits and kill switch. | "No calls without server-confirmed phone/consent/credits/market gates"; fail closed. |
 | **4A-7** | User call windows are the card's existing preferred days/time windows; quiet hours are their complement and the practice's stated hours. A separate call-contact-preference field/UI is not added in this stage. | Uses the single preference set the card already has; no invented appointment/availability claim. Flagged for product review if appointment vs contact preferences must split later. |
@@ -321,7 +322,7 @@ type CallRequest struct {
 // the runner/agent (never by the model or client) and is additive/omitempty.
 type AbortSource string
 const (
-    AbortUnknown        AbortSource = ""            // legacy/absent; connected abort consumes
+    AbortUnknown        AbortSource = ""            // legacy/absent; unclassified => system-failed release (new path); legacy nil-brief unchanged
     AbortConsumer       AbortSource = "consumer"    // owner cancel of an in-flight call
     AbortFarEnd         AbortSource = "far_end"     // provider/other party ended the call
     AbortAgent          AbortSource = "agent"       // agent labelled the conversation aborted
@@ -816,8 +817,8 @@ no-answer, busy, pre-connect-failed and system-failed attempts:
 | Attempt result | Credit |
 |---|---|
 | not connected (busy, no-answer, rejected pre-connect, dial/provider failure, no usable session) | **release** |
-| connected, outcome `aborted` with trusted source `system`, `operator`, `runner_shutdown` or `kill_switch` | **release** |
-| connected, outcome `aborted` with source `consumer`, `far_end`, `agent`, or empty/unknown | **consume** (a connected call; consumer/agent/far-end aborts are not a free default) |
+| connected, outcome `aborted` with trusted source `system`, `operator`, `runner_shutdown` or `kill_switch`, **or with unknown/empty source** | **release** (system-failed/unattributed default; do not charge without attribution) |
+| connected, outcome `aborted` with trusted connected source `consumer`, `far_end`, `agent`, or an engine/provider-classified connected abort | **consume** (a connected call; consumer/agent/far-end aborts are not a free default) |
 | connected, runner returned an operational error / engine provider failure, or outcome `failed` with fail reason `error` / timeout / attempt-fault classification | **release** (system-failed attempt; retry may occur within caps) |
 | connected, outcome `booked` or `callback_needed` | **consume** |
 | connected, outcome `failed` with a non-system conversational reason (e.g. rejected, ivr_dead_end, other) | **consume** |
@@ -830,7 +831,10 @@ A free consumer/user-abort rule is **not** the default and is not implementable 
 this predicate alone: it is an owner/legal consumer-term decision that would also require
 updating `docs/credits.md`, the consumer terms and any public "what a credit covers" copy.
 No such change is in this stage. No-answer/busy/pre-connect/system-failed remain the four
-documented free classes.
+documented free classes. The public copy must state the same attribution default: a
+connected abort consumes only for a trusted connected source; an unknown/unattributed
+connected abort is a system-failed release, while consumer/far-end/agent connected aborts
+consume.
 
 **Abort source exposure (additive engine change):**
 
@@ -917,10 +921,11 @@ never the raw model `Detail`, onto the product state:
     `call_language_unsupported`, `market_unavailable`, `attempt_abandoned`, etc.).
 - **aborted** → request `completed` with outcome aborted and the engine's trusted
   `AbortSource` preserved; terminal; no appointment/retry. Credit follows §3.4: a connected
-  consumer/far-end/agent/unknown abort consumes; a connected system/operator/runner-
-  shutdown/kill-switch abort releases; a pre-connect abort releases; a pre-dial owner
-  cancel is `cancelled` with no outcome/call, not this path. A consumer cancel while
-  `calling` produces this outcome with source consumer and consumes only if connected.
+  trusted consumer/far-end/agent (or provider-classified) abort consumes; a connected
+  source of unknown/empty or system/operator/runner-shutdown/kill-switch releases; a
+  pre-connect abort releases; a pre-dial owner cancel is `cancelled` with no outcome/call,
+  not this path. A consumer cancel while `calling` produces this outcome with source
+  consumer and consumes only if connected.
 
 A failure is never represented as a booking. The owner API exposes only a safe outcome
 summary (`kind`, `fail_reason`, `callback_at`, a safe `abort_source` label for aborted
@@ -1350,7 +1355,7 @@ and architecture/API docs at each merge. No feature branch touches the primary c
 | 4 | `feat(calls): schedule confirmed requests through the existing engine and credit lifecycle` | `internal/core/calls/*`; `internal/core/credits/service.go` (additive Reserve/read); `internal/app/app.go`, storage composition; tests | Gates, windows/limits/backoff, candidate sequencing, reserve-before-call and exact consume/release (connected-abort source split), owner cancel pre-dial/in-flight, idempotent finalization, no duplicate calls/no double spend, appointment from tool-confirmed booking. |
 | 5 | `feat(httpapi,web): expose scheduled requests, outcomes, cancellation and appointments` | `internal/httpapi/{calls,requests,sse,appointments}.go`, router middleware; `web/src/{api.ts,types.ts,requests/*,i18n}`, tests | Auth/owner matrix, cancel endpoint/UI and `cancelled` actor path, no internal fields, status SSE, appointment read, noindex/no text leaks. |
 | 6 | `feat(calls): add durable dialing kill switch and operator CLI` | `call_control` store, `cmd/insteadly-calls`, composition/tests | Fail-closed switch, actor/reason, cancel-active with kill_switch source (release), no HTTP admin. |
-| 7 | `docs: record Stage 4A contracts and evidence` | `docs/architecture.md`, `docs/api.md`, `docs/credits.md`, `docs/directory-and-call-cards.md`, `docs/agent.md`, `README.md`, `PROGRESS.md`, stage list | Matches implemented reality; public credit copy says one credit per connected call and no free consumer-abort default; no gate closure claims. |
+| 7 | `docs: record Stage 4A contracts and evidence` | `docs/architecture.md`, `docs/api.md`, `docs/credits.md`, `docs/directory-and-call-cards.md`, `docs/agent.md`, `README.md`, `PROGRESS.md`, stage list | Matches implemented reality; public credit copy says one credit per connected call, trusted consumer/far-end/agent connected aborts consume, unknown/unattributed connected aborts release as system-failed, and no free consumer-abort default; no gate closure claims. |
 
 ### 7.3 4B commits
 
@@ -1412,8 +1417,9 @@ notification feature.
 - **Credits:** reserve accepts only eligible request states; correct market/earliest
   expiry; one outstanding reservation; call ID link; max-spend enforcement; consume/
   release predicate for every row of §3.4; no-answer/busy/pre-connect/system-failure
-  release; **connected consumer/far-end/agent/unknown aborts consume**; **connected
-  system/operator/runner-shutdown/kill-switch aborts release**; booked/callback and
+  release; **connected trusted consumer/far-end/agent/provider-classified aborts
+  consume**; **connected system/operator/runner-shutdown/kill-switch and unknown/empty
+  aborts release**; booked/callback and
   connected non-system failure consume; connected failure release then retry; reservation
   before lot expiry with scheduled call after expiry; release-after-expiry; one consume
   per attempt; idempotent replay; crash at each finalization step (including consumer
@@ -1421,7 +1427,8 @@ notification feature.
   insufficient credits never dials; cross-market denied; Stage 3B grant/reserve/consume/
   release/expiry/refund behaviors and CLI remain green (fixtures set
   Target.MaxCreditSpend); docs/credits and consumer-term copy match the connected-call
-  rule and no free consumer abort is introduced.
+  rule (including unknown/unattributed connected aborts releasing as system-failed) and
+  no free consumer abort is introduced.
 - **Appointments:** only tool-confirmed booked; exact start/end/code/doctor; practice from
   candidate; one confirmed per request; idempotent repeat; no appointment for failed/
   aborted/callback/invalid booked; source call/request/candidate links; owner isolation.
@@ -1552,12 +1559,13 @@ gated and approved.
   one reservation per attempt, no auto-retry after an uncertain unfinished attempt, stop
   on booked/callback. Tests simulate concurrent workers/crashes.
 - **Surprise charges/callback/cancellation semantics:** callback terminal (4A-10); no
-  free consumer-abort default — connected consumer/far-end/agent aborts consume, and only
-  trusted system/operator/runner-shutdown/kill-switch aborts and pre-connect/system
-  failures release (4A-4/§3.4); owner cancel pre-dial is free and in-flight consumer
-  cancel consumes only after connection. Owner/legal approval is needed for the consumer
-  terms and public credit copy; changing to a free user-abort rule requires that approval
-  and is not the technical default. Do not silently change the predicate/copy.
+  free consumer-abort default — connected trusted consumer/far-end/agent (or
+  provider-classified) aborts consume, while unknown/empty, trusted system/operator/
+  runner-shutdown/kill-switch aborts and pre-connect/system failures release (4A-4/§3.4);
+  owner cancel pre-dial is free and in-flight consumer cancel consumes only after
+  connection. Owner/legal approval is needed for the consumer terms and public credit
+  copy; changing to a free user-abort rule requires that approval and is not the technical
+  default. Do not silently change the predicate/copy.
 - **Health-data exposure:** transcript/health data in owner-only stores, no logs/URLs/
   analytics, verified phone + auth before SSE, no public routes, no audio, retention read
   filter; tests scan logs/URLs. Provider approval remains open.
@@ -1619,9 +1627,10 @@ provider approval is claimed by this stage.
   no call before durable reservation, correct market/earliest-expiry/max-spend, exact
   consume/release predicate, reservation-before-expiry, one consume per connected call,
   no double spend; finalization/recovery is idempotent. **One credit per connected call**:
-  connected consumer/far-end/agent aborts consume; trusted connected system/operator/
-  runner-shutdown/kill-switch aborts and no-answer/busy/pre-connect/system-failed attempts
-  release; no free consumer-abort default is added to the code or public copy.
+  connected trusted consumer/far-end/agent (or provider-classified) aborts consume;
+  unknown/empty and trusted connected system/operator/runner-shutdown/kill-switch aborts
+  and no-answer/busy/pre-connect/system-failed attempts release; no free consumer-abort
+  default is added to the code or public copy.
 - Owner cancellation exists and is safe: pre-dial `confirmed`/`needs_credits`/`scheduled`
   cancel makes no call, releases any reservation and returns `cancelled` with an owner
   actor/path; `calling` cancel sets a durable request, ends `completed/aborted` with
