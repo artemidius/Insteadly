@@ -16,6 +16,7 @@ import (
 	"time"
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/adapters/storage/postgres"
@@ -68,10 +69,21 @@ func loadConfig() (config.Config, error) {
 	return cfg, nil
 }
 
+func openCatalogue(mode string) (ports.CatalogueSource, error) {
+	switch strings.TrimSpace(mode) {
+	case "", "shipping":
+		return catalogueembedded.New()
+	case "payment_test":
+		return paymenttest.New()
+	default:
+		return nil, fmt.Errorf("unknown catalogue mode %q", mode)
+	}
+}
+
 func openService(cfg config.Config) (*credits.Service, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	catalogue, err := catalogueembedded.New()
+	catalogue, err := openCatalogue(cfg.Catalogue.Mode)
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}

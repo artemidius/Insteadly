@@ -76,15 +76,14 @@ test.describe('public content', () => {
     await expect(page.locator('h1')).toHaveText('Pricing')
   })
 
-  test('hero and pricing CTAs target the existing app routes', async ({ page }) => {
+  test('hero and pricing CTAs target the existing app routes without a dead Buy action', async ({ page }) => {
     await page.goto('/en/')
     await expect(page.locator('[data-cta-id="home-hero-signup"]')).toHaveAttribute('href', '/app/sign-up')
     await page.goto('/en/pricing')
     await expect(page.locator('[data-cta-id="pricing-cta"]')).toHaveAttribute('href', '/app/credits')
-    const packCTAs = page.locator('[data-cta-id="pricing-pack-cta"]')
-    expect(await packCTAs.count()).toBeGreaterThan(0)
-    for (const cta of await packCTAs.all()) {
-      await expect(cta).toHaveAttribute('href', '/app/credits')
-    }
+    // The default shipping composition has no purchasable market, so pricing must not
+    // render a per-pack Buy action that checkout would refuse.
+    await expect(page.locator('[data-cta-id="pricing-pack-cta"]')).toHaveCount(0)
+    await expect(page.locator('a[href^="/app/credits?pack="]')).toHaveCount(0)
   })
 })

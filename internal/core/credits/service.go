@@ -157,13 +157,6 @@ func marketByID(snapshot domain.CatalogueSnapshot, id string) (domain.Market, bo
 	return domain.Market{}, false
 }
 
-func packPurchasable(pack domain.PackOffer, market domain.Market) bool {
-	return pack.Enabled &&
-		pack.TaxTreatment != domain.TaxTreatmentPending &&
-		pack.StripePriceID != nil && strings.TrimSpace(*pack.StripePriceID) != "" &&
-		market.Enabled && market.Gates.All()
-}
-
 // Packs returns the active server catalogue offers for a market plus the test-mode
 // checkout gate. It is unavailable when pack checkout mode is disabled.
 func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, error) {
@@ -193,7 +186,7 @@ func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, erro
 			Currency: p.Currency, ValidityMonths: p.ValidityMonths,
 			TaxTreatment: string(p.TaxTreatment), Version: p.Version,
 		})
-		if marketID != "" && packPurchasable(p, market) {
+		if marketID != "" && catalogue.PackPurchasable(p, market) {
 			res.CheckoutAvailable = true
 		}
 	}
@@ -240,7 +233,7 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 			break
 		}
 	}
-	if offer == nil || !packPurchasable(*offer, market) {
+	if offer == nil || !catalogue.PackPurchasable(*offer, market) {
 		return CheckoutResult{}, ports.ErrNotPurchasable
 	}
 

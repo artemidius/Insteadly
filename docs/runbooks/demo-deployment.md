@@ -48,6 +48,7 @@ INSTEADLY_LOG_LEVEL=info
 INSTEADLY_SCHEDULER_ENABLED=false
 INSTEADLY_CALLS_ENABLED=false
 INSTEADLY_CALL_PACKS_MODE=disabled
+INSTEADLY_CATALOGUE_MODE=shipping
 INSTEADLY_CALL_TRANSCRIPT_ENABLED=false
 INSTEADLY_NOTIFICATIONS_ENABLED=false
 INSTEADLY_SUPPORT_ENABLED=false
@@ -207,6 +208,55 @@ Deployment checks and constraints:
   password reset, email verification, consent recording, reload/session, sign-out, account
   and privacy pages, and record the exact Apple and phone provider errors. Those live
   results are not claimed by this branch's local fixture/Playwright pass.
+
+## Stage 6D payment-test inputs (owner action; not applied by this pass)
+
+The Stage 6D branch is implemented and tested locally only; it does **not** deploy or
+run the host purchase. The live host above keeps the shipping catalogue fail-closed. To
+run the complete test-mode purchase journey, the owner deploys the artifact and applies
+these inputs from the host secret store (never commit or print values):
+
+```text
+INSTEADLY_ENVIRONMENT=development
+INSTEADLY_CALL_PACKS_MODE=test
+INSTEADLY_CATALOGUE_MODE=payment_test
+INSTEADLY_STRIPE_SECRET_KEY=<existing test-mode sk_test_ key>
+INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=<existing separate pack endpoint secret>
+INSTEADLY_HTTP_PUBLIC_URL=https://insteadly.org
+INSTEADLY_CALLS_ENABLED=false
+# Optional for the synthetic non-production test account if SMS verification is blocked:
+INSTEADLY_AUTH_TEST_PHONE_FALLBACK=false
+```
+
+Do not switch `INSTEADLY_ENVIRONMENT=production`: production refuses both the test pack
+mode and the payment-test catalogue. The separate Stripe test-mode webhook endpoint for
+`/webhooks/payments/stripe/credits` must be enabled with the event set the handler needs:
+`checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+`checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.succeeded`,
+`charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`.
+
+Deployment and browser checks (owner):
+
+- Startup summary must show `catalogue.mode=payment_test` and `call_packs.mode=test`, with
+  no secret values. Shipping config must still refuse test-mode checkout.
+- `/en/pricing` shows the visible test-mode notice, each pack has a server-generated Buy
+  target `/app/credits?pack=<offer_id>`, and `/en/markets` labels the test market instead of
+  advertising a launched market. No Product/Offer JSON-LD is present.
+- Open the public pricing page in a private browser, choose the 5-call pack, sign in with a
+  synthetic test account, and land on `/app/credits?pack=calls-5` with the pack selected.
+  Confirm the server-side phone gate is satisfied through Stage 6C's test-phone fallback
+  (or a genuinely verified test account), not a new bypass. Do not enable the fallback in
+  production.
+- Press Buy once, complete Stripe-hosted **test** Checkout with Stripe's documented test
+  card only, and confirm the return `/app/credits?checkout=success&purchase=…`.
+- After the signed webhook verify one paid purchase, one 5-credit lot, one `grant` entry,
+  the balance/expiry, the receipt link (including the `charge.succeeded` metadata path) and
+  one purchase-history row. Replay/redeliver an event to prove no double grant. Refund the
+  test purchase and verify the signed refund event revokes available credits. Cancel once
+  and confirm no lot. Report console/network errors, mobile/RTL and the phone gate.
+- Save redacted screenshots and exact command results under `docs/evidence/phase6d/` with
+  test IDs, never keys, webhook secrets or real personal data. Calls and real directory
+  data remain out of scope; Stage 6E owns the mock composition.
 
 ## Remaining owner gates (accounts and live features)
 

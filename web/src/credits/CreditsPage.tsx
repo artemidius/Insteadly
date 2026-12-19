@@ -46,12 +46,13 @@ function formatInZone(locale: string, value: string, timeZone: string): string {
 
 export function CreditsPage() {
   const { t, locale, formatDateTime } = useI18n()
-  const { navigate } = useRouter()
+  const { navigate, search } = useRouter()
   const { user, config } = useAuth()
   const phoneReady = phoneRequirementMet(user, config)
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [marketId, setMarketId] = useState('')
   const [packInfo, setPackInfo] = useState<CreditsPacksResponse | null>(null)
+  const [packsMarketId, setPacksMarketId] = useState('')
   const [packsLoading, setPacksLoading] = useState(false)
   const [packsError, setPacksError] = useState<string | null>(null)
   const [packsUnavailable, setPacksUnavailable] = useState(false)
@@ -66,6 +67,13 @@ export function CreditsPage() {
   const [focusPurchase, setFocusPurchase] = useState<CreditPurchase | null>(null)
   const [purchaseHint] = useState(() => new URLSearchParams(window.location.search).get('purchase'))
   const [checkoutState] = useState(() => new URLSearchParams(window.location.search).get('checkout'))
+  const requestedPackId = useMemo(() => new URLSearchParams(search).get('pack') ?? '', [search])
+  const requestedMarketId = useMemo(() => new URLSearchParams(search).get('market') ?? '', [search])
+  const [selectedPackId, setSelectedPackId] = useState('')
+  const [packNotice, setPackNotice] = useState('')
+  const preselectHandled = useRef<string | null>(null)
+  const focusPreselectedPack = useRef(false)
+  const selectedBuyRef = useRef<HTMLButtonElement | null>(null)
   const idempotencyKeys = useRef(new Map<string, string>())
 
   const loadCredits = useCallback(async () => {
@@ -94,7 +102,8 @@ export function CreditsPage() {
         const available = loadedMarkets.filter((market) => market.available)
         if (!cancelled) {
           setMarkets(available)
-          setMarketId(available[0]?.id ?? '')
+          const requested = available.find((market) => market.id === requestedMarketId)
+          setMarketId(requested?.id ?? available[0]?.id ?? '')
         }
         await loadCredits()
       } catch (err) {
@@ -107,7 +116,29 @@ export function CreditsPage() {
     return () => {
       cancelled = true
     }
-  }, [loadCredits])
+  }, [loadCredits, requestedMarketId])
+
+  useEffect(() => {
+    if (!packInfo || !requestedPackId || packsMarketId !== marketId) return
+    const key = `${marketId}:${requestedPackId}`
+    if (preselectHandled.current === key) return
+    preselectHandled.current = key
+    const available = packInfo.packs.some((pack) => pack.offer_id === requestedPackId)
+    if (!available) {
+      setSelectedPackId('')
+      setPackNotice(t('credits_pack_unavailable'))
+      return
+    }
+    setSelectedPackId(requestedPackId)
+    setPackNotice('')
+    focusPreselectedPack.current = true
+  }, [packInfo, requestedPackId, packsMarketId, marketId, t])
+
+  useEffect(() => {
+    if (!focusPreselectedPack.current || !selectedPackId || !selectedBuyRef.current) return
+    selectedBuyRef.current.focus()
+    focusPreselectedPack.current = false
+  }, [selectedPackId, packInfo])
 
   useEffect(() => {
     if (!marketId) return
@@ -120,6 +151,7 @@ export function CreditsPage() {
       .then((result) => {
         if (cancelled) return
         setPackInfo(result)
+        setPacksMarketId(marketId)
         setPacksUnavailable(!result.checkout_available)
       })
       .catch((err) => {
@@ -271,6 +303,11 @@ export function CreditsPage() {
             {t('credits_test_mode_banner')}
           </p>
         )}
+        {packNotice && (
+          <p role="status" className="notice">
+            {packNotice}
+          </p>
+        )}
         {!phoneReady && (
           <p role="note" className="notice">
             {t('credits_phone_required')}{' '}
@@ -358,8 +395,9 @@ export function CreditsPage() {
                 <tbody>
                   {packs.map((pack) => {
                     const disabled = !packInfo?.checkout_available || !phoneReady
+                    const selected = pack.offer_id === selectedPackId
                     return (
-                      <tr key={pack.offer_id}>
+                      <tr key={pack.offer_id} className={selected ? 'credits-pack-selected' : undefined}>
                         <td>{pack.credits}</td>
                         <td>{formatMoney(locale, pack.price_minor, pack.currency)}</td>
                         <td>
@@ -372,6 +410,7 @@ export function CreditsPage() {
                         <td>
                           <button
                             type="button"
+                            ref={selected ? selectedBuyRef : undefined}
                             onClick={() => void handleBuy(pack)}
                             disabled={disabled || buying !== null}
                             aria-describedby={disabled ? `pack-disabled-${pack.offer_id}` : undefined}
@@ -470,7 +509,11 @@ export function CreditsPage() {
                   {purchases.map((purchase) => (
                     <tr key={purchase.id}>
                       <td>
-                        {purchase.offer_id} — {formatMoney(locale, purchase.price_minor, purchase.currency)}
+                        {purchase.offer_id} — {purchase.credits} {t('credits_pack_credits')},{' '}
+                        {purchase.validity_months === 1
+                          ? t('credits_validity_month', { months: purchase.validity_months })
+                          : t('credits_validity_months', { months: purchase.validity_months })}{' '}
+                        — {formatMoney(locale, purchase.price_minor, purchase.currency)}
                       </td>
                       <td>{statusLabel(purchase.status)}</td>
                       <td>

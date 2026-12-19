@@ -222,6 +222,30 @@ func TestPackWebhookNormalizesPaidStatus(t *testing.T) {
 	}
 }
 
+func TestPackWebhookChargeSucceededCarriesReceiptMetadata(t *testing.T) {
+	adapter := newPackAdapterForTest(t, "")
+	payload := `{
+		"id": "evt_pack_charge", "object": "event", "type": "charge.succeeded",
+		"created": 1760000003,
+		"data": {"object": {
+			"id": "ch_test_charge", "object": "charge", "amount": 399, "amount_refunded": 0,
+			"paid": true, "currency": "eur", "receipt_url": "https://receipt.test/ch_test_charge",
+			"metadata": {"purchase_id": "0123456789abcdef0123456789abcdef"},
+			"payment_intent": {"id": "pi_test_charge"}
+		}}
+	}`
+	signed := signedPackEvent(t, payload)
+	event, ok, err := adapter.HandleWebhook(context.Background(), signed.Payload, signed.Header)
+	if err != nil || !ok || event.Type != "charge.succeeded" {
+		t.Fatalf("charge event = %+v ok=%v err=%v", event, ok, err)
+	}
+	if event.PurchaseID == nil || *event.PurchaseID != "0123456789abcdef0123456789abcdef" ||
+		event.PaymentIntentID != "pi_test_charge" || event.ReceiptURL != "https://receipt.test/ch_test_charge" ||
+		event.AmountTotalMinor == nil || *event.AmountTotalMinor != 399 || !event.Paid {
+		t.Errorf("charge event metadata = %+v", event)
+	}
+}
+
 func TestPackWebhookRefundAndDisputeNormalization(t *testing.T) {
 	adapter := newPackAdapterForTest(t, "")
 	refund := `{

@@ -400,6 +400,7 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       credits_market: 'Market',
       credits_market_none: 'No market is available for purchase yet.',
       credits_market_unavailable: 'Purchases are not available for this market.',
+      credits_pack_unavailable: 'The selected pack is not available in this market. Choose a pack below.',
       credits_disabled: 'Call-pack checkout is not enabled in this deployment.',
       credits_load_error: 'Credits could not be loaded.',
       credits_packs_title: 'Call packs',

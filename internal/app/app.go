@@ -16,6 +16,7 @@ import (
 	"time"
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
@@ -142,9 +143,14 @@ type App struct {
 	storageCloser io.Closer
 }
 
-// New validates nothing itself (config.Load does that) but fails when a configured
-// provider has no adapter yet: a clear "not implemented" beats a half-wired binary.
+// New relies on config.Load for most validation but still refuses the payment-test
+// catalogue boundary and fails when a configured provider has no adapter yet: a clear
+// "not implemented" beats a half-wired binary.
 func New(cfg config.Config) (*App, error) {
+	catalogueMode, err := validateCatalogueComposition(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Environment == "production" && cfg.Calls.Enabled && (!cfg.Transcript.Enabled || cfg.Transcript.Retention <= 0) {
 		return nil, fmt.Errorf("calls: production call execution requires transcript capture with a reviewed retention policy")
 	}
@@ -216,11 +222,14 @@ func New(cfg config.Config) (*App, error) {
 		return nil, fmt.Errorf("translator: %w", err)
 	}
 
-	catalogueSource, err := catalogueembedded.New()
+	catalogueSource, err := buildCatalogue(catalogueMode)
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}
-	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource)
+	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource, publicsite.Options{
+		CheckoutEnabled: cfg.CallPacks.Mode == "test",
+		PaymentTest:     catalogueMode == "payment_test",
+	})
 	if err != nil {
 		return nil, fmt.Errorf("public site: %w", err)
 	}
@@ -846,6 +855,62 @@ func parseCallProfiles(raw string) map[string]calls.Profile {
 			STTLanguage: p.STTLanguage, TTSVoice: p.TTSVoice}
 	}
 	return out
+}
+
+func normaliseCatalogueMode(mode string) string {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return "shipping"
+	}
+	return mode
+}
+
+// validateCatalogueComposition independently refuses the payment-test catalogue in
+// production and when its development test-payment preconditions are incomplete. The
+// config loader applies the same rules; this is defence in depth for hand-built configs.
+func validateCatalogueComposition(cfg config.Config) (string, error) {
+	mode := normaliseCatalogueMode(cfg.Catalogue.Mode)
+	switch mode {
+	case "shipping":
+		return mode, nil
+	case "payment_test":
+		environment := cfg.Environment
+		if environment == "" {
+			environment = "development"
+		}
+		if environment == "production" {
+			return "", fmt.Errorf("catalogue mode payment_test is refused in production")
+		}
+		if cfg.CallPacks.Mode != "test" {
+			return "", fmt.Errorf("catalogue mode payment_test requires call_packs mode test")
+		}
+		if !strings.HasPrefix(strings.TrimSpace(cfg.Payments.Stripe.SecretKey), "sk_test_") {
+			return "", fmt.Errorf("catalogue mode payment_test requires a test-mode stripe secret key")
+		}
+		if strings.TrimSpace(cfg.CallPacks.StripeCreditsWebhookSecret) == "" {
+			return "", fmt.Errorf("catalogue mode payment_test requires a pack webhook secret")
+		}
+		if strings.TrimSpace(cfg.HTTP.PublicURL) == "" {
+			return "", fmt.Errorf("catalogue mode payment_test requires http.public_url")
+		}
+		if cfg.Calls.Enabled {
+			return "", fmt.Errorf("catalogue mode payment_test is refused while calls are enabled")
+		}
+		return mode, nil
+	default:
+		return "", fmt.Errorf("unknown catalogue mode %q", mode)
+	}
+}
+
+func buildCatalogue(mode string) (ports.CatalogueSource, error) {
+	switch mode {
+	case "shipping":
+		return catalogueembedded.New()
+	case "payment_test":
+		return paymenttest.New()
+	default:
+		return nil, fmt.Errorf("unknown catalogue mode %q", mode)
+	}
 }
 
 // validatePackPriceBindings fails startup when test-mode pack checkout is enabled but

@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
+	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	idfake "github.com/artemidius/insteadly/internal/adapters/identity/fake"
 	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
@@ -21,6 +23,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/config"
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/stripe/stripe-go/v87/webhook"
 )
 
@@ -73,6 +76,11 @@ func newFakePackStripeForHTTP(t *testing.T) *httptest.Server {
 
 func newCreditsStage(t *testing.T, mutate func(*config.Config)) *creditsStage {
 	t.Helper()
+	return newCreditsStageWithCatalogue(t, mutate, nil)
+}
+
+func newCreditsStageWithCatalogue(t *testing.T, mutate func(*config.Config), source ports.CatalogueSource) *creditsStage {
+	t.Helper()
 	cfg := firebaseConfigForTest(t)
 	cfg.HTTP.PublicURL = "https://example.test"
 	cfg.CallPacks = config.CallPacks{Mode: "test", StripeCreditsWebhookSecret: "whsec_test_pack"}
@@ -81,9 +89,20 @@ func newCreditsStage(t *testing.T, mutate func(*config.Config)) *creditsStage {
 		mutate(&cfg)
 	}
 	a, provider, _, store := firebaseAppForTest(t, cfg)
-	cat, err := cataloguefixture.New()
-	if err != nil {
-		t.Fatal(err)
+	cat := source
+	if cat == nil {
+		var err error
+		switch cfg.Catalogue.Mode {
+		case "payment_test":
+			cat, err = paymenttest.New()
+		case "shipping":
+			cat, err = catalogueembedded.New()
+		default:
+			cat, err = cataloguefixture.New()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	a.Catalogue = cat
 	packServer := newFakePackStripeForHTTP(t)
@@ -397,6 +416,106 @@ func TestCreditsPacksCheckoutWebhookAndOwnerViews(t *testing.T) {
 	if len(orders) != 0 {
 		t.Errorf("credit flow created %d orders", len(orders))
 	}
+}
+
+func TestCreditsPaymentTestCatalogueAndShippingRefusalRoutes(t *testing.T) {
+	h := newCreditsStage(t, func(cfg *config.Config) { cfg.Catalogue.Mode = "payment_test" })
+	cookie := signInCredits(t, h, "uid-credits-payment-test", "credits-payment-test@example.test", "+43123450001")
+	resp := creditsRequest(t, h, http.MethodGet, "/api/v1/credits/packs?market_id=at-vienna", "", cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("packs status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var packs corecredits.PacksResult
+	decodeCreditsBody(t, resp, &packs)
+	if !packs.TestMode || !packs.CheckoutAvailable || len(packs.Packs) != 3 {
+		t.Fatalf("payment-test packs = %+v", packs)
+	}
+	for _, pack := range packs.Packs {
+		if pack.TaxTreatment != string(domain.TaxTreatmentInclusive) {
+			t.Errorf("payment-test offer %s tax treatment = %q", pack.OfferID, pack.TaxTreatment)
+		}
+	}
+	body := `{"offer_id":"calls-5","market_id":"at-vienna","idempotency_key":"payment-test-route-1"}`
+	resp = creditsRequest(t, h, http.MethodPost, "/api/v1/credits/checkout", body, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("checkout status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var checkout creditsCheckoutResponse
+	decodeCreditsBody(t, resp, &checkout)
+	user, err := h.store.GetUserByEmail(context.Background(), "credits-payment-test@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	purchase, err := h.credits.Purchase(context.Background(), user.ID, domain.PurchaseID(checkout.PurchaseID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paidPayload := packEventPayload("evt_payment_test_paid", "checkout.session.completed", purchase, purchase.StripeCheckoutSessionID, 0)
+	resp = postSignedPackEvent(t, h, paidPayload, "whsec_test_pack")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("paid webhook status = %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	paid, err := h.credits.Purchase(context.Background(), user.ID, purchase.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paid.Status != domain.PurchasePaid || paid.StripeReceiptURL == "" {
+		t.Fatalf("paid purchase = %+v", paid)
+	}
+	chargePayload := fmt.Sprintf(`{
+		"id": "evt_payment_test_charge", "object": "event", "type": "charge.succeeded",
+		"created": %d,
+		"data": {"object": {
+			"id": "ch_payment_test", "object": "charge", "amount": %d, "amount_refunded": 0,
+			"paid": true, "currency": "eur", "receipt_url": "https://receipt.charge.test/%s",
+			"metadata": {"purchase_id": %q},
+			"payment_intent": {"id": %q}
+		}}
+	}`, purchase.CreatedAt.Unix(), purchase.PriceMinor, purchase.ID, purchase.ID, paid.StripePaymentIntentID)
+	resp = postSignedPackEvent(t, h, chargePayload, "whsec_test_pack")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("charge webhook status = %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	withReceipt, err := h.credits.Purchase(context.Background(), user.ID, purchase.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withReceipt.StripeReceiptURL != "https://receipt.charge.test/"+string(purchase.ID) {
+		t.Errorf("receipt after charge event = %q", withReceipt.StripeReceiptURL)
+	}
+	balance, err := h.credits.Balance(context.Background(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance.Available != purchase.Credits || len(balance.Lots) != 1 {
+		t.Fatalf("charge event granted again: %+v", balance)
+	}
+	resp = creditsRequest(t, h, http.MethodGet, "/api/v1/credits/purchases", "", cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("purchases status = %d", resp.StatusCode)
+	}
+	var purchases []creditPurchaseView
+	decodeCreditsBody(t, resp, &purchases)
+	if len(purchases) != 1 || purchases[0].Status != "paid" || purchases[0].ReceiptURL == "" ||
+		purchases[0].Credits != 5 || purchases[0].ValidityMonths != 1 {
+		t.Fatalf("owner purchase history = %+v", purchases)
+	}
+
+	shipping := newCreditsStage(t, func(cfg *config.Config) { cfg.Catalogue.Mode = "shipping" })
+	shippingCookie := signInCredits(t, shipping, "uid-credits-shipping", "credits-shipping@example.test", "+43123450002")
+	resp = creditsRequest(t, shipping, http.MethodGet, "/api/v1/credits/packs?market_id=at-vienna", "", shippingCookie)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("shipping packs status = %d, want 404", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+	resp = creditsRequest(t, shipping, http.MethodPost, "/api/v1/credits/checkout",
+		`{"offer_id":"calls-5","market_id":"at-vienna","idempotency_key":"shipping-refused"}`, shippingCookie)
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("shipping checkout status = %d, want 409", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
 }
 
 func TestCreditsWebhookRouteOnlyInTestMode(t *testing.T) {

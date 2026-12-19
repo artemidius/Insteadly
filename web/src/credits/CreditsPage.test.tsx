@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthProvider } from '../auth/AuthProvider'
@@ -70,29 +70,40 @@ const purchase = {
   updated_at: '2026-12-19T09:05:00Z',
 }
 
-function installFetch(options: { packsStatus?: number; packsErrorCode?: string; purchaseStatus?: string } = {}) {
+function installFetch(
+  options: {
+    packsStatus?: number
+    packsErrorCode?: string
+    purchaseStatus?: string
+    packs?: (typeof serverPack)[]
+    markets?: { id: string; city: string; available: boolean }[]
+    phoneVerified?: boolean
+    testPhoneFallback?: boolean
+  } = {},
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url.endsWith('/api/v1/public/client-config')) {
       return json({
         locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
         default_locale: 'en',
-        auth: { mode: 'firebase', available: true, methods: ['password'], firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
+        auth: { mode: 'firebase', available: true, methods: ['password'], test_phone_fallback: options.testPhoneFallback ?? false, firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
         legal: { ready: false, required: [] },
         analytics: { provider: 'off', measurement_id: '' },
       })
     }
     if (url.endsWith('/api/v1/auth/me')) {
-      return json({ user: { id: 'user1', email: 'user@example.test', email_verified: true, phone_verified: true, created_at: '2026-12-18T09:00:00Z' } })
+      return json({ user: { id: 'user1', email: 'user@example.test', email_verified: true, phone_verified: options.phoneVerified ?? true, phone_number: options.phoneVerified === false ? '+43123456789' : '+43123456789', created_at: '2026-12-18T09:00:00Z' } })
     }
     if (url.endsWith('/api/v1/public/markets')) {
-      return json({ markets: [{ id: 'at-vienna', country_code: 'AT', city: 'Vienna', city_slug: 'vienna', timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de', 'en'], available: true }] })
+      const markets = options.markets ?? [{ id: 'at-vienna', city: 'Vienna', available: true }]
+      return json({ markets: markets.map((market) => ({ id: market.id, country_code: 'AT', city: market.city, city_slug: market.id, timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de'], available: market.available })) })
     }
     if (url.includes('/api/v1/credits/packs')) {
       if (options.packsStatus) {
         return json({ error: { code: options.packsErrorCode ?? 'payments_unavailable', message: 'unavailable' } }, options.packsStatus)
       }
-      return json({ packs: [serverPack], test_mode: true, checkout_available: true })
+      return json({ packs: options.packs ?? [serverPack], test_mode: true, checkout_available: true })
     }
     if (url.endsWith('/api/v1/credits/balance')) return json(balance)
     if (url.endsWith('/api/v1/credits/ledger')) return json(ledger)
@@ -168,6 +179,66 @@ describe('CreditsPage', () => {
     renderCredits('/app/credits?checkout=success&purchase=pur-1')
     expect(await screen.findByRole('heading', { name: label })).toBeInTheDocument()
     expect(screen.queryByText('Payment processing')).not.toBeInTheDocument()
+  })
+
+  it('preselects a valid pack from the URL, highlights and focuses its Buy control, and never auto-checks-out', async () => {
+    const packB = { ...serverPack, offer_id: 'pack-b', credits: 11, price_minor: 2222, validity_months: 3 }
+    const fetchMock = installFetch({ packs: [serverPack, packB] })
+    renderCredits('/app/credits?pack=pack-b')
+    const table = await screen.findByRole('table', { name: 'Call packs' })
+    await waitFor(() => expect(table.querySelector('tr.credits-pack-selected')).not.toBeNull())
+    const selectedRow = table.querySelector('tr.credits-pack-selected') as HTMLElement
+    expect(selectedRow).toHaveTextContent('11')
+    const buy = within(selectedRow).getByRole('button', { name: 'Buy' })
+    await waitFor(() => expect(buy).toHaveFocus())
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/credits/checkout'))).toBe(false)
+  })
+
+  it('ignores an unknown pack without breaking the page or auto-checking-out', async () => {
+    const fetchMock = installFetch()
+    renderCredits('/app/credits?pack=missing-pack')
+    expect(
+      await screen.findByText('The selected pack is not available in this market. Choose a pack below.'),
+    ).toBeInTheDocument()
+    const table = await screen.findByRole('table', { name: 'Call packs' })
+    expect(within(table).getAllByRole('button', { name: 'Buy' })).toHaveLength(1)
+    expect(table.querySelector('.credits-pack-selected')).toBeNull()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/credits/checkout'))).toBe(false)
+  })
+
+  it('honours a valid market query', async () => {
+    const markets = [
+      { id: 'at-vienna', city: 'Vienna', available: true },
+      { id: 'at-graz', city: 'Graz', available: true },
+    ]
+    installFetch({ markets })
+    renderCredits('/app/credits?market=at-graz')
+    await waitFor(() => expect(screen.getByLabelText('Market')).toHaveValue('at-graz'))
+  })
+
+  it('ignores an unknown market query', async () => {
+    const markets = [
+      { id: 'at-vienna', city: 'Vienna', available: true },
+      { id: 'at-graz', city: 'Graz', available: true },
+    ]
+    installFetch({ markets })
+    renderCredits('/app/credits?market=unknown')
+    await waitFor(() => expect(screen.getByLabelText('Market')).toHaveValue('at-vienna'))
+  })
+
+  it('keeps Buy disabled and explains the phone gate for an unverified owner', async () => {
+    installFetch({ phoneVerified: false })
+    renderCredits()
+    expect(await screen.findByText(/Verify your phone in your account before buying call credits/)).toBeInTheDocument()
+    const table = await screen.findByRole('table', { name: 'Call packs' })
+    expect(within(table).getByRole('button', { name: 'Buy' })).toBeDisabled()
+  })
+
+  it('shows pack credits and validity in purchase history', async () => {
+    installFetch()
+    renderCredits()
+    expect(await screen.findByText(/server-pack — 7 Call credits, 2 months/)).toBeInTheDocument()
+    expect(screen.getByText('View receipt')).toHaveAttribute('href', 'https://receipt.test/pur-1')
   })
 
   it('shows the disabled state when pack checkout is unavailable', async () => {

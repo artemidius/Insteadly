@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -154,6 +155,55 @@ var allowedAppPaths = map[string]bool{
 }
 
 var actionVariantPattern = regexp.MustCompile(`^(primary|secondary|quiet)$`)
+var entryParamPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// pricingEntryHref is the only allowed app path with a query. It is generated from the
+// active server catalogue; content JSON still cannot supply queries or raw URLs.
+func pricingEntryHref(offerID, marketID string) (string, bool) {
+	if !entryParamPattern.MatchString(offerID) {
+		return "", false
+	}
+	query := url.Values{}
+	query.Set("pack", offerID)
+	if marketID != "" {
+		if !entryParamPattern.MatchString(marketID) {
+			return "", false
+		}
+		query.Set("market", marketID)
+	}
+	return "/app/credits?" + query.Encode(), true
+}
+
+// allowedAppHref reports whether a rendered CTA target is an allowed app path, including
+// the generated pricing entry form.
+func allowedAppHref(href string) bool {
+	if allowedAppPaths[href] {
+		return true
+	}
+	parsed, err := url.Parse(href)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil ||
+		parsed.Path != "/app/credits" || parsed.Fragment != "" {
+		return false
+	}
+	query := parsed.Query()
+	pack := query.Get("pack")
+	if !entryParamPattern.MatchString(pack) {
+		return false
+	}
+	for key, values := range query {
+		if key != "pack" && key != "market" {
+			return false
+		}
+		if len(values) != 1 {
+			return false
+		}
+	}
+	if market := query.Get("market"); market != "" && !entryParamPattern.MatchString(market) {
+		return false
+	}
+	return true
+}
+
 var ctaIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 var noticeVariants = map[string]bool{"info": true, "warning": true, "provisional": true}
 
@@ -166,7 +216,8 @@ var requiredMessageKeys = []string{
 	"market_unavailable", "market_none", "pack_credits", "pack_price", "pack_validity",
 	"validity_month_one", "validity_month_other", "not_found_title", "not_found_body",
 	"not_found_home", "footer_note", "market_city", "market_country", "market_availability",
-	"pricing_cta", "brand_home_label", "header_sign_in", "header_get_started",
+	"pricing_cta", "pricing_buy_cta", "pricing_test_mode_notice", "brand_home_label",
+	"header_sign_in", "header_get_started", "market_test_label",
 	"header_actions_label", "footer_product", "footer_company", "footer_legal",
 	"legal_version_label", "legal_effective_label", "legal_provisional_label",
 	"provisional_notice",

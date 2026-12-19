@@ -8,6 +8,7 @@ import (
 	"context"
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -30,27 +31,12 @@ func New() (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Test-only final tax treatment: the shipping seed stays pending_review and its
-	// market disabled, so production checkout remains unavailable.
-	for i := range snapshot.Packs {
-		snapshot.Packs[i].TaxTreatment = domain.TaxTreatmentInclusive
+	// The test-only fixture keeps its broader language list and version marker but
+	// shares the payment-test overlay so the two compositions cannot drift.
+	snapshot, err = paymenttest.Overlay(snapshot, []string{"de", "en"}, "-test-fixture")
+	if err != nil {
+		return nil, err
 	}
-	for i := range snapshot.Markets {
-		if snapshot.Markets[i].ID == "at-vienna" {
-			snapshot.Markets[i].Enabled = true
-			snapshot.Markets[i].CallLanguages = []string{"de", "en"}
-			snapshot.Markets[i].Gates = domain.MarketGates{
-				DirectoryVerified:     true,
-				CallLanguagesVerified: true,
-				LegalConsentApproved:  true,
-				CallerIDReady:         true,
-				DataResidencyApproved: true,
-				PaymentTaxReady:       true,
-				ContentLocaleReviewed: true,
-			}
-		}
-	}
-	snapshot.Version = snapshot.Version + "-test-fixture"
 	return &Source{snapshot: snapshot}, nil
 }
 
