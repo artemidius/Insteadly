@@ -1,6 +1,12 @@
 # MVP Phase 3 (Stage 4) — call requests, call execution, appointments and live translated transcript
 
-**Status:** proposed for implementation review · 2026-12-19
+**Status:** revised after plan review; ready for approval · 2026-12-19
+**Revision 2:** (1) connects the credit rule to the documented "one credit per connected
+call" rule: connected consumer/far-end/agent aborts consume, while trusted
+system/operator/runner/kill-switch aborts and pre-connect/system failures release; the
+engine exposes an additive abort source. (2) adds the owner+verified-phone request-cancel
+endpoint/UI and makes `cancelled` the pre-dial owner path only. Everything else is
+unchanged.
 **Planning branch:** `feat/mvp-phase4`, based on Stage 3B merge `920f51c` and the Stage 3
 close docs commit `2edf8a7`. This planning task commits only this document.
 **Scope:** Phase 3 of the MVP brief, delivered as **two separately reviewed increments**:
@@ -79,6 +85,13 @@ Verified at plan time against the repository, not copied from older status prose
   use the legacy Order fields with fixed German strings. `sttLanguage` is fixed to
   `de-AT`; TTS uses the provider default voice. The telephony adapter generates its own
   provider call ID internally and does not expose it.
+- **Abort classification.** The engine currently persists `aborted` outcomes with a fixed
+  safe `Detail` but no actor/source: the runner maps caller/runner context cancellation to
+  `aborted` and the overall call deadline to `failed/other`, the agent can return
+  `aborted`, and the fallback maps provider `EndAborted` to `aborted`. The Stage 4 plan
+  adds an additive `AbortSource` on the engine outcome (new call-request path only) and
+  typed context causes so consumer/operator/system/runner/kill-switch causes are
+  distinguishable. Legacy nil-brief outcomes are unchanged.
 - **Existing Order flow.** The legacy `Order` state machine, `/api/v1/orders*` routes,
   cookie/off auth, legacy `ports.Payments`/Stripe order adapter, `Order.MarkPaid` and the
   legacy scheduler are live code and must keep their existing behavior.
@@ -207,12 +220,14 @@ order store:
   the runner returns. The calls scheduler uses those plus the runner's returned error to
   apply the exact credit rule (§3.4) and to create an appointment only from a validated
   tool-confirmed `booked` outcome.
-- Two additive engine capabilities are needed for the product: (a) the brief-aware
-  language/preference path and (b) in 4B an optional final-utterance transcript sink. The
-  engine's outcome gains additive, omitempty `ends_at` and `confirmation_code` fields on
-  `BookedSlot`, populated only by the call-request path from the tool-confirmed booking, so
-  the appointment never invents a time, doctor or reference. The legacy outcome shape is
-  unchanged when the brief is nil.
+- Additive engine capabilities: (a) the brief-aware language/preference path; (b) additive
+  omitempty `ends_at`/`confirmation_code` on `BookedSlot`, populated only on the
+  call-request path from the tool-confirmed booking; (c) additive `AbortSource` on the
+  outcome plus typed context causes, so the calls scheduler can classify a cancellation
+  without parsing free text; and (d) in 4B the optional final-utterance transcript sink.
+  The legacy outcome shape is unchanged when the brief is nil and no typed abort cause is
+  supplied. The engine's abort source exposure is specified in §3.4; the model can never
+  supply a trusted system/operator/kill-switch source.
 - The new runner's recorder is **nil** for call requests; audio recording remains off and
   no audio blobs are written. The legacy recorder path is untouched.
 
@@ -231,7 +246,7 @@ separate.
 | **4A-1** | Second engine composition over a `call_attempts` `ports.OrderStore` adapter; no Order rows, no legacy scheduler/API use, no engine rewrite (§2.2). | Reuses the call engine without overloading the prototype's Order aggregate; legacy behavior stays untouched. |
 | **4A-2** | Add explicit request states `confirmed`, `needs_credits`, `scheduled`, `calling`, `completed`, `cancelled`; request outcome is set only on `completed`. Specific/any_suitable candidates are snapshotted and ordered. | `scheduled` means a durable attempt + reservation exists; `needs_credits` makes the reservation rule visible and keeps no-call-without-credit fail-closed. |
 | **4A-3** | Reserve **when the next attempt is scheduled**, which may be before its allowed dial window; hold it through waiting/backoff and the call. A request that cannot reserve enters `needs_credits` and is retried. Release only for a cancelled/unused attempt or a non-chargeable result. | Matches Stage 3B's reservation-before-expiry rule (a reserved credit survives a scheduled call after lot expiry) and prevents no-call-without-a-durable-reservation. |
-| **4A-4** | Credit rule: consume only when connected and the attempt is not aborted/system-failed; release no-answer, busy, pre-connect failures, system/operational failures and aborts; consume booked/callback and connected non-system failures. Exact predicate in §3.4. | Honours "one credit per connected call" and the documented free-failure cases; consumes at finalization after the call's connected evidence is durable. |
+| **4A-4** | Credit rule: consume one credit per connected call. Release only pre-connect failures (no-answer, busy, rejected-before-answer, dial/provider failure, no usable session) and system-failed attempts (runner operational error, provider failure, `failed/error`, overall timeout, abandoned attempt). A connected abort **consumes** when the actor is consumer, far-end/practice, agent, or unknown/empty; it **releases** only for trusted system/operator/runner-shutdown/kill-switch aborts. Booked/callback consume; connected non-system failures consume. Exact predicate in §3.4. | Aligns the brief §2.1 and README PAY-4 "one credit per connected call"; a user/consumer hang-up after connection is a connected call and is not a free default. A free user-abort rule would be an owner/legal term change, not this default. |
 | **4A-5** | One active attempt per request enforced by a unique active-attempt index, request lease and the engine's scheduled→dialing fence; one outstanding reservation per request/attempt. Crash recovery never auto-retries an unfinished, possibly-connected attempt. | No duplicate calls/spend; conservative recovery after uncertainty. |
 | **4A-6** | Recheck at scheduling: server-verified phone, current reviewed call consent + authorization snapshot, market enabled/all gates, call language profile certified, directory visibility, contact limits and kill switch. | "No calls without server-confirmed phone/consent/credits/market gates"; fail closed. |
 | **4A-7** | User call windows are the card's existing preferred days/time windows; quiet hours are their complement and the practice's stated hours. A separate call-contact-preference field/UI is not added in this stage. | Uses the single preference set the card already has; no invented appointment/availability claim. Flagged for product review if appointment vs contact preferences must split later. |
@@ -239,6 +254,8 @@ separate.
 | **4A-9** | Any-suitable candidates are resolved once at scheduling under the 3A visibility rule, bounded and ordered deterministically; "available now" is never claimed. One active call per request; candidates advance sequentially after a connected non-booked failure only if credit budget remains. | Bounded multi-candidate orchestration without duplicate booking risk. |
 | **4A-10** | `callback_needed` is terminal for the request: the exact callback time is stored, no further call is made and no additional credit is reserved. A future callback would be a new confirmed request. | Avoids surprise charges and duplicates; user sees the action. Callback automation is not in this stage. |
 | **4A-11** | A provider-gated language-profile config and one extracted German pack; STT language/TTS voice come from the profile; legacy nil-brief behavior is preserved. No new provider/language. | Parameterizes the hard-coded call language without claiming new locale coverage. |
+| **4A-12** | Owner cancellation is an explicit owner+verified-phone `POST /api/v1/call-requests/{id}/cancel` endpoint and UI. `confirmed`/`needs_credits`/`scheduled` → `cancelled` with no call and any reservation released. `calling` sets a durable cancel request and cancels the active attempt with consumer cause; the attempt ends `aborted` (source consumer), the request `completed` with that outcome, and the credit follows the connected rule. `cancelled` is only this pre-dial owner path; in-flight system/operator/runner/kill-switch aborts are `completed/aborted` with their trusted source, not `cancelled`. Terminal `completed` is `409 already_completed`; repeats are idempotent. | Every `cancelled` path has an owner/actor and a route; no hidden system cancellation. No call/no charge before dial; connected consumer cancellation consumes (per 4A-4) unless approved terms later change it. |
+| **4A-13** | Expose the engine's abort actor additively: `Outcome.AbortSource` (omitempty) + typed context causes (`context.WithCancelCause`) set by the calls scheduler; the runner maps caller cause / runner close / fallback, the agent labels agent aborts. The new call-request path records sources; legacy nil-brief outcomes stay empty/unchanged. The credit predicate trusts only these server-side sources, never model text. | The existing engine only said `aborted`; the credit rule needs the actor. Additive, no new engine port; the scheduler owns the trusted causes. |
 | **4B-1** | Capture final assistant segments only after the existing playback-confirmation mark, and final practice text only from STT final events. No partials, no raw audio, no tool args/model reasoning, no internal prompt. | Transcript is what was actually said/recognised; privacy and truthfulness. |
 | **4B-2** | Transcript append is asynchronous and non-blocking to the voice loop: a bounded in-memory queue plus a writer; overflow records a text-free "incomplete" marker. Originals persist before translation. | Translation/DB must never stall turn-taking/barge-in; failures are visible, not silent. |
 | **4B-3** | Translation is a separate port with a deterministic test-only fake and a provider-gated real adapter reusing existing OpenAI/DeepSeek configuration only with explicit health-data approval; default off. Same primary language means `not_needed`; otherwise a failure degrades to original text with a machine-translation-unavailable state. | No unapproved processor; safe degradation; no live calls. |
@@ -250,7 +267,9 @@ separate.
 reserving only at dial time (we keep reservation at scheduling to honour the
 reservation-before-expiry contract); using the legacy Order scheduler for new requests;
 storing the full card in attempts; a live translator default; audio recording; replayable
-event-log cursors in this stage; and changing the engine's public ports.
+event-log cursors in this stage; changing the engine's public ports; a free connected
+consumer-abort default without an approved term change; and any hidden/system `cancelled`
+path without an actor and route.
 
 ---
 
@@ -287,6 +306,9 @@ type CallRequest struct {
     BlockedReason       string          // safe code, e.g. insufficient_credits
     ConfirmedAt         time.Time
     CompletedAt         *time.Time
+    CancelRequestedAt   *time.Time      // owner asked to cancel while calling
+    CancelledAt         *time.Time      // pre-dial owner cancellation terminal time
+    CancelledBy         string          // "owner" for the only pre-dial cancel path
     CreatedAt, UpdatedAt time.Time
     Candidates          []CallRequestCandidate
     Consents            []LegalAcceptance
@@ -294,6 +316,39 @@ type CallRequest struct {
     LeaseOwner string    `json:"-"`
     LeaseUntil *time.Time `json:"-"`
 }
+
+// AbortSource is the trusted actor/source of an engine aborted outcome. It is set by
+// the runner/agent (never by the model or client) and is additive/omitempty.
+type AbortSource string
+const (
+    AbortUnknown        AbortSource = ""            // legacy/absent; connected abort consumes
+    AbortConsumer       AbortSource = "consumer"    // owner cancel of an in-flight call
+    AbortFarEnd         AbortSource = "far_end"     // provider/other party ended the call
+    AbortAgent          AbortSource = "agent"       // agent labelled the conversation aborted
+    AbortSystem         AbortSource = "system"      // runner/system default; release
+    AbortOperator       AbortSource = "operator"    // operator command; release
+    AbortRunnerShutdown AbortSource = "runner_shutdown" // Runner.Close; release
+    AbortKillSwitch     AbortSource = "kill_switch" // durable control switch; release
+)
+
+// Additive engine outcome field; only set on the call-request path so legacy JSON is
+// unchanged when the brief is nil and no typed cause is supplied.
+type Outcome struct {
+    // existing fields ...
+    AbortSource AbortSource `json:"abort_source,omitempty"`
+}
+
+// Trusted context causes used with context.WithCancelCause by the calls scheduler.
+var (
+    ErrAbortConsumer       = errors.New("insteadly: consumer aborted call")
+    ErrAbortOperator       = errors.New("insteadly: operator aborted call")
+    ErrAbortRunnerShutdown = errors.New("insteadly: runner shutdown")
+    ErrAbortKillSwitch     = errors.New("insteadly: kill switch")
+)
+
+// AbortSourceFromCause maps a context.Cause/trusted internal cause to the actor; an
+// unrecognized cause is AbortSystem (safe default: release, not a free consumer rule).
+func AbortSourceFromCause(err error) AbortSource { /* errors.Is for the four sentinels */ }
 
 const (
     CandidateSelected = "selected"
@@ -377,16 +432,16 @@ type CallControl struct {
 | `confirmed` | `scheduled` | next attempt prepared + reservation durably committed + allowed dial time set |
 | `confirmed` | `needs_credits` | no eligible credit; no attempt is runnable and no call is made |
 | `confirmed` | `completed` | hard gate/candidate/language/consent failure (safe outcome set) |
-| `confirmed` | `cancelled` | user/system cancellation before scheduling |
+| `confirmed` | `cancelled` | owner cancel endpoint before any dialed attempt (any preparing/scheduled attempt cancelled); no call; no reservation retained |
 | `needs_credits` | `scheduled` | an eligible credit is reserved for a new attempt |
 | `needs_credits` | `completed` | hard terminal condition (no candidate/market/language/consent/spend limit) |
-| `needs_credits` | `cancelled` | cancellation |
+| `needs_credits` | `cancelled` | owner cancel endpoint; no call; no reservation |
 | `scheduled` | `calling` | the durable scheduled attempt is due and the runner starts |
 | `scheduled` | `needs_credits` | the scheduled attempt is cancelled before dial (e.g. candidate/gate invalidation) and its reservation released; a new attempt needs a reservation |
 | `scheduled` | `completed` | terminal invalidation/no remaining candidate |
-| `scheduled` | `cancelled` | cancellation |
+| `scheduled` | `cancelled` | owner cancel endpoint before the runner starts; scheduled attempt cancelled and reservation released; no call |
 | `calling` | `needs_credits` | attempt ended retryably with no active attempt; a new attempt needs a reservation |
-| `calling` | `completed` | terminal booked/callback/failed/aborted result |
+| `calling` | `completed` | terminal booked/callback/failed/aborted result, including a consumer cancel whose attempt ends aborted with source consumer |
 | `completed`, `cancelled` | — | terminal |
 
 `CallAttempt` transitions are `preparing → scheduled → dialing → ringing → in_call →
@@ -396,6 +451,16 @@ retry is a new attempt. `CallRequest.Outcome` is set only on the `completed` tra
 `needs_credits` and `scheduled` may be visible to the owner but never make a dial by
 themselves: only a `scheduled` attempt with a committed reservation and all gates is handed
 to the runner.
+
+**Cancellation actor/path rule:** `cancelled` is set only by the owner cancel endpoint
+before the runner starts (and only through the request store's pre-dial cancel
+transaction). There is no hidden "system cancellation" that sets `cancelled`. An in-flight
+owner cancel sets `cancel_requested_at`, aborts the attempt with source `consumer`, and
+ends the request `completed` with an `aborted` outcome; system/operator/runner-shutdown/
+kill-switch aborts likewise end `completed/aborted` with their trusted source and never
+`cancelled`. A pre-dial cancel sets `cancelled_at` and `cancelled_by="owner"`. A
+`completed` request cannot be cancelled (409). This gives every terminal path an actor
+and a route.
 
 `CallRequest.Locale` is set from the card at confirmation (backfilled for existing
 requests). It is the translation target snapshot for 4B; changing the account UI locale
@@ -460,6 +525,18 @@ type CallRequestSchedulerStore interface {
     // ledger rows; the caller performs the idempotent credit step around it.
     FinalizeAttempt(ctx context.Context, in domain.AttemptFinalization) (domain.CallRequest, error)
 
+    // CancelRequestPreDial atomically transitions an owner request in confirmed/
+    // needs_credits/scheduled to cancelled, cancels any preparing/scheduled attempt that
+    // has not reached dialing, and returns the reservation (if any) that the caller must release.
+    // It enforces owner scope, sets cancelled_at and cancelled_by, and is idempotent for
+    // an already-cancelled request. calling/completed are not handled here.
+    CancelRequestPreDial(ctx context.Context, userID domain.UserID, id domain.CallRequestID,
+        actor string, now time.Time) (domain.CallRequest, *domain.CreditReservationID, error)
+    // MarkCancelRequested durably marks a calling owner request with cancel_requested_at
+    // (idempotent); the scheduler/recovery cancels its active attempt with consumer cause.
+    MarkCancelRequested(ctx context.Context, userID domain.UserID, id domain.CallRequestID,
+        now time.Time) (domain.CallRequest, error)
+
     // Control is the durable dialing/kill switch. Absence means dialing disabled.
     ReadCallControl(ctx context.Context) (domain.CallControl, error)
     ListActiveAttempts(ctx context.Context) ([]domain.CallAttempt, error)
@@ -485,6 +562,19 @@ existing visibility rule and market/language gates) and the store's control meth
 `ports.CallConsentSource` supplies the current reviewed call-consent manifest; the
 existing `ports.CatalogueSource` supplies market gates. The calls service takes these as
 interfaces and a `Clock`.
+
+`calls.Service` owns the owner-cancel operation and an optional in-process map of active
+attempt cancel-cause functions (registered by the scheduler for one-runner deployments).
+For a pre-dial request it performs `CancelRequestPreDial` and releases any returned
+reservation; for a `calling` request it performs `MarkCancelRequested` and, when the
+attempt is active in this process, calls the registered cancel function with
+`domain.ErrAbortConsumer`. The scheduler also rechecks `cancel_requested_at`/status under
+its claim before producing or running a dialed attempt, and its tick/recovery reads the
+durable flag if the process was restarted. The scheduler creates each runner context with
+`context.WithCancelCause`; the kill switch, operator/system shutdown and consumer cancel
+use distinct trusted causes. The engine maps those causes to `Outcome.AbortSource` (new
+call-request path only) as described in §3.4. No caller can set an abort source through
+the API.
 
 New/changed credit integration (no ledger duplication):
 
@@ -546,6 +636,9 @@ cancelled, active `calling`, unconfirmed cards and any legacy Order are excluded
    limit pass;
 7. the durable call-control switch permits dialing. If the switch is absent/unreadable,
    fail closed.
+8. the request is not `cancelled` and has no `cancel_requested_at`; the claim rechecks the
+   request status/cancel flag under its lock immediately before creating a dialed attempt
+   or invoking the runner. A pre-dial owner cancel wins the race and no call is made.
 Failure of the hard gates (phone/consent/market/language/practice) never dials; it is
 recorded as a safe blocked/terminal reason. A transient credit/limit/switch condition does
 not dial and is retried later.
@@ -625,27 +718,64 @@ guessed state.
 - Attempt scheduling creates the attempt and reservation together in the sequence below;
   no runner call is made from a `preparing` attempt.
 
+**Owner cancellation (the only pre-dial `cancelled` actor/path):**
+
+- The operation is owner+verified-phone only (`POST /api/v1/call-requests/{id}/cancel`;
+  §3.6). It never accepts a user ID, attempt/call ID, credit reservation or abort source
+  from the client.
+- `confirmed`/`needs_credits`/`scheduled`: under the request store transaction, set the
+  request `cancelled` with `cancelled_at`/`cancelled_by="owner"`; cancel any
+  preparing/scheduled attempt before dial; return the reservation (if any) for release.
+  The scheduler rechecks status/cancel under its lock and cannot start the runner
+  afterwards. No call, no charge. If the cancel transaction commits but the credit release
+  fails, the request stays cancelled and the scheduler/recovery (or a retry) releases that
+  outstanding reservation idempotently; the no-charge contract is not weakened.
+  Already-cancelled is idempotent; `completed` is `409 already_completed`.
+- `calling`: set durable `cancel_requested_at` (idempotent), then signal the active
+  attempt's cancel-cause function with `domain.ErrAbortConsumer` if it is local. The
+  scheduler also reads the durable flag each tick and on recovery. The attempt ends
+  `aborted` with `Outcome.AbortSource=consumer`; the request ends `completed` with that
+  outcome; no appointment and no retry. The credit is consumed if the attempt had
+  connected evidence, otherwise released (the call was not connected). A repeated cancel
+  request is idempotent while the request is still `calling`.
+- `cancelled` is never set by system/operator/runner/kill-switch in-flight paths. Those
+  paths end `completed/aborted` with their trusted `AbortSource` and release per §3.4.
+  There is no hidden cancellation path in this stage.
+- A cancel request that loses the race with the scheduler is resolved by state: if the
+  request is still pre-dial, the transaction wins and no call starts; if the runner has
+  already started, the in-flight consumer-abort rule applies (and the call, if connected,
+  consumes). No double release/consume and no second attempt. If the attempt finishes
+  with a terminal outcome (e.g. booked) before the abort is applied, that outcome wins:
+  the cancel flag is ignored/cleared, the completed request cannot be cancelled, and the
+  cancel endpoint does not cancel an appointment. (Clinic appointment cancellation is
+  out of scope.)
+
 **Kill switch:** the durable `call_control` row has `dialing_enabled` and `cancel_active`
 (operator CLI, no HTTP admin). Absent/unreadable = dialing disabled. With dialing disabled
 the scheduler creates no new attempts/reservations and dials nothing; scheduled attempts
 are paused and their reservations held. With `cancel_active` true the scheduler cancels
-in-flight attempt contexts (the existing runner classifies this as aborted) and finalizes
-them with release; it also stops dialing. Turning the switch off is the emergency stop for
-new calls; process shutdown still uses the existing `App.Close`/`Runner.Close` path to
-cancel and hang up active calls. No provider credential or real number is enabled by this
-stage.
+in-flight attempt contexts with `domain.ErrAbortKillSwitch` and finalizes them as
+`completed/aborted` with source `kill_switch`, releasing the credit; it also stops
+dialing. Turning the switch off is the emergency stop for new calls; process shutdown uses
+the existing `App.Close`/`Runner.Close` path with source `runner_shutdown` (also released).
+No provider credential or real number is enabled by this stage.
 
 **Crash/recovery:**
 
 - An attempt that is finished but not finalized is finalized idempotently (appointment/
   outcome/credit), regardless of lease expiry.
 - A `preparing`/`scheduled` attempt that never dialed can be cancelled/released and the
-  request rescheduled; no call occurred.
-- An unfinished attempt in `dialing`/`ringing`/`in_call` after lease expiry is marked
-  failed/system, its reservation is released (system failure) and the request is completed
-  failed with a safe `attempt_abandoned` code. **It is never auto-retried**, because the
-  call may have connected and a second dial could duplicate it. The user creates a new
-  request if needed. This is a deliberate safety trade-off.
+  request rescheduled; no call occurred. If the request is `cancelled` by the owner, the
+  recovery finalizes the pre-dial cancellation and releases its reservation (no charge).
+- An unfinished attempt in `dialing`/`ringing`/`in_call` after lease expiry:
+  - if the request has a durable owner cancel request (`cancel_requested_at`), finalize it
+    as `completed/aborted` with source `consumer`: consume if `connected_at` exists,
+    otherwise release; never auto-retry. This preserves the connected-consumer rule even
+    though the process that would have returned the engine outcome died;
+  - otherwise mark it failed/system, release its reservation (system failure) and complete
+    the request failed with safe `attempt_abandoned`. **It is never auto-retried**, because
+    the call may have connected and a second dial could duplicate it.
+  The user creates a new request if needed. This is a deliberate safety trade-off.
 - Recovery never creates a second appointment or ledger entry; the unique constraints and
   idempotency keys are the final fences.
 
@@ -679,17 +809,50 @@ release+expire entries apply.
 **Consume / release decision:** applied exactly once at attempt finalization after the
 engine has persisted the outcome and the attempt has durable connection evidence
 (`connected_at` from the engine's first `in_call`; `runner_error` from the returned
-operational error). Let `connected = ConnectedAt != nil`:
+operational error). Let `connected = ConnectedAt != nil`. The default follows the
+documented rule — one credit per connected call; the four documented free classes are
+no-answer, busy, pre-connect-failed and system-failed attempts:
 
 | Attempt result | Credit |
 |---|---|
 | not connected (busy, no-answer, rejected pre-connect, dial/provider failure, no usable session) | **release** |
-| connected, outcome `aborted` (system/operator/user/runner abort, kill-switch cancel) | **release** |
-| connected, runner returned an operational error / engine provider failure, or outcome `failed` with fail reason `error` or an attempt-fault classification | **release** (system-failed attempt; retry may occur within caps) |
+| connected, outcome `aborted` with trusted source `system`, `operator`, `runner_shutdown` or `kill_switch` | **release** |
+| connected, outcome `aborted` with source `consumer`, `far_end`, `agent`, or empty/unknown | **consume** (a connected call; consumer/agent/far-end aborts are not a free default) |
+| connected, runner returned an operational error / engine provider failure, or outcome `failed` with fail reason `error` / timeout / attempt-fault classification | **release** (system-failed attempt; retry may occur within caps) |
 | connected, outcome `booked` or `callback_needed` | **consume** |
 | connected, outcome `failed` with a non-system conversational reason (e.g. rejected, ivr_dead_end, other) | **consume** |
 | outcome `booked` but appointment validation fails (invalid end/practice/time/confirmation shape) | **release**, no appointment, terminal failed `appointment_invalid`, no auto-retry |
-| unfinished attempt recovered after lease expiry (`dialing`/`ringing`/`in_call`) | **release** as system failure; request terminal, no auto-retry |
+| pre-dial owner cancellation (`cancelled`; no dial, no outcome) | **release**, no charge |
+| unfinished attempt recovered after lease expiry, with a durable owner cancel request | **consume if connected**, otherwise release; request `completed/aborted` source `consumer`; no auto-retry |
+| unfinished attempt recovered after lease expiry, no owner cancel request | **release** as system failure; request terminal, no auto-retry |
+
+A free consumer/user-abort rule is **not** the default and is not implementable by changing
+this predicate alone: it is an owner/legal consumer-term decision that would also require
+updating `docs/credits.md`, the consumer terms and any public "what a credit covers" copy.
+No such change is in this stage. No-answer/busy/pre-connect/system-failed remain the four
+documented free classes.
+
+**Abort source exposure (additive engine change):**
+
+- `domain.AbortSource` values and `Outcome.AbortSource` (omitempty) are in §3.1. The
+  agent's existing outcome schema does **not** include this field; the model cannot set it.
+- The calls scheduler creates each engine attempt context with `context.WithCancelCause`
+  and keeps its cancel-cause function (in the active-attempt registry). Owner cancellation
+  calls it with `domain.ErrAbortConsumer`; the kill switch with
+  `domain.ErrAbortKillSwitch`; operator/system shutdown with `domain.ErrAbortOperator`;
+  the runner's own `Close` uses its internal `runCtx` cancellation. The helpers
+  `domain.AbortSourceFromCause` / `context.Cause` map these to the source.
+- The runner's `contextAbort` (a new call-request-path behavior; legacy nil-brief runs
+  keep existing outcomes): caller-context cancellation reads `context.Cause(callerCtx)` →
+  `AbortSource` (unknown → `system`, the safe release default); runner `runCtx`
+  cancellation → `runner_shutdown`; the provider `EndAborted` fallback → `far_end`. The
+  agent sets `agent` when its dialogue returns an explicit `aborted` outcome. The overall
+  call deadline remains `failed/other` with the runner's operational error and is released
+  as a system failure; provider errors remain `failed/error`. The runner/attempt store
+  persists the source with the outcome; the predicate above reads it.
+- The new engine composition records sources only when the call brief is present. Legacy
+  nil-brief outcomes remain empty/unchanged, and no new engine port or provider dependency
+  is added. The old engine's public `Outcome` JSON gains only an omitempty field.
 
 Consume/release use the reservation idempotently (a repeated finalize cannot append a
 second consume/release). Keys are deterministic per attempt
@@ -752,12 +915,18 @@ never the raw model `Detail`, onto the product state:
     (`attempts_exhausted`, `candidates_exhausted`, `no_candidate`, `spend_limit`,
     `no_call_window`, `consent_required`, `phone_verification_required`,
     `call_language_unsupported`, `market_unavailable`, `attempt_abandoned`, etc.).
-- **aborted** → request `completed` with outcome aborted; release; terminal; no
-  appointment/retry.
+- **aborted** → request `completed` with outcome aborted and the engine's trusted
+  `AbortSource` preserved; terminal; no appointment/retry. Credit follows §3.4: a connected
+  consumer/far-end/agent/unknown abort consumes; a connected system/operator/runner-
+  shutdown/kill-switch abort releases; a pre-connect abort releases; a pre-dial owner
+  cancel is `cancelled` with no outcome/call, not this path. A consumer cancel while
+  `calling` produces this outcome with source consumer and consumes only if connected.
 
 A failure is never represented as a booking. The owner API exposes only a safe outcome
-summary (`kind`, `fail_reason`, `callback_at`, appointment link); it never exposes model
-`Detail`, captured health fields, runner/provider errors, reasoning or tool arguments.
+summary (`kind`, `fail_reason`, `callback_at`, a safe `abort_source` label for aborted
+outcomes, appointment link); it never exposes model `Detail`, captured health fields,
+runner/provider errors, reasoning or tool arguments. The abort source label is a trusted
+server value (consumer/system/operator/practice/agent/unknown), never provider text.
 `callback_needed` is terminal (decision 4A-10); a callback follow-up is a future confirmed
 request, not an automatic charge.
 
@@ -771,16 +940,18 @@ user ID is accepted. Existing Stage 3A/3B route behavior is preserved.
 
 | Method / path | Auth | Contract |
 |---|---|---|
-| `GET /api/v1/call-requests` | account + verified phone | Existing owner list, newest first; additive fields: `locale`, `status` (six values), outcome summary, `next_attempt_at`, `attempt_count`, `blocked_reason`, `completed_at`, candidate status/position, call summaries, appointment summary. No transcript text. |
-| `GET /api/v1/call-requests/{id}` | account + verified phone | Existing owner request projection plus the additive fields, `calls[]` (attempt ID, candidate/practice, number, status, safe outcome, connected, started/finished, dial practice public snapshot) and `appointment` (if any). Internal lease/finalization/credit-reservation/captured/runner fields are never returned. |
+| `GET /api/v1/call-requests` | account + verified phone | Existing owner list, newest first; additive fields: `locale`, `status` (six values), outcome summary (including safe `abort_source`), `next_attempt_at`, `attempt_count`, `blocked_reason`, `cancel_requested_at`, `cancelled_at`, `cancelled_by`, `completed_at`, candidate status/position, call summaries, appointment summary. No transcript text. |
+| `GET /api/v1/call-requests/{id}` | account + verified phone | Existing owner request projection plus the additive fields, `calls[]` (attempt ID, candidate/practice, number, status, safe outcome including `abort_source`, connected, started/finished, dial practice public snapshot), cancel fields and `appointment` (if any). Internal lease/finalization/credit-reservation/captured/runner fields are never returned. |
+| `POST /api/v1/call-requests/{id}/cancel` | account + verified phone | Body `{}` (strict, no client fields). Pre-dial `confirmed`/`needs_credits`/`scheduled` → `200` request now `cancelled` with `cancelled_at`/`cancelled_by=owner`, any scheduled attempt cancelled and its reservation released (no call, no charge). `calling` → durable `cancel_requested_at` + best-effort cancellation of the active attempt with source consumer → `202` request projection; the attempt/request finish asynchronously (`completed` + `aborted`, source consumer); repeated cancel while calling is idempotent `202`. Already `cancelled` → idempotent `200`; `completed` → `409 already_completed`; cross-user/unknown → `404`. Never creates a call/credit/appointment. |
 | `GET /api/v1/call-requests/{id}/events` | account + verified phone | SSE status. First `event: request` with the full owner request projection; subsequent `event: request` on changes; `retry: 3000`; `: ping` every 15s. No replay: every reconnect re-snapshots. Slow subscriber ends with `event: error` `{"code":"overrun"}`. Never carries transcript text. |
 | `GET /api/v1/appointments` | account + verified phone | `200` owner appointments newest first: id, request/candidate/practice IDs, practice name snapshot fields as available, doctor name, start/end, timezone, confirmation reference, source call, status, timestamps. Cross-user data excluded; no raw model text. |
-| `GET /api/v1/appointments/{id}` | account + verified phone | One owner appointment; unknown/cross-user → `404`. No HTTP create/update/cancel route. |
+| `GET /api/v1/appointments/{id}` | account + verified phone | One owner appointment; unknown/cross-user → `404`. No appointment HTTP create/update/cancel route. |
 
 New endpoints do not create Calls, Orders, credits or appointments from user input; only
-the scheduler/call outcome creates appointments. The legacy order routes and payment
-webhook contracts are unchanged. The request detail SSE is additive; the existing 3A
-read/list shapes stay valid.
+the scheduler/call outcome creates appointments. The only new user mutation is the
+request-cancel endpoint, which never creates a call/credit/appointment and follows the
+credits/ownership rules above. The legacy order routes and payment webhook contracts are
+unchanged. The request detail SSE is additive; the existing 3A read/list shapes stay valid.
 
 ### 3.7 Configuration (4A)
 
@@ -825,11 +996,19 @@ Use the existing first-party router/i18n/analytics conventions. Routes remain un
 
 - request status including `needs_credits` with a clear action link to `/app/credits`,
   `scheduled` with next call time, `calling`, `completed` with outcome, `cancelled`;
+  show `cancel_requested_at`/“Cancelling…” while a calling request is being aborted;
+- explicit Cancel action on the request detail for `confirmed`/`needs_credits`/`scheduled`/
+  `calling` (owner+verified phone), behind a confirmation dialog that states: pre-dial
+  cancellation is free and no call is made; cancelling a connected call consumes the call
+  credit because it was a connected call; a completed request cannot be cancelled. On
+  `calling` the UI shows the asynchronous aborted/consumer result via the status SSE; on
+  `completed` it refreshes and shows the completed state rather than pretending to cancel;
 - booked outcome: appointment card (practice, doctor name if confirmed, start/end in
   practice/market locale, timezone, confirmation reference or “no reference supplied”,
   source call/request links), upcoming/appointment status;
 - callback: exact callback time and explanation that no automatic callback is placed;
-- failed: safe reason label, not raw model/provider text; aborted cleanly;
+- failed: safe reason label, not raw model/provider text; aborted cleanly, with a safe
+  consumer/system/operator/practice/agent label where applicable;
 - call history attempts with statuses/outcomes and timeline; candidates with clean
   statuses; explicit “availability is confirmed by calling” wording and synthetic-data
   labelling in test fixtures;
@@ -1063,9 +1242,13 @@ version 3**. Outline:
   `call_cards.locale`), `outcome jsonb`, `next_attempt_at timestamptz`, `attempt_count
   integer NOT NULL DEFAULT 0 CHECK (>=0)`, `blocked_reason text NOT NULL DEFAULT ''`,
   `lease_owner text NOT NULL DEFAULT ''`, `lease_until timestamptz`, `completed_at
-  timestamptz`. Replace the status check with
+  timestamptz`, `cancel_requested_at timestamptz`, `cancelled_at timestamptz`,
+  `cancelled_by text NOT NULL DEFAULT ''`. Replace the status check with
   `confirmed|needs_credits|scheduled|calling|completed|cancelled`. Add a completed check
-  (completed ⇒ outcome + completed_at) and due/lease indexes.
+  (completed ⇒ outcome + completed_at) and a cancelled check (`cancelled ⇒ cancelled_at
+  and cancelled_by='owner'` in this stage; no other actor writes cancelled) and due/lease
+  indexes. `cancel_requested_at` is set only for a calling request awaiting consumer
+  abort; it is not a new status.
 - Alter `call_request_candidates`: add `position integer NOT NULL DEFAULT 1 CHECK (>=1)`,
   `attempt_count integer NOT NULL DEFAULT 0`; add a status check
   `selected|active|exhausted|booked|callback|skipped`; unique `(request_id, position)`;
@@ -1161,13 +1344,13 @@ and architecture/API docs at each merge. No feature branch touches the primary c
 
 | # | Commit | Files/areas | Review focus |
 |---|---|---|---|
-| 1 | `feat(domain,ports): add call-request scheduling, attempt and appointment contracts` | `internal/core/domain/{callrequest.go,callcard.go,order.go,ids.go}`, `internal/core/ports/{calls.go,credits.go}`; domain tests | Brief/state types, no Order rows, explicit ID mapping, additive `BookedSlot` fields, no version-3 refs. |
-| 2 | `feat(agent): parameterize call brief language and tool-confirmed booking detail` | `internal/core/agent/{agent,prompt,speak,listen,booking_tools,schema}.go`, new embedded language-pack package; no engine port changes | Legacy nil-brief prompts/outcomes unchanged; one German pack; STT/TTS profile, weekly prefs/timezone; practice/no-invention; transcript hook absent in 4A. |
-| 3 | `feat(storage): add call-attempt store and migration 0007` | `migrations/0007_call_requests_scheduling.sql`; `storage/postgres/{callattempts,calls}.go`; `storage/local/{callattempts,calls}.go`; migration/local tests | Engine `OrderStore` adapter over attempts only; reconstruction from card/candidate; captured overrides; unique active attempt/one reservation; lease/claim; exact applied set. |
-| 4 | `feat(calls): schedule confirmed requests through the existing engine and credit lifecycle` | `internal/core/calls/*`; `internal/core/credits/service.go` (additive Reserve/read); `internal/app/app.go`, storage composition; tests | Gates, windows/limits/backoff, candidate sequencing, reserve-before-call and exact consume/release, idempotent finalization, no duplicate calls, appointment from tool-confirmed booking. |
-| 5 | `feat(httpapi,web): expose scheduled requests, outcomes and appointments` | `internal/httpapi/{calls,requests,sse,appointments}.go`, router middleware; `web/src/{api.ts,types.ts,requests/*,i18n}`, tests | Auth/owner matrix, no internal fields, status SSE, appointment read, `/app` UI, noindex/no text leaks. |
-| 6 | `feat(calls): add durable dialing kill switch and operator CLI` | `call_control` store, `cmd/insteadly-calls`, composition/tests | Fail-closed switch, actor/reason, cancel-active semantics, no HTTP admin. |
-| 7 | `docs: record Stage 4A contracts and evidence` | `docs/architecture.md`, `docs/api.md`, `docs/credits.md`, `docs/directory-and-call-cards.md`, `docs/agent.md`, `README.md`, `PROGRESS.md`, stage list | Matches implemented reality; no gate closure claims. |
+| 1 | `feat(domain,ports): add call-request scheduling, attempt, cancellation and appointment contracts` | `internal/core/domain/{callrequest.go,callcard.go,order.go,ids.go}`, `internal/core/ports/{calls.go,credits.go}`; domain tests | Brief/state/cancel types, abort sources, no Order rows, explicit ID mapping, additive `BookedSlot` fields, no version-3 refs. |
+| 2 | `feat(agent): parameterize call brief language, tool-confirmed booking detail and abort source` | `internal/core/agent/{agent,prompt,speak,listen,booking_tools,schema}.go`, runner/agent abort-source handling, new embedded language-pack package; no engine port changes | Legacy nil-brief prompts/outcomes abort sources empty/unchanged; one German pack; STT/TTS profile, weekly prefs/timezone; practice/no-invention; agent/far-end labels; no model-supplied source; transcript hook absent in 4A. |
+| 3 | `feat(storage): add call-attempt store and migration 0007` | `migrations/0007_call_requests_scheduling.sql`; `storage/postgres/{callattempts,calls}.go`; `storage/local/{callattempts,calls}.go`; migration/local tests | Engine `OrderStore` adapter over attempts only; reconstruction from card/candidate; captured overrides; unique active attempt/one reservation; lease/claim; cancel fields/checks; exact applied set. |
+| 4 | `feat(calls): schedule confirmed requests through the existing engine and credit lifecycle` | `internal/core/calls/*`; `internal/core/credits/service.go` (additive Reserve/read); `internal/app/app.go`, storage composition; tests | Gates, windows/limits/backoff, candidate sequencing, reserve-before-call and exact consume/release (connected-abort source split), owner cancel pre-dial/in-flight, idempotent finalization, no duplicate calls/no double spend, appointment from tool-confirmed booking. |
+| 5 | `feat(httpapi,web): expose scheduled requests, outcomes, cancellation and appointments` | `internal/httpapi/{calls,requests,sse,appointments}.go`, router middleware; `web/src/{api.ts,types.ts,requests/*,i18n}`, tests | Auth/owner matrix, cancel endpoint/UI and `cancelled` actor path, no internal fields, status SSE, appointment read, noindex/no text leaks. |
+| 6 | `feat(calls): add durable dialing kill switch and operator CLI` | `call_control` store, `cmd/insteadly-calls`, composition/tests | Fail-closed switch, actor/reason, cancel-active with kill_switch source (release), no HTTP admin. |
+| 7 | `docs: record Stage 4A contracts and evidence` | `docs/architecture.md`, `docs/api.md`, `docs/credits.md`, `docs/directory-and-call-cards.md`, `docs/agent.md`, `README.md`, `PROGRESS.md`, stage list | Matches implemented reality; public credit copy says one credit per connected call and no free consumer-abort default; no gate closure claims. |
 
 ### 7.3 4B commits
 
@@ -1179,12 +1362,13 @@ and architecture/API docs at each merge. No feature branch touches the primary c
 | 4 | `feat(httpapi,web): stream owner transcript snapshots and live updates` | `internal/httpapi/{transcript,sse}.go`, `web/src/requests/*`, API/types/i18n; tests | Snapshot-first/reconnect/cursor semantics, auth 404/403/503, no raw data in URLs/logs, machine-translation labels, accessibility. |
 | 5 | `docs: record Stage 4B transcript/retention boundary and evidence` | docs + PROGRESS/stage list | No provider/gate closure claim; retention boundary clear; no audio. |
 
-Tests accompany the packages: 4A adds `internal/core/calls/*_test.go`,
+Tests accompany the packages: 4A adds `internal/core/calls/{scheduling,cancel,abort}_test.go`,
 `internal/adapters/storage/{local,postgres}/*call*_test.go`,
 `internal/core/credits/*_test.go` additions, `internal/app/stage4a_test.go`,
-`internal/httpapi/stage4a_test.go` and extends the test-only
-`internal/httpapi/e2e_account_fixture_test.go`, `web/src/requests/*.test.tsx` and
-`web/e2e/requests.spec.ts`; 4B adds `internal/core/transcript/*_test.go`,
+`internal/httpapi/stage4a_test.go` (including cancel/abort-source cases) and extends the
+test-only `internal/httpapi/e2e_account_fixture_test.go`,
+`web/src/requests/*.test.tsx` and `web/e2e/requests.spec.ts`; 4B adds
+`internal/core/transcript/*_test.go`,
 `internal/adapters/translator/*_test.go`, `internal/app/stage4b_test.go`,
 `internal/httpapi/stage4b_test.go`, transcript web components/tests and
 `web/e2e/transcript.spec.ts`. Existing test files are not weakened; migration exact-set
@@ -1209,7 +1393,10 @@ notification feature.
   `OrderStore` Get/Update over attempts and captured overrides; create/list unsupported;
   legacy order/legacy prompt golden tests unchanged; language-profile selection and
   fail-closed unknown language; tool-confirmed appointment fields copied; practice
-  mismatch/no-doctor-ID/end-before-start/past-time rejection.
+  mismatch/no-doctor-ID/end-before-start/agent-past-time rejection; additive
+  `AbortSource` mapping from typed context causes (consumer/operator/kill-switch/runner
+  shutdown) and fallback (far_end/agent/system default); legacy nil-brief abort outcomes
+  remain empty/unchanged; the model cannot set a trusted source.
 - **Scheduling/windows/limits:** confirmed-only selection; needs_credits/lapsed retry;
   specific/any resolution and exclusions; candidate order/positions; per-practice hours
   with multiple ranges; card days/time windows and quiet-hours complement; market/practice
@@ -1218,27 +1405,38 @@ notification feature.
   backoff classes and next-allowed; sequential candidates; stop on booked/callback;
   system-failure retry vs connected non-booked advance; specific single connected call;
   no duplicate claim/dial under concurrency; lease expiry/recovery; kill-switch dialing
-  pause and cancel-active; no dial before a durable reservation.
+  pause and cancel-active with source kill_switch; no dial before a durable reservation;
+  owner cancel pre-dial (no call/no charge, reservation released), owner cancel in-flight
+  (consumer source; connected consumes, not-connected releases), cancel/scheduler race,
+  idempotency, cancelled actor/path and no hidden `cancelled` writes.
 - **Credits:** reserve accepts only eligible request states; correct market/earliest
   expiry; one outstanding reservation; call ID link; max-spend enforcement; consume/
-  release predicate for every row of §3.4; no-answer/busy/pre-connect/system/abort
-  release; booked/callback and connected non-system failure consume; connected failure
-  release then retry; reservation before lot expiry with scheduled call after expiry;
-  release-after-expiry; one consume per attempt; idempotent replay; crash at each
-  finalization step; concurrent reserve/consume/release; no double spend; insufficient
-  credits never dials; cross-market denied; Stage 3B grant/reserve/consume/release/
-  expiry/refund behaviors and CLI remain green (fixtures set Target.MaxCreditSpend).
+  release predicate for every row of §3.4; no-answer/busy/pre-connect/system-failure
+  release; **connected consumer/far-end/agent/unknown aborts consume**; **connected
+  system/operator/runner-shutdown/kill-switch aborts release**; booked/callback and
+  connected non-system failure consume; connected failure release then retry; reservation
+  before lot expiry with scheduled call after expiry; release-after-expiry; one consume
+  per attempt; idempotent replay; crash at each finalization step (including consumer
+  cancel requested before crash); concurrent reserve/consume/release; no double spend;
+  insufficient credits never dials; cross-market denied; Stage 3B grant/reserve/consume/
+  release/expiry/refund behaviors and CLI remain green (fixtures set
+  Target.MaxCreditSpend); docs/credits and consumer-term copy match the connected-call
+  rule and no free consumer abort is introduced.
 - **Appointments:** only tool-confirmed booked; exact start/end/code/doctor; practice from
   candidate; one confirmed per request; idempotent repeat; no appointment for failed/
   aborted/callback/invalid booked; source call/request/candidate links; owner isolation.
 - **HTTP/app:** auth mode matrix, verified phone 403, owner/404, strict JSON, no-store,
   additive request fields and no internal fields, appointment GET, request status SSE
   snapshot/reconnect/overrun, no transcript fields, existing 3A/3B routes and legacy order
-  tests.
-- **Storage/app:** migration 0007 exact applied set and constraints; one active attempt/
-  one outstanding reservation; `orders` table unchanged/no rows from requests; lease
-  claims and finalization transaction; local equivalents; production composition calls
-  feature disabled/default switch absent; existing app Stage 3 tests green.
+  tests; owner cancel endpoint matrix (`200` pre-dial, `202` calling, idempotent repeats,
+  `409` completed, cross-user `404`, unverified phone `403`, no client actor/source),
+  no cancellation effect from another user, cancel UI warning/copy and no appointment
+  creation.
+- **Storage/app:** migration 0007 exact applied set and constraints (statuses, cancel
+  fields/check, one active attempt/one outstanding reservation); `orders` table
+  unchanged/no rows from requests; lease claims and finalization transaction; local
+  equivalents; production composition calls feature disabled/default switch absent;
+  existing app Stage 3 tests green; migration 0003 absent.
 
 ### 8.2 4B Go/unit/integration
 
@@ -1271,11 +1469,14 @@ notification feature.
   identity/directory/legal, fake telephony, real runner/agent with deterministic
   fake/loopback speech/dialogue, fake translator in 4B: confirmed request → scheduled →
   connected call → transcript live → booked/callback/failed/aborted mapping → appointment
-  and exact ledger transitions. Add a loopback-provider variant for the real adapter
-  contracts; no live credentials.
-- SPA: Vitest/typecheck/build for request states, outcome labels, appointment card, live
-  transcript states, reconnect, machine-translation label, pending/failed/unavailable,
-  loading/empty/error, no text in URL/storage/analytics, keyboard/axe/mobile/synthetic RTL.
+  and exact ledger transitions; owner cancel before dial (no call/no charge) and while
+  connected (consumer abort consumes) plus system/operator/kill-switch abort release.
+  Add a loopback-provider variant for the real adapter contracts; no live credentials.
+- SPA: Vitest/typecheck/build for request states, outcome labels (including safe abort
+  source), appointment card, cancel action/confirmation/warning and 409/idempotent
+  states, live transcript states, reconnect, machine-translation label, pending/failed/
+  unavailable, loading/empty/error, no text in URL/storage/analytics,
+  keyboard/axe/mobile/synthetic RTL.
 - Browser: `make web-e2e` against the embedded binary with the test-only fixture server;
   fake call scheduler/telephony/translator and scripted utterances; request→scheduled→call
   →outcome/appointment and live transcript/reconnect; console/failed-request checks; no
@@ -1350,10 +1551,13 @@ gated and approved.
 - **Duplicate calls/bookings:** request lease, unique active attempt, runner claim fence,
   one reservation per attempt, no auto-retry after an uncertain unfinished attempt, stop
   on booked/callback. Tests simulate concurrent workers/crashes.
-- **Surprise charges/callback semantics:** callback terminal (4A-10); system/abort/
-  pre-connect release; connected non-system failures consume; owner/terms approval needed
-  for final wording. The plan's predicate is the technical default; do not silently change
-  it in implementation.
+- **Surprise charges/callback/cancellation semantics:** callback terminal (4A-10); no
+  free consumer-abort default — connected consumer/far-end/agent aborts consume, and only
+  trusted system/operator/runner-shutdown/kill-switch aborts and pre-connect/system
+  failures release (4A-4/§3.4); owner cancel pre-dial is free and in-flight consumer
+  cancel consumes only after connection. Owner/legal approval is needed for the consumer
+  terms and public credit copy; changing to a free user-abort rule requires that approval
+  and is not the technical default. Do not silently change the predicate/copy.
 - **Health-data exposure:** transcript/health data in owner-only stores, no logs/URLs/
   analytics, verified phone + auth before SSE, no public routes, no audio, retention read
   filter; tests scan logs/URLs. Provider approval remains open.
@@ -1374,8 +1578,9 @@ Real-phone M0/M1 + production telephony/local caller ID; G1 legal/counsel, curre
 transcript consent and DPIA/DPA/subprocessor/retention decisions; G2 licensed/verified
 directory and enabled market gates; G3a/G3b/G3c live/partner-clinic evidence; D6
 provider/data-protection approval for dialogue and translation (and any real translator);
-Stripe dispute evidence and final tax/consumer/refund/credit-expiry/callback wording;
-production deployment/secrets/data-residency; distributed limits/abuse runbook;
+Stripe dispute evidence and final tax/consumer/refund/credit-expiry/callback wording,
+including the connected-abort/consumer-cancellation credit wording (no free user-abort
+default); production deployment/secrets/data-residency; distributed limits/abuse runbook;
 Stage 5 retention/export/deletion and support/audit. No live call, clinic, charge or
 provider approval is claimed by this stage.
 
@@ -1413,15 +1618,23 @@ provider approval is claimed by this stage.
 - Credits integrate with the existing ledger only: exactly one reservation before a call,
   no call before durable reservation, correct market/earliest-expiry/max-spend, exact
   consume/release predicate, reservation-before-expiry, one consume per connected call,
-  no double spend; finalization/recovery is idempotent.
+  no double spend; finalization/recovery is idempotent. **One credit per connected call**:
+  connected consumer/far-end/agent aborts consume; trusted connected system/operator/
+  runner-shutdown/kill-switch aborts and no-answer/busy/pre-connect/system-failed attempts
+  release; no free consumer-abort default is added to the code or public copy.
+- Owner cancellation exists and is safe: pre-dial `confirmed`/`needs_credits`/`scheduled`
+  cancel makes no call, releases any reservation and returns `cancelled` with an owner
+  actor/path; `calling` cancel sets a durable request, ends `completed/aborted` with
+  source consumer and follows the connected credit rule; `completed` is `409`; repeats
+  are idempotent; no double release/consume and no hidden `cancelled` path.
 - Booked outcomes create exactly one Appointment only from a validated tool-confirmed
   booked outcome with exact time/end/doctor string/confirmation reference and
   request/candidate/source-call links; no date/time/doctor invention; failed, aborted and
   callback outcomes never create appointments; one booked request cannot duplicate it.
-- Owner-only request/appointment APIs and UI show safe status/outcome/appointment content;
-  auth/phone/404/no-store/noindex and no sensitive-log boundaries hold; existing Stage
-  1/2/3 suites and migration sets `{1,2,4,5,6,7}` with no version 3 are green. No live
-  calls/providers are used.
+- Owner-only request/appointment APIs and UI show safe status/outcome/appointment content,
+  including the cancel action and safe abort source; auth/phone/404/no-store/noindex and
+  no sensitive-log boundaries hold; existing Stage 1/2/3 suites and migration sets
+  `{1,2,4,5,6,7}` with no version 3 are green. No live calls/providers are used.
 
 ### 10.2 4B acceptance
 
@@ -1448,9 +1661,10 @@ test line (G3a) and a supervised consenting partner-clinic call after legal clea
 (G3b) with no unannounced clinic calls; live translated transcript within the agreed
 latency; correct structured outcome and appointment verified against the practice record;
 the full dashboard journey (G3c); duplicate/cap/credit/ledger reconciliation evidence;
-legal sign-off for the real call and transcript handling; and all applicable provider/
-data-protection/market gates. Those are open and unrun; no evidence is implied by this
-plan.
+legal sign-off for the real call and transcript handling, including the consumer
+cancellation/connected-abort credit wording (no free consumer-abort default); and all
+applicable provider/data-protection/market gates. Those are open and unrun; no evidence
+is implied by this plan.
 
 ### 10.4 Requirement traceability (summary)
 
@@ -1462,9 +1676,9 @@ plan.
 | CALL-5 final utterances live, non-blocking translation | 4B capture/worker/SSE | Translator provider open |
 | CALL-6 booked only on explicit confirmation; appointment | 4A outcome/appointment | Real call/partner gate open |
 | CALL-7 no medical advice/emergency/instructions override | Existing agent policy, preserved tests | Provider/legal open |
-| CALL-8 duration/concurrency/retry bounds + stop | 4A limits/kill switch + existing caps | Production ops open |
-| PAY-3/PAY-4 credits | Stage 3B ledger + 4A integration | Terms/consumer approval open |
-| API-4/API-5/API-6 request/appointment/transcript | 4A APIs + 4B transcript | Auth/legal open |
+| CALL-8 duration/concurrency/retry bounds + stop | 4A limits/kill switch + owner cancel + existing caps | Production ops open |
+| PAY-3/PAY-4 credits | Stage 3B ledger + 4A integration + connected-abort rule | Terms/consumer approval open |
+| API-4/API-5/API-6 request/cancel/appointment/transcript | 4A APIs + 4B transcript | Auth/legal open |
 | WEB-9 live translated view | 4B `/app` UI | Translation provider open |
 | G3a/G3b/G3c | Not run | All open |
 | Retention/deletion/export | 4B boundary only | Stage 5 |
@@ -1479,7 +1693,8 @@ implementation or jobs; support/admin console/audited support access; WhatsApp/T
 mid-call questions; new markets, cities, locales or call-language packs beyond the
 extracted existing German pack; subscription/trial/coupon billing; live payments,
 telephony, LLM/translation or provider rollout; audio recording; real clinic calls;
-self-service clinic rescheduling/cancellation; inbound callbacks; clinic portal; native
+self-service clinic rescheduling/cancellation (the owner request-cancel endpoint is in
+scope; cancelling a clinic appointment is not); inbound callbacks; clinic portal; native
 apps; medical records/insurance; a rewrite of the call engine/scheduler/speech/dialogue;
 public directory pages; and internal commercial analysis. The Stage 1/2/3 public/auth/
 account/credit/directory behavior and noindex boundaries, the legacy Order flow and the
