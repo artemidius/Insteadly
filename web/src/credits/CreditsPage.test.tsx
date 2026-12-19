@@ -157,6 +157,19 @@ describe('CreditsPage', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Checkout cancelled' })).toBeInTheDocument())
   })
 
+  it.each([
+    ['refunded', 'Refunded'],
+    ['partially_refunded', 'Partially refunded'],
+    ['chargeback_open', 'Chargeback open'],
+    ['chargeback_won', 'Chargeback won'],
+    ['chargeback_lost', 'Chargeback lost'],
+  ])('shows terminal %s purchase state without payment processing', async (status, label) => {
+    installFetch({ purchaseStatus: status })
+    renderCredits('/app/credits?checkout=success&purchase=pur-1')
+    expect(await screen.findByRole('heading', { name: label })).toBeInTheDocument()
+    expect(screen.queryByText('Payment processing')).not.toBeInTheDocument()
+  })
+
   it('shows the disabled state when pack checkout is unavailable', async () => {
     installFetch({ packsStatus: 503, packsErrorCode: 'payments_unavailable' })
     renderCredits()

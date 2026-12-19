@@ -247,6 +247,13 @@ export function CreditsPage() {
   }
 
   const focusPaid = focusPurchase?.status === 'paid'
+  const focusPending = focusPurchase?.status === 'checkout_pending'
+  const focusRefund =
+    focusPurchase?.status === 'refunded' ||
+    focusPurchase?.status === 'partially_refunded' ||
+    focusPurchase?.status === 'chargeback_open' ||
+    focusPurchase?.status === 'chargeback_won' ||
+    focusPurchase?.status === 'chargeback_lost'
   const focusFailed =
     focusPurchase?.status === 'payment_failed' ||
     focusPurchase?.status === 'needs_review' ||
@@ -295,10 +302,16 @@ export function CreditsPage() {
             <p>{t('credits_success_body')}</p>
           </section>
         )}
-        {checkoutState === 'success' && focusPurchase && !focusPaid && !focusFailed && (
+        {checkoutState === 'success' && focusPending && (
           <section aria-live="polite">
             <h2>{t('credits_processing_title')}</h2>
             <p>{t('credits_processing_body')}</p>
+          </section>
+        )}
+        {focusPurchase && focusRefund && (
+          <section aria-live="polite">
+            <h2>{statusLabel(focusPurchase.status)}</h2>
+            <p>{t('credits_refund_state_body')}</p>
           </section>
         )}
         {focusPurchase && focusFailed && (

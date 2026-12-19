@@ -341,6 +341,7 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       credits_purchase_updated: 'Updated',
       credits_terms_note: 'Credit and refund terms are provisional. Final consumer and legal terms are still under review.',
       credits_pricing_link: 'Read the public pricing page',
+      credits_refund_state_body: 'This purchase is in a refund or chargeback state. The balance and purchase history below show the recorded result.',
       credits_status_checkout_pending: 'Checkout pending',
       credits_status_paid: 'Paid',
       credits_status_payment_failed: 'Payment failed',

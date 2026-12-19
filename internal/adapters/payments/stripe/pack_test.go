@@ -47,7 +47,16 @@ func newFakePackStripe(t *testing.T, sessionID string) (*httptest.Server, func()
 				"id": sessionID, "object": "checkout.session",
 				"url":            "https://checkout.stripe.test/pay/" + sessionID,
 				"payment_status": "paid", "amount_total": 399, "currency": "eur",
-				"payment_intent": map[string]any{"id": "pi_test_1"},
+				"payment_intent": "pi_test_1",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/payment_intents/pi_test_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "pi_test_1", "object": "payment_intent", "latest_charge": "ch_test_1",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/charges/ch_test_1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "ch_test_1", "object": "charge", "amount": 399,
+				"amount_refunded": 0, "receipt_url": "https://receipt.stripe.test/ch_test_1",
 			})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
@@ -262,6 +271,60 @@ func TestInspectPackPayment(t *testing.T) {
 	}
 	if inspection.SessionID != "cs_test_pack_4" || inspection.PaymentStatus != "paid" ||
 		inspection.Currency != "EUR" || inspection.AmountTotalMinor != 399 || inspection.PaymentIntentID != "pi_test_1" {
+		t.Errorf("inspection = %+v", inspection)
+	}
+}
+
+func TestInspectPackPaymentReconcilesNonExpandedRefundReceiptAndDispute(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/checkout/sessions/cs_test_reconcile":
+			if r.Method != http.MethodGet {
+				http.Error(w, `{"error":{"message":"method"}}`, http.StatusMethodNotAllowed)
+				return
+			}
+			// Non-expanded: payment_intent is an ID string, not a nested object.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "cs_test_reconcile", "object": "checkout.session",
+				"payment_status": "paid", "amount_total": 399, "currency": "eur",
+				"payment_intent": "pi_test_reconcile", "invoice": "in_test_reconcile",
+			})
+		case "/v1/payment_intents/pi_test_reconcile":
+			// Non-expanded: latest_charge is an ID string, not a nested object.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "pi_test_reconcile", "object": "payment_intent",
+				"latest_charge": "ch_test_reconcile",
+			})
+		case "/v1/charges/ch_test_reconcile":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "ch_test_reconcile", "object": "charge", "amount": 399,
+				"amount_refunded": 150, "currency": "eur",
+				"receipt_url": "https://receipt.stripe.test/ch_test_reconcile",
+			})
+		case "/v1/disputes/dp_test_reconcile":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "dp_test_reconcile", "object": "dispute", "amount": 399,
+				"currency": "eur", "status": "under_review",
+			})
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	adapter := newPackAdapterForTest(t, srv.URL)
+	inspection, err := adapter.InspectPackPayment(context.Background(), domain.Purchase{
+		ID: domain.NewPurchaseID(), StripeCheckoutSessionID: "cs_test_reconcile",
+		StripeDisputeID: "dp_test_reconcile",
+	})
+	if err != nil {
+		t.Fatalf("InspectPackPayment: %v", err)
+	}
+	if inspection.PaymentIntentID != "pi_test_reconcile" ||
+		inspection.RefundedAmountMinor != 150 ||
+		inspection.ReceiptURL != "https://receipt.stripe.test/ch_test_reconcile" ||
+		inspection.DisputeStatus != "under_review" ||
+		inspection.InvoiceID != "in_test_reconcile" {
 		t.Errorf("inspection = %+v", inspection)
 	}
 }

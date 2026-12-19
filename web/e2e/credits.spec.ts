@@ -15,6 +15,26 @@ async function seed(page: import('@playwright/test').Page) {
   await expect(page).toHaveURL(/\/app\/account/)
 }
 
+async function expectNoOverflow(page: import('@playwright/test').Page) {
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }))
+  expect(overflow.scrollWidth, JSON.stringify(overflow)).toBeLessThanOrEqual(overflow.clientWidth)
+}
+
+async function tabUntil(page: import('@playwright/test').Page, label: string) {
+  for (let i = 0; i < 100; i++) {
+    await page.keyboard.press('Tab')
+    const matches = await page.evaluate(
+      (target) => (document.activeElement as HTMLElement | null)?.textContent?.trim() === target,
+      label,
+    )
+    if (matches) return
+  }
+  throw new Error(`keyboard focus did not reach ${label}`)
+}
+
 test.afterEach(async ({ request }) => {
   await request.get(`${ACCOUNT}/__e2e/credits?mode=test`)
 })
@@ -48,6 +68,7 @@ test('test-mode purchase, balance, lot, ledger, receipt and refund', async ({ pa
   await page.goto(`/__e2e/fake-stripe/refund?purchase=${purchaseID}`)
   await expect(page).toHaveURL(/\/app\/credits\?checkout=success&purchase=/)
   await expect(page.getByText('Refunded').first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Payment processing' })).toHaveCount(0)
   const bodyText = await page.locator('body').innerText()
   expect(bodyText).not.toContain('cs_test_')
   expect(bodyText).not.toContain('pi_test_')
@@ -83,4 +104,45 @@ test('disabled checkout state is explained and grants nothing', async ({ page, r
   await page.goto('/app/credits')
   await expect(page.getByText('Call-pack checkout is not enabled in this deployment.').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Buy' })).toHaveCount(0)
+})
+
+
+test('keyboard purchase and public-pricing navigation path', async ({ page }) => {
+  await seed(page)
+  await page.goto('/app/credits')
+  await expect(page.getByRole('heading', { name: 'Call credits' })).toBeVisible()
+  await tabUntil(page, 'Buy')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/__e2e\/fake-stripe\/checkout/)
+  await tabUntil(page, 'Pay (test)')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/app\/credits\?checkout=success&purchase=/)
+  await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
+
+  await page.goto('/app/credits')
+  await tabUntil(page, 'Read the public pricing page')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/en\/pricing$/)
+  await expect(page.getByRole('heading', { name: 'Pricing' })).toBeVisible()
+})
+
+test.describe('credits mobile and synthetic RTL', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('has no horizontal overflow in LTR or synthetic RTL', async ({ page }) => {
+    await seed(page)
+    await page.goto('/app/credits')
+    await expect(page.getByRole('heading', { name: 'Call credits' })).toBeVisible()
+    await page.getByRole('button', { name: 'Buy' }).first().click()
+    await expect(page).toHaveURL(/\/__e2e\/fake-stripe\/checkout/)
+    await page.getByRole('link', { name: 'Pay (test)' }).click()
+    await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
+    await expectNoOverflow(page)
+
+    await page.evaluate(() => {
+      document.documentElement.dir = 'rtl'
+    })
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+    await expectNoOverflow(page)
+  })
 })

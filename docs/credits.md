@@ -92,7 +92,10 @@ insteadly-credits reconcile [-user <id>]
 ```
 
 `reconcile` requires test pack mode and compares local purchases with Stripe test-mode
-session state; it never mutates credits. There is no HTTP admin surface. A stronger
+state; it retrieves the Checkout Session, its PaymentIntent, latest Charge and any
+recorded Dispute individually, so real non-expanded Stripe responses populate refunded
+amount/receipt/dispute status rather than relying on expanded fixtures. It never mutates
+credits. There is no HTTP admin surface. A stronger
 audited support access design, approval workflow and admin console remain Phase 4.
 
 ## Migration and rollback
@@ -110,6 +113,74 @@ in `internal/adapters/catalogue/embedded/catalogue.json`. **This PR did not run 
 Stripe Checkout purchase, webhook delivery, refund or dispute test.** That gated operator
 run is required for the Phase 2 exit and is reported as unrun/blocked in the PR. No live
 charge, live key, subscription, coupon or card data is used.
+
+### Gated real test-mode fixture runbook (§9.6)
+
+The normal Playwright fixture always uses the in-repo fake Stripe server. A **test-only**
+env-gated mode in `internal/httpapi/e2e_account_fixture_test.go` serves the same SPA/API,
+fixture identity/legal/test catalogue and seeded-session endpoint, but constructs the real
+test-mode `PackAdapter` with env-supplied keys and **no fake BaseURL**. The selector is
+`INSTEADLY_E2E_REAL_STRIPE=1` and is read only inside that `*_test.go` process; it is not a
+production config setting (the strict production registry rejects it, and production
+composition cannot select the fixture). Normal `make web-e2e` runs fake/loopback-only.
+
+Required local secrets (never committed, echoed or logged):
+`INSTEADLY_STRIPE_SECRET_KEY=sk_test_...` and
+`INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET`. For `stripe listen` forwarding, use the signing
+secret printed by the CLI (or a test-mode webhook endpoint secret configured for the same
+fixture URL).
+
+```bash
+# Terminal 1 — start the test-only fixture with the real test-mode adapter.
+# Keys come from the local secret environment; do not print them.
+export INSTEADLY_E2E_ACCOUNT_FIXTURE=1
+export INSTEADLY_E2E_ACCOUNT_PORT=18082
+export INSTEADLY_E2E_REAL_STRIPE=1
+# INSTEADLY_STRIPE_SECRET_KEY and INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET must be set
+# in this process (sk_test_... only; the adapter rejects live/restricted-live keys).
+go test -tags webembed ./internal/httpapi \
+  -run '^TestE2EAccountFixtureServer$' -count=1 -timeout 0
+
+# Terminal 2 — forward Stripe test-mode events to the separate pack webhook.
+stripe listen --forward-to 127.0.0.1:18082/webhooks/payments/stripe/credits
+```
+
+Then seed a test-only verified session and open the credits screen:
+
+```text
+http://127.0.0.1:18082/__e2e/seed-session?email=<synthetic-email>&uid=<synthetic-uid>&phone=verified
+http://127.0.0.1:18082/app/credits
+```
+
+Choose a pack, complete the **Stripe-hosted test Checkout** in the browser with Stripe
+test-card data (Stripe handles the card; Insteadly stores no card data), return to
+`/app/credits`, and verify: the purchase is `paid`, exactly one expiring lot and one
+`grant` entry exist, the balance/ledger/expiry show the server values, and replaying the
+same event does not double-grant. The success URL alone never grants.
+
+To exercise the full-refund path, refund the purchase's recorded test PaymentIntent from
+the operator environment (find it in the test fixture purchase record/Stripe test
+Dashboard; never print the key):
+
+```bash
+stripe refunds create --payment-intent pi_test_...
+```
+
+Confirm the signed `charge.refunded` event changes the purchase to `refunded` and revokes
+unreserved available credits in the balance/ledger. The operator reconciliation report can
+be run in a clean environment without the fixture selector:
+
+```bash
+env -u INSTEADLY_E2E_REAL_STRIPE \
+  INSTEADLY_CALL_PACKS_MODE=test \
+  INSTEADLY_STRIPE_SECRET_KEY=sk_test_... \
+  INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=whsec_... \
+  INSTEADLY_HTTP_PUBLIC_URL=http://127.0.0.1:18082 \
+  go run ./cmd/insteadly-credits reconcile
+```
+
+This PR does **not** run the real purchase/refund; the owner runs the gated evidence after
+review. No real Stripe object, charge or card data is created by normal tests.
 
 Open gates that remain open: G4 Stripe test-mode purchase/refund evidence; tax/consumer/
 refund/credit-expiry terms; legal review; production auth/legal identity; G1 call consent;

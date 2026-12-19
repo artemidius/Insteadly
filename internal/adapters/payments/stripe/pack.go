@@ -263,12 +263,40 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 		AmountTotalMinor: session.AmountTotal,
 		Currency:         strings.ToUpper(string(session.Currency)),
 	}
-	if session.PaymentIntent != nil {
-		out.PaymentIntentID = session.PaymentIntent.ID
-		if session.PaymentIntent.LatestCharge != nil {
-			out.ReceiptURL = session.PaymentIntent.LatestCharge.ReceiptURL
-			out.RefundedAmountMinor = session.PaymentIntent.LatestCharge.AmountRefunded
+	paymentIntentID := strings.TrimSpace(purchase.StripePaymentIntentID)
+	if session.PaymentIntent != nil && strings.TrimSpace(session.PaymentIntent.ID) != "" {
+		paymentIntentID = session.PaymentIntent.ID
+	}
+	if paymentIntentID != "" {
+		// Real API responses return payment_intent (and latest_charge) as IDs unless they
+		// were explicitly expanded, so reconcile by retrieving each object explicitly.
+		paymentIntent, err := a.client.V1PaymentIntents.Retrieve(ctx, paymentIntentID, nil)
+		if err != nil {
+			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve payment intent: %w", err)
 		}
+		out.PaymentIntentID = paymentIntent.ID
+		chargeID := ""
+		if paymentIntent.LatestCharge != nil {
+			chargeID = strings.TrimSpace(paymentIntent.LatestCharge.ID)
+		}
+		if chargeID == "" && session.PaymentIntent != nil && session.PaymentIntent.LatestCharge != nil {
+			chargeID = strings.TrimSpace(session.PaymentIntent.LatestCharge.ID)
+		}
+		if chargeID != "" {
+			charge, err := a.client.V1Charges.Retrieve(ctx, chargeID, nil)
+			if err != nil {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve charge: %w", err)
+			}
+			out.ReceiptURL = charge.ReceiptURL
+			out.RefundedAmountMinor = charge.AmountRefunded
+		}
+	}
+	if strings.TrimSpace(purchase.StripeDisputeID) != "" {
+		dispute, err := a.client.V1Disputes.Retrieve(ctx, purchase.StripeDisputeID, nil)
+		if err != nil {
+			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve dispute: %w", err)
+		}
+		out.DisputeStatus = string(dispute.Status)
 	}
 	if session.Invoice != nil {
 		out.InvoiceID = session.Invoice.ID
