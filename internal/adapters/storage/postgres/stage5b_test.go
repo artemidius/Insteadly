@@ -11,6 +11,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/support"
 )
 
 const pgStage5BPolicy = `{
@@ -47,6 +48,18 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	admin, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "pg-privacy-admin", Email: "pg-privacy-admin@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertSupportOperator(ctx, domain.SupportOperator{
+		UserID: admin.ID, Role: domain.SupportRolePrivacyAdmin, Status: domain.SupportStatusActive,
+		CreatedAt: now, CreatedBy: "synthetic-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	enqueue := func(u domain.User, dedupe string) {
 		t.Helper()
@@ -66,7 +79,25 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 	}, "en", old); err != nil {
 		t.Fatal(err)
 	}
-
+	if err := store.SaveNotificationPreference(ctx, domain.NotificationPreference{
+		UserID: other.ID, Locale: "en", CallOutcomesInApp: true, UpdatedAt: old,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateSession(ctx, domain.Session{
+		TokenHash: "synthetic-pg-expired-session", UserID: user.ID, ExpiresAt: old, CreatedAt: old,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConsumeIdentityToken(ctx, "synthetic-pg-expired-token", old, old.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordEmailSuppression(ctx, domain.EmailSuppression{
+		RecipientHash: "synthetic-pg-suppression", Reason: "bounce", Source: "synthetic",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Call request + attempt + transcript. A directory practice row is required by the
 	// attempt FK; the fixture is synthetic and local to the test container.
 	fixture, err := directoryfixture.New()
@@ -91,6 +122,17 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	practiceID := batch.Practices[0].ID
+	// Standalone card with no request: same call-health class, ages by creation.
+	standalone := domain.CallCard{
+		ID: domain.NewCallCardID(), UserID: user.ID, MarketID: "at-vienna", Locale: "en",
+		Status: domain.CallCardDraft, Revision: 1,
+		Target:      domain.CallCardTarget{Mode: domain.TargetSpecificPractice, PracticeID: &practiceID, MaxCreditSpend: 1},
+		Preferences: domain.CallCardPreferences{CallLanguage: "de"}, CreatedAt: old, UpdatedAt: old,
+	}
+	if _, err := store.CreateCallCard(ctx, standalone); err != nil {
+		t.Fatal(err)
+	}
+
 	card := domain.CallCard{
 		ID: domain.NewCallCardID(), UserID: user.ID, MarketID: "at-vienna", Locale: "en",
 		Status: domain.CallCardDraft, Revision: 1,
@@ -175,18 +217,19 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &dataprivacy.Service{
-		Store: store, Policy: policy, Notifications: store, Support: store, Auth: store,
+		Store: store, Policy: policy, Notifications: store, Support: store,
+		Authorizer: &support.Service{Store: store, Users: store}, Auth: store,
 		Identity: store, CardStore: store, CallStore: store.CallStore(), Transcript: store,
 		Now: func() time.Time { return now },
 	}
 	hold, err := svc.AddHold(ctx, dataprivacy.HoldInput{
 		UserID: string(user.ID), DataClass: domain.DataClassNotifications,
-		ReasonCode: "legal_matter", TicketRef: "ticket-1", Actor: "privacy-admin",
+		ReasonCode: "legal_matter", TicketRef: "ticket-1", Actor: string(admin.ID),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := svc.RunRetention(ctx, "privacy-admin", "synthetic postgres run")
+	result, err := svc.RunRetention(ctx, string(admin.ID), "synthetic postgres run")
 	if err != nil {
 		t.Fatalf("RunRetention: %v", err)
 	}
@@ -201,6 +244,21 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 	}
 	if result.Counts[domain.DataClassNotifications] == 0 {
 		t.Fatalf("other user's notifications were not deleted: %+v", result.Counts)
+	}
+	if result.Counts[domain.DataClassIdentitySession] == 0 {
+		t.Fatalf("expired sessions/token uses were not cleaned: %+v", result.Counts)
+	}
+	if _, err := store.GetCallCard(ctx, user.ID, standalone.ID); err == nil {
+		t.Fatal("standalone call card was not deleted")
+	}
+	if ok := func() bool {
+		_, ok, _ := store.GetNotificationPreference(ctx, other.ID)
+		return ok
+	}(); ok {
+		t.Fatal("stale notification preference was not deleted")
+	}
+	if n, _ := store.CountRetentionCandidates(ctx, domain.DataClassIdentitySession, now, now, ""); n != 0 {
+		t.Fatalf("expired sessions/token uses remain: %d", n)
 	}
 	// The held user's notifications survive, and call request references detach while
 	// purchase/credit rows stay.
@@ -230,7 +288,14 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 
 	// Account deletion after release removes the remaining health data and retains
 	// financial rows and proof.
-	if err := svc.ReleaseHold(ctx, hold.ID, "privacy-admin", "closed"); err != nil {
+	if err := svc.ReleaseHold(ctx, hold.ID, string(admin.ID), "closed"); err != nil {
+		t.Fatal(err)
+	}
+	suppressionHold, err := svc.AddHold(ctx, dataprivacy.HoldInput{
+		UserID: string(user.ID), DataClass: domain.DataClassEmailSuppressions,
+		ReasonCode: "legal_matter", TicketRef: "ticket-suppression", Actor: string(admin.ID),
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateOrGetDeletionRequest(ctx, user.ID, now); err != nil {
@@ -247,7 +312,32 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 		t.Fatalf("deletion request = %+v, %v, %v", delReq, found, err)
 	}
 	if delReq.DataState != domain.DeletionDataCompleted || delReq.DataCompletedAt == nil {
-		t.Fatalf("deletion state = %s", delReq.DataState)
+		t.Fatalf("deletion state = %s, want completed despite suppression hold", delReq.DataState)
+	}
+	if _, found, err := store.FindEmailSuppression(ctx, "synthetic-pg-suppression"); err != nil || !found {
+		t.Fatalf("email suppression deleted on account deletion: found=%v err=%v", found, err)
+	}
+	steps, err := store.ListDeletionSteps(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suppressionRetained := false
+	for _, step := range steps {
+		if step.DataClass == domain.DataClassEmailSuppressions && step.State == domain.DeletionStepRetained {
+			suppressionRetained = true
+		}
+	}
+	if !suppressionRetained {
+		t.Fatalf("no retained suppression proof: %+v", steps)
+	}
+	if _, err := store.DeleteUserClass(ctx, user.ID, domain.DataClassEmailSuppressions); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := store.DeleteUserClass(ctx, user.ID, domain.DataClassEmailSuppressions); n != 0 {
+		t.Fatalf("DeleteUserClass(suppressions) = %d, want 0", n)
+	}
+	if _, found, _ := store.FindEmailSuppression(ctx, "synthetic-pg-suppression"); !found {
+		t.Fatal("suppression deleted by store call")
 	}
 	if n, _ := store.CountUserClass(ctx, user.ID, domain.DataClassNotifications); n != 0 {
 		t.Fatalf("notifications remain: %d", n)
@@ -258,12 +348,12 @@ func TestStage5BPostgresRetentionDetachAndDeletion(t *testing.T) {
 	if n, _ := store.CountUserClass(ctx, user.ID, domain.DataClassFinancial); n < 2 {
 		t.Fatalf("financial records deleted: %d", n)
 	}
-	steps, err := store.ListDeletionSteps(ctx, user.ID)
-	if err != nil || len(steps) == 0 {
-		t.Fatalf("deletion steps = %d, %v", len(steps), err)
+	if len(steps) == 0 {
+		t.Fatal("deletion steps are empty")
 	}
 	// Other user untouched.
 	if n, _ := store.CountUserClass(ctx, other.ID, domain.DataClassNotifications); n != 0 {
 		t.Fatalf("other user notifications remain: %d", n)
 	}
+	_ = svc.ReleaseHold(ctx, suppressionHold.ID, string(admin.ID), "closed")
 }

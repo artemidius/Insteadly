@@ -211,7 +211,9 @@ retention policy; `INSTEADLY_RETENTION_*` (default off) drives scheduled cleanup
 account-deletion worker. Account deletion cancels the user's pending email, deletes
 notification/preference/outbox state and prevents further sends for the tombstoned
 account; email suppressions remain keyed hashes only and are retained on account deletion
-(subject to their own policy period/hold). Support audit is retained and append-only.
+(recorded as a retained proof step, not blocked by a per-user suppression hold), while
+scheduled retention still applies their reviewed policy period. Support audit is retained
+and append-only.
 
 `POST /api/v1/account/exports` includes the owner's notification preferences/events/in-app
 rows (no recipient address/body; the export is owner-only with fresh reauth + confirm).

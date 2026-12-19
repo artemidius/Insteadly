@@ -16,6 +16,7 @@ import (
 
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -63,6 +64,7 @@ type Service struct {
 	Cards        ports.CallCardStore
 	Runner       Runner
 	Restrictions ports.AccountRestrictionReader
+	Metrics      *metrics.Registry
 
 	Events   *StatusHub
 	Registry *ActiveRegistry
@@ -546,6 +548,15 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 	updated, err := s.Store.FinalizeAttempt(ctx, *plan)
 	if err != nil {
 		return err
+	}
+	if s.Metrics != nil {
+		if plan.RequestStatus == domain.RequestCompleted && plan.RequestOutcome != nil {
+			s.Metrics.Inc("insteadly_call_requests_completed_total",
+				map[string]string{"outcome": string(plan.RequestOutcome.Kind)})
+		}
+		if final, err := s.Store.GetAttempt(ctx, attempt.ID); err == nil {
+			s.Metrics.Inc("insteadly_call_attempts_total", map[string]string{"status": string(final.Status)})
+		}
 	}
 	s.publish(updated)
 	return nil

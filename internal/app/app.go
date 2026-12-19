@@ -166,6 +166,10 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	log := newLogger(cfg.Log)
+	var metricsRegistry *metrics.Registry
+	if cfg.Metrics.Enabled {
+		metricsRegistry = metrics.NewRegistry()
+	}
 	hub := events.NewHub(events.DefaultBuffer)
 
 	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, callFactory, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
@@ -512,18 +516,36 @@ func New(cfg config.Config) (*App, error) {
 	} else if cfg.Retention.Enabled {
 		return nil, fmt.Errorf("retention: policy file is required when enabled")
 	}
+	var privacyAuthorizer dataprivacy.PrivacyAdminAuthorizer
+	if supportService != nil {
+		privacyAuthorizer = supportService
+	} else if supportStore != nil && authStore != nil {
+		// Hold management must still require an active allowlisted privacy_admin even when
+		// the HTTP support read path is disabled.
+		privacyAuthorizer = &support.Service{Store: supportStore, Users: authStore}
+	}
 	var dataPrivacy *dataprivacy.Service
 	if privacyStore != nil && privacyPolicy.Version != "" {
 		dataPrivacy = &dataprivacy.Service{
 			Store: privacyStore, Policy: privacyPolicy, Notifications: notificationStore,
-			Calls: callsService, Support: supportStore, Auth: authStore, Identity: identityStore,
+			Calls: callsService, Support: supportStore, Authorizer: privacyAuthorizer,
+			Auth: authStore, Identity: identityStore,
 			CardStore: callCardStore, CallStore: callsService.Store, Transcript: transcriptStore,
 			Credits: creditsService, Batch: cfg.Retention.Batch, Log: log,
 		}
 	}
-	var metricsRegistry *metrics.Registry
-	if cfg.Metrics.Enabled {
-		metricsRegistry = metrics.NewRegistry()
+	if metricsRegistry != nil {
+		creditsService.Metrics = metricsRegistry
+		callsService.Metrics = metricsRegistry
+		if transcriptService != nil {
+			transcriptService.Metrics = metricsRegistry
+		}
+		if notificationsService != nil {
+			notificationsService.Metrics = metricsRegistry
+		}
+		if supportService != nil {
+			supportService.Metrics = metricsRegistry
+		}
 	}
 	return &App{
 		Config:        cfg,

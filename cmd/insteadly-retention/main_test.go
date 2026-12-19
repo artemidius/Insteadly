@@ -14,7 +14,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-func setupRetentionCLI(t *testing.T) (*local.Store, domain.User, time.Time) {
+func setupRetentionCLI(t *testing.T) (*local.Store, domain.User, domain.User, time.Time) {
 	t.Helper()
 	dir := t.TempDir()
 	policyPath := filepath.Join(t.TempDir(), "synthetic-retention-policy.json")
@@ -57,11 +57,24 @@ func setupRetentionCLI(t *testing.T) (*local.Store, domain.User, time.Time) {
 	}, ports.NotificationChannels{InApp: true}); err != nil {
 		t.Fatal(err)
 	}
-	return store, user, now
+	admin, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "cli-retention-admin", Email: "cli-retention-admin@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertSupportOperator(ctx, domain.SupportOperator{
+		UserID: admin.ID, Role: domain.SupportRolePrivacyAdmin, Status: domain.SupportStatusActive,
+		CreatedAt: now, CreatedBy: "synthetic-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return store, user, admin, now
 }
 
 func TestRetentionCLIPlanApplyHoldsAndDeletionStatus(t *testing.T) {
-	store, user, _ := setupRetentionCLI(t)
+	store, user, admin, _ := setupRetentionCLI(t)
+	actor := string(admin.ID)
 	var out, errBuf bytes.Buffer
 	if err := run([]string{"plan", "-user", string(user.ID)}, &out, &errBuf); err != nil {
 		t.Fatalf("plan: %v", err)
@@ -74,28 +87,32 @@ func TestRetentionCLIPlanApplyHoldsAndDeletionStatus(t *testing.T) {
 	}
 	out.Reset()
 	if err := run([]string{"hold", "add", "-user", string(user.ID), "-class", "notifications",
-		"-reason-code", "legal_matter", "-ticket", "ticket-1", "-actor", "op", "-reason", "synthetic"}, &out, &errBuf); err != nil {
+		"-reason-code", "legal_matter", "-ticket", "ticket-1", "-actor", "op", "-reason", "synthetic"}, &out, &errBuf); err == nil {
+		t.Fatal("self-asserted hold actor succeeded")
+	}
+	if err := run([]string{"hold", "add", "-user", string(user.ID), "-class", "notifications",
+		"-reason-code", "legal_matter", "-ticket", "ticket-1", "-actor", actor, "-reason", "synthetic"}, &out, &errBuf); err != nil {
 		t.Fatalf("hold add: %v", err)
 	}
 	holdID := strings.TrimPrefix(strings.Fields(out.String())[0], "hold=")
-	if err := run([]string{"run", "--apply", "-actor", "op", "-reason", "synthetic"}, &out, &errBuf); err != nil {
+	if err := run([]string{"run", "--apply", "-actor", actor, "-reason", "synthetic"}, &out, &errBuf); err != nil {
 		t.Fatalf("run apply: %v", err)
 	}
 	events, err := store.ListNotificationEventsForUser(context.Background(), user.ID, 10)
 	if err != nil || len(events) != 1 {
 		t.Fatalf("held notification deleted: %d, %v", len(events), err)
 	}
-	if err := run([]string{"hold", "release", "-id", holdID, "-actor", "op", "-reason", "closed"}, &out, &errBuf); err != nil {
+	if err := run([]string{"hold", "release", "-id", holdID, "-actor", actor, "-reason", "closed"}, &out, &errBuf); err != nil {
 		t.Fatalf("hold release: %v", err)
 	}
-	if err := run([]string{"run", "--apply", "-actor", "op", "-reason", "synthetic"}, &out, &errBuf); err != nil {
+	if err := run([]string{"run", "--apply", "-actor", actor, "-reason", "synthetic"}, &out, &errBuf); err != nil {
 		t.Fatalf("run apply after release: %v", err)
 	}
 	events, _ = store.ListNotificationEventsForUser(context.Background(), user.ID, 10)
 	if len(events) != 0 {
 		t.Fatalf("notifications remain after release: %d", len(events))
 	}
-	if err := run([]string{"hold", "list", "-all"}, &out, &errBuf); err != nil {
+	if err := run([]string{"hold", "list", "-all", "-actor", actor}, &out, &errBuf); err != nil {
 		t.Fatalf("hold list: %v", err)
 	}
 	if !strings.Contains(out.String(), "status=released") {
@@ -124,5 +141,67 @@ func TestRetentionCLIRequiresPolicy(t *testing.T) {
 	t.Setenv("INSTEADLY_RETENTION_POLICY_FILE", "")
 	if err := run([]string{"plan"}, &out, &errBuf); err == nil {
 		t.Fatal("plan without a policy file succeeded")
+	}
+}
+
+func TestRetentionHoldRequiresActiveAllowlistedPrivacyAdminAndNotSelf(t *testing.T) {
+	store, user, admin, now := setupRetentionCLI(t)
+	ctx := context.Background()
+	agent, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "cli-retention-agent", Email: "cli-retention-agent@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertSupportOperator(ctx, domain.SupportOperator{
+		UserID: agent.ID, Role: domain.SupportRoleSupportAgent, Status: domain.SupportStatusActive,
+		CreatedAt: now, CreatedBy: "synthetic-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	revoked, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "cli-retention-revoked", Email: "cli-retention-revoked@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tRevoked := now.Add(-time.Hour)
+	if err := store.UpsertSupportOperator(ctx, domain.SupportOperator{
+		UserID: revoked.ID, Role: domain.SupportRolePrivacyAdmin, Status: domain.SupportStatusRevoked,
+		CreatedAt: now.Add(-2 * time.Hour), CreatedBy: "synthetic-test", RevokedAt: &tRevoked, RevokedBy: "synthetic-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	base := []string{"hold", "add", "-user", string(user.ID), "-class", "notifications",
+		"-reason-code", "legal_matter", "-ticket", "ticket-1", "-reason", "synthetic"}
+	for name, actor := range map[string]string{
+		"missing":       "",
+		"unallowlisted": "not-an-operator",
+		"support":       string(agent.ID),
+		"revoked":       string(revoked.ID),
+	} {
+		args := append(append([]string{}, base...), "-actor", actor)
+		if err := run(args, &out, &errBuf); err == nil {
+			t.Fatalf("%s actor was accepted for hold add", name)
+		}
+	}
+	// Self actors are refused even when the actor is a privacy admin.
+	if err := run(append(append([]string{}, base...), "-user", string(admin.ID), "-actor", string(admin.ID)), &out, &errBuf); err == nil {
+		t.Fatal("self hold actor was accepted")
+	}
+	// A valid admin can add and list; release still requires an allowlisted admin.
+	if err := run(append(append([]string{}, base...), "-actor", string(admin.ID)), &out, &errBuf); err != nil {
+		t.Fatalf("admin hold add: %v", err)
+	}
+	holdID := strings.TrimPrefix(strings.Fields(out.String())[0], "hold=")
+	if err := run([]string{"hold", "list", "-actor", string(agent.ID)}, &out, &errBuf); err == nil {
+		t.Fatal("non-privacy-admin hold list succeeded")
+	}
+	if err := run([]string{"hold", "release", "-id", holdID, "-actor", string(agent.ID), "-reason", "closed"}, &out, &errBuf); err == nil {
+		t.Fatal("non-privacy-admin hold release succeeded")
+	}
+	if err := run([]string{"hold", "release", "-id", holdID, "-actor", string(admin.ID), "-reason", "closed"}, &out, &errBuf); err != nil {
+		t.Fatalf("admin hold release: %v", err)
 	}
 }

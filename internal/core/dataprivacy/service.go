@@ -19,6 +19,13 @@ var ErrUnavailable = errors.New("dataprivacy: unavailable")
 
 const retentionLeaseTTL = 2 * time.Minute
 
+// PrivacyAdminAuthorizer is the support allowlist gate (implemented by
+// support.Service). Hold management requires an active privacy_admin actor and never
+// trusts a self-asserted --actor.
+type PrivacyAdminAuthorizer interface {
+	AuthorizePrivacyAdmin(ctx context.Context, actorID domain.UserID) error
+}
+
 // Service owns the fail-closed retention, hold and account-deletion workflows. Every
 // destructive operation is bounded, resumable and idempotent; no period is built in.
 type Service struct {
@@ -27,6 +34,7 @@ type Service struct {
 	Notifications ports.NotificationStore
 	Calls         ports.AccountDeletionCalls
 	Support       ports.SupportStore
+	Authorizer    PrivacyAdminAuthorizer
 	Now           func() time.Time
 	Batch         int
 	Log           *slog.Logger
@@ -104,15 +112,35 @@ func (s *Service) cutoffFor(class string, now time.Time) time.Time {
 		return now.Add(-s.Policy.Retention.LegalAcceptances)
 	case domain.DataClassDataRights:
 		return now.Add(-s.Policy.Retention.DataRightsRecords)
+	case domain.DataClassIdentitySession:
+		return now
 	default:
 		return time.Time{}
 	}
 }
 
-func deleteClass(class string) bool {
+// policyDeleteClass is the scheduled retention delete set driven by the reviewed policy.
+func policyDeleteClass(class string) bool {
 	switch class {
 	case domain.DataClassTranscript, domain.DataClassCallHealth, domain.DataClassNotifications,
 		domain.DataClassEmailSuppressions, domain.DataClassLegalAcceptances, domain.DataClassDataRights:
+		return true
+	}
+	return false
+}
+
+// scheduledDeleteClass adds the operational expiry-based identity/session cleanup.
+func scheduledDeleteClass(class string) bool {
+	return policyDeleteClass(class) || class == domain.DataClassIdentitySession
+}
+
+// accountDeletionDeleteClass is the account-deletion delete set. email_suppressions are
+// deliberately retained on account deletion (keyed hashes only; scheduled retention still
+// applies their reviewed period); identity/session rows are already revoked by Stage 2.
+func accountDeletionDeleteClass(class string) bool {
+	switch class {
+	case domain.DataClassTranscript, domain.DataClassCallHealth, domain.DataClassNotifications,
+		domain.DataClassLegalAcceptances, domain.DataClassDataRights:
 		return true
 	}
 	return false
@@ -143,7 +171,7 @@ func (s *Service) Plan(ctx context.Context, userID domain.UserID) (PlanResult, e
 	result := PlanResult{PolicyVersion: s.Policy.Version, Classes: make([]ClassPlan, 0, len(domain.DataClasses))}
 	for _, class := range domain.DataClasses {
 		cp := ClassPlan{Class: class, Action: "retain", Held: held(class)}
-		if deleteClass(class) {
+		if scheduledDeleteClass(class) {
 			cp.Action = "delete"
 			count, err := s.Store.CountRetentionCandidates(ctx, class, s.cutoffFor(class, now), now, userID)
 			if err != nil {
@@ -185,7 +213,7 @@ func (s *Service) RunRetention(ctx context.Context, actor, reason string) (RunRe
 	}
 	counts := map[string]int{}
 	for _, class := range domain.DataClasses {
-		if !deleteClass(class) {
+		if !scheduledDeleteClass(class) {
 			continue
 		}
 		cutoff := s.cutoffFor(class, now)
@@ -238,9 +266,22 @@ func (s *Service) AddHold(ctx context.Context, in HoldInput) (domain.RetentionHo
 	if s == nil || s.Store == nil {
 		return domain.RetentionHold{}, ErrUnavailable
 	}
+	if s.Authorizer == nil {
+		return domain.RetentionHold{}, ErrUnavailable
+	}
+	if strings.TrimSpace(in.Actor) == "" {
+		return domain.RetentionHold{}, ports.ErrInvalidInput
+	}
+	if err := s.Authorizer.AuthorizePrivacyAdmin(ctx, domain.UserID(strings.TrimSpace(in.Actor))); err != nil {
+		return domain.RetentionHold{}, err
+	}
 	if strings.TrimSpace(in.UserID) == "" || !domain.ValidDataClass(in.DataClass) ||
-		!safeCodePattern.MatchString(in.ReasonCode) || strings.TrimSpace(in.TicketRef) == "" ||
-		strings.TrimSpace(in.Actor) == "" {
+		!safeCodePattern.MatchString(in.ReasonCode) || strings.TrimSpace(in.TicketRef) == "" {
+		return domain.RetentionHold{}, ports.ErrInvalidInput
+	}
+	// Self-held/self-approved holds are refused: the actor must differ from the target
+	// user (the wildcard "*" is not a user).
+	if in.UserID == strings.TrimSpace(in.Actor) {
 		return domain.RetentionHold{}, ports.ErrInvalidInput
 	}
 	now := s.now()
@@ -255,31 +296,58 @@ func (s *Service) AddHold(ctx context.Context, in HoldInput) (domain.RetentionHo
 	if err := s.Store.CreateRetentionHold(ctx, hold); err != nil {
 		return domain.RetentionHold{}, err
 	}
-	s.audit(ctx, "retention.hold_add", "retention_hold", hold.ID, "allowed", hold.ReasonCode, hold.Actor, nil)
+	if err := s.appendAudit(ctx, "retention.hold_add", "retention_hold", hold.ID, "allowed", hold.ReasonCode, hold.Actor, nil); err != nil {
+		return domain.RetentionHold{}, err
+	}
 	return hold, nil
 }
 
-// ListHolds lists holds (active by default).
-func (s *Service) ListHolds(ctx context.Context, includeReleased bool) ([]domain.RetentionHold, error) {
-	if s == nil || s.Store == nil {
+// ListHolds lists holds (active by default). It is privacy-admin-only.
+func (s *Service) ListHolds(ctx context.Context, actor string, includeReleased bool) ([]domain.RetentionHold, error) {
+	if s == nil || s.Store == nil || s.Authorizer == nil {
 		return nil, ErrUnavailable
+	}
+	if strings.TrimSpace(actor) == "" {
+		return nil, ports.ErrInvalidInput
+	}
+	if err := s.Authorizer.AuthorizePrivacyAdmin(ctx, domain.UserID(strings.TrimSpace(actor))); err != nil {
+		return nil, err
 	}
 	return s.Store.ListRetentionHolds(ctx, includeReleased)
 }
 
 // ReleaseHold releases a hold and writes an audit row.
 func (s *Service) ReleaseHold(ctx context.Context, id, actor, reason string) error {
-	if s == nil || s.Store == nil {
+	if s == nil || s.Store == nil || s.Authorizer == nil {
 		return ErrUnavailable
 	}
 	if strings.TrimSpace(id) == "" || strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
 		return ports.ErrInvalidInput
 	}
+	if err := s.Authorizer.AuthorizePrivacyAdmin(ctx, domain.UserID(strings.TrimSpace(actor))); err != nil {
+		return err
+	}
+	holds, err := s.Store.ListRetentionHolds(ctx, true)
+	if err != nil {
+		return err
+	}
+	var target *domain.RetentionHold
+	for i := range holds {
+		if holds[i].ID == strings.TrimSpace(id) {
+			target = &holds[i]
+			break
+		}
+	}
+	if target == nil {
+		return ports.ErrNotFound
+	}
+	if target.UserID == strings.TrimSpace(actor) {
+		return ports.ErrInvalidInput
+	}
 	if err := s.Store.ReleaseRetentionHold(ctx, id, strings.TrimSpace(actor), s.now()); err != nil {
 		return err
 	}
-	s.audit(ctx, "retention.hold_release", "retention_hold", id, "allowed", "operator_request", strings.TrimSpace(actor), nil)
-	return nil
+	return s.appendAudit(ctx, "retention.hold_release", "retention_hold", id, "allowed", "operator_request", strings.TrimSpace(actor), nil)
 }
 
 // DeletionStatus reports the safe state/steps for a user's deletion request.
@@ -376,11 +444,13 @@ func (s *Service) processDeletion(ctx context.Context, userID domain.UserID, now
 	lastError := ""
 	transcriptBlocked := false
 	for _, class := range domain.DataClasses {
-		// Retained classes never block completion and are only proof-counted.
-		if !deleteClass(class) {
+		// Retained classes never block completion and are only proof-counted. Email
+		// suppressions are retained on account deletion (keyed hashes only); identity/
+		// session rows are already revoked by Stage 2. No hold blocks retained classes.
+		if !accountDeletionDeleteClass(class) {
 			retained := 0
 			switch class {
-			case domain.DataClassFinancial:
+			case domain.DataClassFinancial, domain.DataClassIdentitySession:
 				if n, err := s.Store.CountUserClass(ctx, userID, class); err == nil {
 					retained = n
 				}
@@ -475,17 +545,21 @@ func (s *Service) processDeletion(ctx context.Context, userID domain.UserID, now
 }
 
 func (s *Service) audit(ctx context.Context, action, subjectType, subjectID, outcome, reasonCode, actor string, metadata map[string]any) {
+	if err := s.appendAudit(ctx, action, subjectType, subjectID, outcome, reasonCode, actor, metadata); err != nil {
+		s.log().Warn("dataprivacy: audit append failed", "action", action)
+	}
+}
+
+func (s *Service) appendAudit(ctx context.Context, action, subjectType, subjectID, outcome, reasonCode, actor string, metadata map[string]any) error {
 	if s == nil || s.Support == nil {
-		return
+		return nil
 	}
 	event := domain.OperatorAuditEvent{
 		ID: domain.NewOperatorAuditID(), OccurredAt: s.now(), ActorKind: "operator",
 		ActorUserID: domain.UserID(actor), Action: action, SubjectType: subjectType, SubjectID: subjectID,
 		Outcome: outcome, ReasonCode: reasonCode, Metadata: safeAuditMetadata(metadata),
 	}
-	if err := s.Support.AppendOperatorAudit(ctx, event); err != nil {
-		s.log().Warn("dataprivacy: audit append failed", "action", action)
-	}
+	return s.Support.AppendOperatorAudit(ctx, event)
 }
 
 // safeAuditMetadata keeps the append-only audit content-free: fixed count keys only.

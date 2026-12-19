@@ -14,6 +14,7 @@ import (
 
 	"github.com/artemidius/insteadly/internal/core/catalogue"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/validity"
 )
@@ -126,6 +127,7 @@ type Service struct {
 	Reconciler   ports.PackPaymentReconciler
 	Requests     ports.CallCardStore
 	Restrictions ports.AccountRestrictionReader
+	Metrics      *metrics.Registry
 	TestMode     bool
 	Now          func() time.Time
 }

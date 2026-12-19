@@ -15,6 +15,7 @@ import (
 
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -39,6 +40,7 @@ type Service struct {
 	Now          func() time.Time
 	MaxGrantTTL  time.Duration
 	Restrictions ports.AccountRestrictionStore
+	Metrics      *metrics.Registry
 	Log          *slog.Logger
 }
 
@@ -645,7 +647,14 @@ func (s *Service) appendAudit(ctx context.Context, in auditEvent) error {
 		RequestID: in.RequestID, Outcome: in.Outcome, ReasonCode: in.ReasonCode,
 		Metadata: safeMetadata(in.Metadata),
 	}
-	return s.Store.AppendOperatorAudit(ctx, event)
+	if err := s.Store.AppendOperatorAudit(ctx, event); err != nil {
+		return err
+	}
+	if s.Metrics != nil && strings.HasPrefix(event.Action, "support.") &&
+		(event.Outcome == "allowed" || event.Outcome == "denied") {
+		s.Metrics.Inc("insteadly_support_access_total", map[string]string{"result": event.Outcome})
+	}
+	return nil
 }
 
 // Allowed metadata keys are fixed, scalar/count-only and content-free. Anything else
@@ -970,6 +979,15 @@ func (s *Service) ListGrants(ctx context.Context, actorID domain.UserID) ([]doma
 		return nil, err
 	}
 	return s.Store.ListSupportGrants(ctx)
+}
+
+// AuthorizePrivacyAdmin is the shared allowlist gate used by other operator CLIs
+// (for example retention hold management). It requires an active privacy_admin row.
+func (s *Service) AuthorizePrivacyAdmin(ctx context.Context, actorID domain.UserID) error {
+	if s == nil || s.Store == nil {
+		return ErrUnavailable
+	}
+	return s.requirePrivacyAdmin(ctx, actorID)
 }
 
 func (s *Service) requirePrivacyAdmin(ctx context.Context, actorID domain.UserID) error {

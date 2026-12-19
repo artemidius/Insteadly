@@ -11,6 +11,7 @@ import (
 	emailfake "github.com/artemidius/insteadly/internal/adapters/email/fake"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/notifications"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -663,5 +664,110 @@ func TestStatusErrorClassAndBackoffBounds(t *testing.T) {
 	}
 	if class := ports.EmailErrorClass(errors.New("provider body with address")); class != "delivery_failed" {
 		t.Errorf("unclassified error leaked body: %q", class)
+	}
+}
+
+func TestMetricsEmitEventsEmailDeliveriesAndOutboxAge(t *testing.T) {
+	ctx := context.Background()
+	sender := emailfake.New()
+	h := newHarness(t, sender, 0)
+	registry := metrics.NewRegistry()
+	h.svc.Metrics = registry
+	user := h.verifiedUser("uid-metrics", "metrics@example.test")
+	h.setPreference(user.ID, true, true, true, true)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.source.addCall(domain.CallOutcomeFact{RequestID: "request-metrics", UserID: user.ID,
+		CompletedAt: h.now.Add(time.Second), Outcome: domain.NotifyOutcomeBooked})
+	h.now = h.now.Add(2 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		`insteadly_notification_events_total{kind="call_outcome"} 1`,
+		`insteadly_email_deliveries_total{kind="call_outcome",result="sent"} 1`,
+		"insteadly_email_outbox_pending 0",
+		"insteadly_email_outbox_oldest_age_seconds 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"metrics@example.test", "request-metrics", "uid-metrics"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("metrics leaked %q", forbidden)
+		}
+	}
+}
+
+func TestMetricsEmitCreditExpiryCount(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, nil, 48*time.Hour)
+	registry := metrics.NewRegistry()
+	h.svc.Metrics = registry
+	h.svc.Expiry = &fakeExpiry{}
+	h.svc.ExpiryInterval = time.Minute
+	user := h.verifiedUser("uid-metrics-credit", "metrics-credit@example.test")
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	expires := h.now.Add(24 * time.Hour)
+	h.source.expFacts = []domain.CreditExpiryFact{{
+		LedgerEntryID: "ledger-metrics", LotID: "lot-metrics", UserID: user.ID,
+		ExpiresAt: expires, Credits: 1, OccurredAt: h.now.Add(time.Second),
+	}}
+	h.now = h.now.Add(2 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		"insteadly_credit_expiry_total 1",
+		`insteadly_notification_events_total{kind="credit_expired"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
+	}
+}
+
+func TestMetricsEmitOutboxPendingAndOldestAge(t *testing.T) {
+	ctx := context.Background()
+	sender := &scriptedSender{failAll: true}
+	h := newHarness(t, sender, 0)
+	registry := metrics.NewRegistry()
+	h.svc.Metrics = registry
+	user := h.verifiedUser("uid-metrics-pending", "metrics-pending@example.test")
+	h.setPreference(user.ID, true, true, true, true)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.source.addCall(domain.CallOutcomeFact{RequestID: "request-metrics-pending", UserID: user.ID,
+		CompletedAt: h.now.Add(time.Second), Outcome: domain.NotifyOutcomeFailed})
+	h.now = h.now.Add(2 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(30 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		`insteadly_email_deliveries_total{kind="call_outcome",result="retry"} 1`,
+		"insteadly_email_outbox_pending 1",
+		"insteadly_email_outbox_oldest_age_seconds 30",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
 	}
 }

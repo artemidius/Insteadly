@@ -13,14 +13,18 @@ const (
 	DataClassDataRights        = "data_rights_records"
 	DataClassSupportAudit      = "support_audit"
 	DataClassFinancial         = "financial_records"
-	DataClassWildcard          = "*"
+	// DataClassIdentitySession is operational expiry-based cleanup (sessions and
+	// identity-token uses). It has no policy period; expired rows are removed when the
+	// reviewed retention job runs. Account deletion already revokes sessions in Stage 2.
+	DataClassIdentitySession = "identity_session"
+	DataClassWildcard        = "*"
 )
 
 // DataClasses is the fixed class order used for validation and processing.
 var DataClasses = []string{
 	DataClassTranscript, DataClassCallHealth, DataClassNotifications,
 	DataClassEmailSuppressions, DataClassLegalAcceptances, DataClassDataRights,
-	DataClassSupportAudit, DataClassFinancial,
+	DataClassSupportAudit, DataClassFinancial, DataClassIdentitySession,
 }
 
 // ValidDataClass reports whether class is a known class or the hold wildcard.

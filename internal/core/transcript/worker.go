@@ -40,6 +40,19 @@ func (s *Service) RunTranslationOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if s.Metrics != nil {
+		var oldest float64
+		for _, seg := range claimed {
+			at := seg.OccurredAt
+			if at.IsZero() {
+				at = seg.CreatedAt
+			}
+			if age := now.Sub(at).Seconds(); age > oldest {
+				oldest = age
+			}
+		}
+		s.Metrics.Set("insteadly_translation_pending_age_seconds", nil, oldest)
+	}
 	processed := 0
 	for _, seg := range claimed {
 		if err := ctx.Err(); err != nil {

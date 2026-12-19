@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -57,6 +58,7 @@ type Service struct {
 	Tick            time.Duration
 	WorkerID        string
 	Now             func() time.Time
+	Metrics         *metrics.Registry
 	Log             *slog.Logger
 
 	startMu sync.Mutex
@@ -250,7 +252,45 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if _, err := s.deliverDue(ctx, now); err != nil {
 		return err
 	}
+	s.recordOutboxMetrics(ctx, now)
 	return nil
+}
+
+// recordOutboxMetrics publishes the pending count and oldest pending age using fixed
+// state labels only. It is best-effort; failures are ignored.
+func (s *Service) recordOutboxMetrics(ctx context.Context, now time.Time) {
+	if s.Metrics == nil {
+		return
+	}
+	counts, err := s.Store.EmailOutboxCounts(ctx)
+	if err == nil {
+		pending := counts[domain.EmailPending] + counts[domain.EmailSending] + counts[domain.EmailRetry]
+		s.Metrics.Set("insteadly_email_outbox_pending", nil, float64(pending))
+	}
+	oldest, err := s.Store.EmailOutboxOldest(ctx)
+	if err == nil {
+		var maxAge float64
+		for _, state := range []domain.EmailOutboxState{domain.EmailPending, domain.EmailSending, domain.EmailRetry} {
+			at, ok := oldest[state]
+			if !ok || at.IsZero() {
+				continue
+			}
+			age := now.Sub(at).Seconds()
+			if age < 0 {
+				age = 0
+			}
+			if age > maxAge {
+				maxAge = age
+			}
+		}
+		s.Metrics.Set("insteadly_email_outbox_oldest_age_seconds", nil, maxAge)
+	}
+}
+
+func (s *Service) recordEmail(kind domain.NotificationKind, result string) {
+	if s.Metrics != nil {
+		s.Metrics.Inc("insteadly_email_deliveries_total", map[string]string{"kind": string(kind), "result": result})
+	}
 }
 
 // creditExpiryEnabled gates both credit_expired and reminder derivation. A periodic
@@ -422,7 +462,17 @@ func (s *Service) enqueue(ctx context.Context, event domain.NotificationEvent) (
 		channels.InApp = pref.CreditExpiryInApp
 		channels.Email = pref.CreditExpiryEmail && s.EmailAvailable()
 	}
-	return s.Store.EnqueueNotification(ctx, event, channels)
+	created, err := s.Store.EnqueueNotification(ctx, event, channels)
+	if err != nil {
+		return false, err
+	}
+	if created && s.Metrics != nil {
+		s.Metrics.Inc("insteadly_notification_events_total", map[string]string{"kind": string(event.Kind)})
+		if event.Kind == domain.NotificationCreditExpired {
+			s.Metrics.Inc("insteadly_credit_expiry_total", nil)
+		}
+	}
+	return created, nil
 }
 
 // EffectivePreference returns the saved row or the reviewed policy defaults.
@@ -574,29 +624,49 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	user, err := s.Auth.GetUser(ctx, item.UserID)
 	if err != nil {
 		if errors.Is(err, ports.ErrNotFound) {
-			return false, s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "account_missing", now)
+			if merr := s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "account_missing", now); merr != nil {
+				return false, merr
+			}
+			s.recordEmail(item.Kind, "suppressed")
+			return false, nil
 		}
 		return false, err
 	}
 	if user.Status != domain.UserActive || !user.EmailVerified || strings.TrimSpace(user.Email) == "" {
-		return false, s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "account_unverified", now)
+		if merr := s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "account_unverified", now); merr != nil {
+			return false, merr
+		}
+		s.recordEmail(item.Kind, "suppressed")
+		return false, nil
 	}
 	pref, err := s.effectivePreference(ctx, item.UserID)
 	if err != nil {
 		return false, err
 	}
 	if !emailPreference(pref, item.Kind) {
-		return false, s.Store.MarkEmailCancelled(ctx, item.ID, owner, now)
+		if merr := s.Store.MarkEmailCancelled(ctx, item.ID, owner, now); merr != nil {
+			return false, merr
+		}
+		s.recordEmail(item.Kind, "cancelled")
+		return false, nil
 	}
 	recipientHash := s.RecipientHash(user.Email)
 	if _, found, err := s.Store.FindEmailSuppression(ctx, recipientHash); err != nil {
 		return false, err
 	} else if found {
-		return false, s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "recipient_suppressed", now)
+		if merr := s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "recipient_suppressed", now); merr != nil {
+			return false, merr
+		}
+		s.recordEmail(item.Kind, "suppressed")
+		return false, nil
 	}
 	subject, text := messageFor(item.Kind, s.PublicOrigin)
 	if subject == "" || strings.TrimSpace(s.EmailFrom) == "" {
-		return false, s.Store.MarkEmailFailed(ctx, item.ID, owner, "template_unavailable", now)
+		if merr := s.Store.MarkEmailFailed(ctx, item.ID, owner, "template_unavailable", now); merr != nil {
+			return false, merr
+		}
+		s.recordEmail(item.Kind, "failed")
+		return false, nil
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -605,9 +675,17 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	})
 	if sendErr != nil {
 		if ports.IsPermanentEmailError(sendErr) || item.Attempts >= MaxAttempts {
-			return false, s.Store.MarkEmailFailed(ctx, item.ID, owner, ports.EmailErrorClass(sendErr), now)
+			if merr := s.Store.MarkEmailFailed(ctx, item.ID, owner, ports.EmailErrorClass(sendErr), now); merr != nil {
+				return false, merr
+			}
+			s.recordEmail(item.Kind, "failed")
+			return false, nil
 		}
-		return false, s.Store.MarkEmailRetry(ctx, item.ID, owner, ports.EmailErrorClass(sendErr), now, now.Add(Backoff(item.Attempts)))
+		if merr := s.Store.MarkEmailRetry(ctx, item.ID, owner, ports.EmailErrorClass(sendErr), now, now.Add(Backoff(item.Attempts))); merr != nil {
+			return false, merr
+		}
+		s.recordEmail(item.Kind, "retry")
+		return false, nil
 	}
 	if strings.TrimSpace(providerID) == "" {
 		providerID = "log:" + item.ID
@@ -615,6 +693,7 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	if err := s.Store.MarkEmailSent(ctx, item.ID, owner, providerID, recipientHash, now); err != nil {
 		return false, err
 	}
+	s.recordEmail(item.Kind, "sent")
 	s.log().Info("notification email sent", "kind", string(item.Kind), "state", "sent")
 	return true, nil
 }

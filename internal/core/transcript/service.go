@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -124,6 +125,7 @@ type Service struct {
 	Events     *Hub
 	Config     Config
 	Clock      func() time.Time
+	Metrics    *metrics.Registry
 	Log        *slog.Logger
 
 	initOnce     sync.Once

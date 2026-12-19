@@ -496,6 +496,19 @@ func heldForClass(holds map[string]map[string]bool, class string, userID domain.
 	return false
 }
 
+func wildcardHold(holds map[string]map[string]bool, class string) bool {
+	return holds[class][domain.DataClassWildcard] || holds[domain.DataClassWildcard][domain.DataClassWildcard]
+}
+
+func cardHasRequest(state callCardState, cardID string) bool {
+	for _, rec := range state.Requests {
+		if string(rec.Request.CardID) == cardID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) terminalRequestTime(req domain.CallRequest) time.Time {
 	if req.CompletedAt != nil {
 		return *req.CompletedAt
@@ -562,6 +575,15 @@ func (s *Store) CountRetentionCandidates(ctx context.Context, class string, cuto
 			}
 			count++
 		}
+		for _, card := range state.Cards {
+			if card.Card.CreatedAt.After(cutoff) || !filterUser(card.UserID) {
+				continue
+			}
+			if cardHasRequest(state, string(card.Card.ID)) {
+				continue
+			}
+			count++
+		}
 		return count, nil
 	case domain.DataClassNotifications:
 		s.notificationMu.RLock()
@@ -573,6 +595,12 @@ func (s *Store) CountRetentionCandidates(ctx context.Context, class string, cuto
 		count := 0
 		for _, event := range state.Events {
 			if event.CreatedAt.After(cutoff) || !filterUser(string(event.UserID)) {
+				continue
+			}
+			count++
+		}
+		for uid, pref := range state.Preferences {
+			if pref.UpdatedAt.After(cutoff) || !filterUser(string(uid)) {
 				continue
 			}
 			count++
@@ -633,6 +661,24 @@ func (s *Store) CountRetentionCandidates(ctx context.Context, class string, cuto
 				continue
 			}
 			count++
+		}
+		return count, nil
+	case domain.DataClassIdentitySession:
+		s.authMu.RLock()
+		defer s.authMu.RUnlock()
+		count := 0
+		for _, session := range s.sessions {
+			if session.ExpiresAt.After(cutoff) || !filterUser(string(session.UserID)) {
+				continue
+			}
+			count++
+		}
+		if userID == "" && !wildcardHold(holds, class) {
+			for _, expires := range s.tokenUses {
+				if !expires.After(cutoff) {
+					count++
+				}
+			}
 		}
 		return count, nil
 	default:
@@ -721,6 +767,16 @@ func (s *Store) DeleteRetentionBatch(ctx context.Context, class string, cutoff, 
 			delete(state.Events, id)
 			deleted++
 		}
+		for uid, pref := range state.Preferences {
+			if deleted >= limit {
+				break
+			}
+			if pref.UpdatedAt.After(cutoff) || !filterUser(string(uid)) {
+				continue
+			}
+			delete(state.Preferences, uid)
+			deleted++
+		}
 		if deleted > 0 {
 			if err := s.saveNotificationState(state); err != nil {
 				return 0, err
@@ -751,6 +807,33 @@ func (s *Store) DeleteRetentionBatch(ctx context.Context, class string, cutoff, 
 		if deleted > 0 {
 			if err := s.saveNotificationState(state); err != nil {
 				return 0, err
+			}
+		}
+		return deleted, nil
+	case domain.DataClassIdentitySession:
+		s.authMu.Lock()
+		defer s.authMu.Unlock()
+		deleted := 0
+		for hash, session := range s.sessions {
+			if deleted >= limit {
+				break
+			}
+			if session.ExpiresAt.After(cutoff) || !filterUser(string(session.UserID)) {
+				continue
+			}
+			delete(s.sessions, hash)
+			deleted++
+		}
+		if deleted < limit && userID == "" && !wildcardHold(holds, class) {
+			for hash, expires := range s.tokenUses {
+				if deleted >= limit {
+					break
+				}
+				if expires.After(cutoff) {
+					continue
+				}
+				delete(s.tokenUses, hash)
+				deleted++
 			}
 		}
 		return deleted, nil
@@ -897,6 +980,27 @@ func (s *Store) deleteCallHealthBatch(ctx context.Context, cutoff, now time.Time
 			delete(state.Cards, string(rec.Request.CardID))
 			deletedCount++
 		}
+	}
+	standalone := 0
+	for id, card := range state.Cards {
+		if standalone >= limit {
+			break
+		}
+		if card.Card.CreatedAt.After(cutoff) {
+			continue
+		}
+		if userID != "" && card.UserID != string(userID) {
+			continue
+		}
+		if heldForClass(holds, domain.DataClassCallHealth, domain.UserID(card.UserID)) {
+			continue
+		}
+		if cardHasRequest(state, id) {
+			continue
+		}
+		delete(state.Cards, id)
+		standalone++
+		deletedCount++
 	}
 	if deletedCount > 0 {
 		if err := s.writeCallCardLocked(state); err != nil {
@@ -1085,6 +1189,16 @@ func (s *Store) CountUserClass(ctx context.Context, userID domain.UserID, class 
 			}
 		}
 		return count, nil
+	case domain.DataClassIdentitySession:
+		s.authMu.RLock()
+		defer s.authMu.RUnlock()
+		count := 0
+		for _, session := range s.sessions {
+			if session.UserID == userID {
+				count++
+			}
+		}
+		return count, nil
 	default:
 		return 0, nil
 	}
@@ -1105,6 +1219,17 @@ func (s *Store) DeleteUserClass(ctx context.Context, userID domain.UserID, class
 		return s.deleteUserLegalAcceptances(userID)
 	case domain.DataClassDataRights:
 		return s.deleteUserExports(userID)
+	case domain.DataClassIdentitySession:
+		s.authMu.Lock()
+		defer s.authMu.Unlock()
+		deleted := 0
+		for hash, session := range s.sessions {
+			if session.UserID == userID {
+				delete(s.sessions, hash)
+				deleted++
+			}
+		}
+		return deleted, nil
 	default:
 		return 0, nil
 	}

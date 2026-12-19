@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/support"
 )
@@ -521,4 +522,34 @@ func (f *fixture) grantsByID(id string) domain.SupportGrant {
 		return g
 	}
 	return domain.SupportGrant{ID: id}
+}
+
+func TestMetricsEmitSupportAccessAllowedAndDenied(t *testing.T) {
+	f := newFixture(t)
+	f.bootstrapAndStaff(t)
+	registry := metrics.NewRegistry()
+	f.svc.Metrics = registry
+	ctx := context.Background()
+	if _, err := f.svc.Me(ctx, f.agent); err != nil {
+		t.Fatalf("Me agent: %v", err)
+	}
+	if _, err := f.svc.Me(ctx, domain.UserID("not-an-operator")); err == nil {
+		t.Fatal("unknown actor Me succeeded")
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		`insteadly_support_access_total{result="allowed"} 1`,
+		`insteadly_support_access_total{result="denied"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"agent-1", "not-an-operator", "admin-1"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("metrics leaked %q", forbidden)
+		}
+	}
 }

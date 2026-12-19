@@ -11,6 +11,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/support"
 )
 
 func testPolicy(t *testing.T) Policy {
@@ -53,9 +54,16 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.UpsertSupportOperator(ctx, domain.SupportOperator{
+		UserID: "privacy-admin", Role: domain.SupportRolePrivacyAdmin, Status: domain.SupportStatusActive,
+		CreatedAt: now, CreatedBy: "synthetic-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	svc := &Service{
 		Store: store, Policy: testPolicy(t), Notifications: store.NotificationStore(),
-		Support: store, Auth: store, Identity: store, CardStore: store,
+		Support: store, Authorizer: &support.Service{Store: store, Users: store},
+		Auth: store, Identity: store, CardStore: store,
 		CallStore: store.CallStore(), Transcript: store.TranscriptStore(),
 		Credits: &credits.Service{Store: store}, Now: func() time.Time { return now },
 	}
@@ -530,5 +538,185 @@ func TestAccountDeletionWaitsForActiveCalls(t *testing.T) {
 	}
 	if req.DataState != domain.DeletionDataCompleted {
 		t.Fatalf("deletion state = %s, want completed", req.DataState)
+	}
+}
+
+func TestRetentionCoversStandaloneCardsPreferencesSessionsAndTokenUses(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	old := f.now.AddDate(0, -4, 0)
+	// Standalone call card with no request.
+	card := domain.CallCard{
+		ID: domain.NewCallCardID(), UserID: f.user.ID, MarketID: "at-vienna", Locale: "en",
+		Status: domain.CallCardDraft, Revision: 1,
+		Target:      domain.CallCardTarget{Mode: domain.TargetSpecificPractice, PracticeID: ptrPracticeID("practice-x"), MaxCreditSpend: 1},
+		Preferences: domain.CallCardPreferences{CallLanguage: "de"}, CreatedAt: old, UpdatedAt: old,
+	}
+	if _, err := f.store.CreateCallCard(ctx, card); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SaveNotificationPreference(ctx, domain.NotificationPreference{
+		UserID: f.user.ID, Locale: "en", CallOutcomesInApp: true, UpdatedAt: old,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.CreateSession(ctx, domain.Session{
+		TokenHash: "synthetic-expired-session", UserID: f.user.ID, ExpiresAt: old, CreatedAt: old,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ConsumeIdentityToken(ctx, "synthetic-expired-token", old, old.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := f.svc.Plan(ctx, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, class := range plan.Classes {
+		got[class.Class] = class.Candidates
+	}
+	if got[domain.DataClassCallHealth] != 1 || got[domain.DataClassNotifications] != 1 {
+		t.Fatalf("plan extras = %+v", got)
+	}
+	// A hold on call_health blocks the standalone card and notification preferences hold
+	// blocks the stale preference row.
+	cardHold, err := f.svc.AddHold(ctx, HoldInput{
+		UserID: string(f.user.ID), DataClass: domain.DataClassCallHealth,
+		ReasonCode: "legal_matter", TicketRef: "ticket-extra", Actor: "privacy-admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefHold, err := f.svc.AddHold(ctx, HoldInput{
+		UserID: string(f.user.ID), DataClass: domain.DataClassNotifications,
+		ReasonCode: "legal_matter", TicketRef: "ticket-extra", Actor: "privacy-admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.svc.RunRetention(ctx, "privacy-admin", "synthetic extras")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Counts[domain.DataClassCallHealth] != 0 || result.Counts[domain.DataClassNotifications] != 0 {
+		t.Fatalf("held extras deleted: %+v", result.Counts)
+	}
+	if cards, _ := f.store.ListCallCards(ctx, f.user.ID); len(cards) != 1 {
+		t.Fatalf("held standalone card deleted: %d", len(cards))
+	}
+	if _, ok, _ := f.store.GetNotificationPreference(ctx, f.user.ID); !ok {
+		t.Fatal("held preference deleted")
+	}
+	// Sessions are not held for identity_session (the hold is on call_health/notifications).
+	if result.Counts[domain.DataClassIdentitySession] == 0 {
+		t.Fatalf("expired session/token cleanup did not run: %+v", result.Counts)
+	}
+	if err := f.svc.ReleaseHold(ctx, cardHold.ID, "privacy-admin", "closed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ReleaseHold(ctx, prefHold.ID, "privacy-admin", "closed"); err != nil {
+		t.Fatal(err)
+	}
+	result, err = f.svc.RunRetention(ctx, "privacy-admin", "synthetic extras after release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Counts[domain.DataClassCallHealth] == 0 || result.Counts[domain.DataClassNotifications] == 0 {
+		t.Fatalf("extras not deleted after release: %+v", result.Counts)
+	}
+	if cards, _ := f.store.ListCallCards(ctx, f.user.ID); len(cards) != 0 {
+		t.Fatalf("standalone card remains: %d", len(cards))
+	}
+	if _, ok, _ := f.store.GetNotificationPreference(ctx, f.user.ID); ok {
+		t.Fatal("stale preference remains")
+	}
+	if n, _ := f.store.CountRetentionCandidates(ctx, domain.DataClassIdentitySession, f.now, f.now, ""); n != 0 {
+		t.Fatalf("expired sessions/token uses remain: %d", n)
+	}
+}
+
+func TestAccountDeletionRetainsEmailSuppressionsAndRecordsProof(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.store.RecordEmailSuppression(ctx, domain.EmailSuppression{
+		RecipientHash: "synthetic-hash", Reason: "bounce", Source: "synthetic",
+		CreatedAt: f.now.AddDate(0, -2, 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateOrGetDeletionRequest(ctx, f.user.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.CompleteIdentityDeletion(ctx, f.user.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	// A hold on the suppression class must not block account deletion; suppressions are
+	// retained by rule.
+	hold, err := f.svc.AddHold(ctx, HoldInput{
+		UserID: string(f.user.ID), DataClass: domain.DataClassEmailSuppressions,
+		ReasonCode: "legal_matter", TicketRef: "ticket-suppression", Actor: "privacy-admin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ProcessDeletions(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	req, steps, err := f.svc.DeletionStatus(ctx, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.DataState != domain.DeletionDataCompleted {
+		t.Fatalf("deletion state = %s, want completed despite suppression hold", req.DataState)
+	}
+	retained := false
+	for _, step := range steps {
+		if step.DataClass == domain.DataClassEmailSuppressions {
+			if step.State != domain.DeletionStepRetained {
+				t.Fatalf("suppression proof = %+v, want retained", step)
+			}
+			retained = true
+		}
+	}
+	if !retained {
+		t.Fatal("no retained proof row for email suppressions")
+	}
+	if _, found, err := f.store.FindEmailSuppression(ctx, "synthetic-hash"); err != nil || !found {
+		t.Fatalf("suppression deleted on account deletion: found=%v err=%v", found, err)
+	}
+	// The store's per-user deletion API must never delete retained suppression rows.
+	if n, err := f.store.DeleteUserClass(ctx, f.user.ID, domain.DataClassEmailSuppressions); err != nil || n != 0 {
+		t.Fatalf("DeleteUserClass(suppressions) = %d, %v; want no-op", n, err)
+	}
+	if _, found, _ := f.store.FindEmailSuppression(ctx, "synthetic-hash"); !found {
+		t.Fatal("suppression deleted by store call")
+	}
+	_ = f.svc.ReleaseHold(ctx, hold.ID, "privacy-admin", "closed")
+}
+
+func ptrPracticeID(id string) *domain.PracticeID {
+	v := domain.PracticeID(id)
+	return &v
+}
+
+func TestScheduledRetentionStillDeletesExpiredEmailSuppressions(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.store.RecordEmailSuppression(ctx, domain.EmailSuppression{
+		RecipientHash: "synthetic-old-hash", Reason: "bounce", Source: "synthetic",
+		CreatedAt: f.now.AddDate(0, -2, 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.svc.RunRetention(ctx, "privacy-admin", "synthetic suppression period")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Counts[domain.DataClassEmailSuppressions] != 1 {
+		t.Fatalf("scheduled suppression delete = %+v", result.Counts)
+	}
+	if _, found, _ := f.store.FindEmailSuppression(ctx, "synthetic-old-hash"); found {
+		t.Fatal("expired suppression remains after the reviewed policy period")
 	}
 }

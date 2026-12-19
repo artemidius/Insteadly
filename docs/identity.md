@@ -254,8 +254,9 @@ health and notification data per the owner/counsel policy, honors legal holds an
 the request pending/blocked until resolved. Financial records (`purchases`, `credit_lots`,
 `credit_reservations`, `credit_ledger_entries`, processed Stripe-event fences) are
 retained; deleting a call request detaches only `request_id` (`ON DELETE SET NULL`).
-The tombstoned user row, support audit and deletion proof are retained. Legal acceptances
-follow the policy's explicit `on_account_deletion` choice; no default is invented.
+The tombstoned user row, support audit, email suppressions (keyed hashes only) and deletion
+proof are retained. Legal acceptances follow the policy's explicit `on_account_deletion`
+choice; no default is invented.
 
 `POST /api/v1/account/exports` is owner-only and requires a fresh token for the same UID
 plus explicit confirmation. It returns a versioned JSON attachment synchronously with

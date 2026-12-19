@@ -47,19 +47,27 @@ Expected output: `dry_run=true policy_version=<v>` and per-class
 `claimed=true run_id=<id>` and per-class `deleted=<n>`. `claimed=false` means another
 worker holds the durable lease; retry later. Runs are bounded, leased and resumable.
 
-Classes: transcript; call_health (cards, requests, candidates, consents, attempts,
-appointments); notifications (events, in-app, preferences, outbox); email_suppressions
-(keyed hash only); legal_acceptances (period and explicit account-deletion
-retain/delete choice); data_rights_records (completed export audit rows; deletion
-proof is retained while the request exists); support_audit and financial_records are
-retained in this stage. Financial purge is code-disabled.
+Classes: transcript; call_health (cards including standalone cards with no request,
+requests, candidates, consents, attempts, appointments); notifications (events, in-app,
+preferences, outbox); email_suppressions (keyed hash only); legal_acceptances (period
+and explicit account-deletion retain/delete choice); data_rights_records (completed
+export audit rows; deletion proof is retained while the request exists); identity_session
+(operational expiry cleanup of sessions and identity-token uses; no policy period);
+support_audit and financial_records are retained in this stage. Financial purge is
+code-disabled. Account deletion retains email_suppressions on purpose (keyed hashes only;
+no per-user hold/block) and records a retained proof step; scheduled retention still
+applies their reviewed period.
 
 ## Holds
+
+Hold management is privacy-admin-only and reuses the support operator allowlist
+(`support_operators`). The `--actor` must be an active `privacy_admin` row; missing,
+revoked, non-privacy-admin and self actors are denied. `hold list` also requires the actor.
 
 ```bash
 go run ./cmd/insteadly-retention hold add --user <id> --class <class|*> \
   --reason-code <safe-code> --ticket <ref> [--until <RFC3339>] --actor <a> --reason <r>
-go run ./cmd/insteadly-retention hold list [--all]
+go run ./cmd/insteadly-retention hold list [--all] --actor <a>
 go run ./cmd/insteadly-retention hold release --id <hold-id> --actor <a> --reason <r>
 ```
 
@@ -74,8 +82,8 @@ After `identity_deleted_at` exists, the data worker (or the operator CLI) claims
 request, cancels/waits for active calls through existing owner-cancel semantics, deletes
 transcript/call-health/notifications/legal-acceptances per policy, cancels pending email,
 keeps financial records with `request_id` references detached (`ON DELETE SET NULL`),
-keeps the tombstoned user, support audit and deletion proof. It never calls the identity
-provider and cannot be cancelled.
+keeps the tombstoned user, support audit, email_suppressions and deletion proof. It
+never calls the identity provider and cannot be cancelled.
 
 ```bash
 go run ./cmd/insteadly-retention deletion status --user <id>

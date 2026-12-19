@@ -20,6 +20,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/support"
 )
 
 func main() {
@@ -88,7 +89,10 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return &dataprivacy.Service{Store: store, Policy: policy, Support: store, Batch: cfg.Retention.Batch}, nopCloser{}, nil
+		return &dataprivacy.Service{
+			Store: store, Policy: policy, Support: store,
+			Authorizer: &support.Service{Store: store, Users: store}, Batch: cfg.Retention.Batch,
+		}, nopCloser{}, nil
 	case "postgres":
 		pg, err := postgres.New(ctx, postgres.Config{DSN: cfg.Storage.Postgres.DSN})
 		if err != nil {
@@ -98,7 +102,10 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 			_ = pg.Close()
 			return nil, nil, err
 		}
-		return &dataprivacy.Service{Store: pg, Policy: policy, Support: pg, Batch: cfg.Retention.Batch}, pg, nil
+		return &dataprivacy.Service{
+			Store: pg, Policy: policy, Support: pg,
+			Authorizer: &support.Service{Store: pg, Users: pg}, Batch: cfg.Retention.Batch,
+		}, pg, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported storage provider %q", cfg.Storage.Provider)
 	}
@@ -214,6 +221,7 @@ func runHoldAdd(args []string, stdout, stderr io.Writer) error {
 func runHoldList(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("hold list", stderr)
 	all := fs.Bool("all", false, "include released holds")
+	actor := fs.String("actor", "", "active privacy-admin actor id (required)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -222,7 +230,7 @@ func runHoldList(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer func() { _ = closer.Close() }()
-	holds, err := svc.ListHolds(context.Background(), *all)
+	holds, err := svc.ListHolds(context.Background(), strings.TrimSpace(*actor), *all)
 	if err != nil {
 		return err
 	}

@@ -252,19 +252,28 @@ func (s *Store) CountRetentionCandidates(ctx context.Context, class string, cuto
 			  AND ` + holdClause(3, 4, "ts.user_id")
 		args = []any{cutoff.UTC(), string(userID), now.UTC(), class}
 	case domain.DataClassCallHealth:
-		query = `SELECT count(*) FROM call_requests r
-			WHERE r.status IN ('completed','cancelled')
-			  AND COALESCE(r.completed_at, r.cancelled_at, r.updated_at) <= $1
-			  AND ($2 = '' OR r.user_id = $2)
-			  AND NOT EXISTS (SELECT 1 FROM call_attempts a WHERE a.request_id = r.id
-			      AND a.status IN ('preparing','scheduled','dialing','ringing','in_call'))
-			  AND NOT EXISTS (SELECT 1 FROM transcript_segments ts WHERE ts.request_id = r.id)
-			  AND ` + holdClause(3, 4, "r.user_id")
+		query = `SELECT
+			(SELECT count(*) FROM call_requests r
+			 WHERE r.status IN ('completed','cancelled')
+			   AND COALESCE(r.completed_at, r.cancelled_at, r.updated_at) <= $1
+			   AND ($2 = '' OR r.user_id = $2)
+			   AND NOT EXISTS (SELECT 1 FROM call_attempts a WHERE a.request_id = r.id
+			       AND a.status IN ('preparing','scheduled','dialing','ringing','in_call'))
+			   AND NOT EXISTS (SELECT 1 FROM transcript_segments ts WHERE ts.request_id = r.id)
+			   AND ` + holdClause(3, 4, "r.user_id") + `) +
+			(SELECT count(*) FROM call_cards c
+			 WHERE c.created_at <= $1 AND ($2 = '' OR c.user_id = $2)
+			   AND NOT EXISTS (SELECT 1 FROM call_requests r WHERE r.card_id = c.id)
+			   AND ` + holdClause(3, 4, "c.user_id") + `)`
 		args = []any{cutoff.UTC(), string(userID), now.UTC(), class}
 	case domain.DataClassNotifications:
-		query = `SELECT count(*) FROM notification_events e
-			WHERE e.created_at <= $1 AND ($2 = '' OR e.user_id = $2)
-			  AND ` + holdClause(3, 4, "e.user_id")
+		query = `SELECT
+			(SELECT count(*) FROM notification_events e
+			 WHERE e.created_at <= $1 AND ($2 = '' OR e.user_id = $2)
+			   AND ` + holdClause(3, 4, "e.user_id") + `) +
+			(SELECT count(*) FROM notification_preferences p
+			 WHERE p.updated_at <= $1 AND ($2 = '' OR p.user_id = $2)
+			   AND ` + holdClause(3, 4, "p.user_id") + `)`
 		args = []any{cutoff.UTC(), string(userID), now.UTC(), class}
 	case domain.DataClassEmailSuppressions:
 		query = `SELECT count(*) FROM email_suppressions e WHERE e.created_at <= $1
@@ -283,6 +292,17 @@ func (s *Store) CountRetentionCandidates(ctx context.Context, class string, cuto
 			  AND ($2 = '' OR x.user_id = $2)
 			  AND ` + holdClause(3, 4, "x.user_id")
 		args = []any{cutoff.UTC(), string(userID), now.UTC(), class}
+	case domain.DataClassIdentitySession:
+		query = `SELECT
+			(SELECT count(*) FROM sessions s
+			 WHERE s.expires_at <= $1 AND ($4 = '' OR s.user_id = $4)
+			   AND ` + holdClause(2, 3, "s.user_id") + `) +
+			(SELECT count(*) FROM identity_token_uses t
+			 WHERE t.expires_at <= $1 AND $4 = ''
+			   AND NOT EXISTS (SELECT 1 FROM retention_holds h WHERE h.released_at IS NULL
+			       AND (h.expires_at IS NULL OR h.expires_at > $2)
+			       AND h.data_class IN ($3, '*') AND h.user_id = '*'))`
+		args = []any{cutoff.UTC(), now.UTC(), class, string(userID)}
 	default:
 		return 0, nil
 	}
@@ -365,6 +385,8 @@ func (s *Store) DeleteRetentionBatch(ctx context.Context, class string, cutoff, 
 			return 0, err
 		}
 		return int(tag.RowsAffected()), nil
+	case domain.DataClassIdentitySession:
+		return s.deleteIdentitySessionRetention(ctx, cutoff, now, userID, limit)
 	default:
 		return 0, nil
 	}
@@ -403,54 +425,67 @@ func (s *Store) deleteCallHealthRetention(ctx context.Context, cutoff, now time.
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
 	deleted := 0
-	for _, stmt := range []string{
-		`DELETE FROM appointments WHERE request_id = ANY($1)`,
-		`DELETE FROM call_attempts WHERE request_id = ANY($1)`,
-		`DELETE FROM call_request_candidates WHERE request_id = ANY($1)`,
-		`DELETE FROM call_request_consents WHERE request_id = ANY($1)`,
-	} {
-		tag, err := tx.Exec(ctx, stmt, ids)
+	if len(ids) > 0 {
+		for _, stmt := range []string{
+			`DELETE FROM appointments WHERE request_id = ANY($1)`,
+			`DELETE FROM call_attempts WHERE request_id = ANY($1)`,
+			`DELETE FROM call_request_candidates WHERE request_id = ANY($1)`,
+			`DELETE FROM call_request_consents WHERE request_id = ANY($1)`,
+		} {
+			tag, err := tx.Exec(ctx, stmt, ids)
+			if err != nil {
+				return 0, err
+			}
+			deleted += int(tag.RowsAffected())
+		}
+		var cardIDs []string
+		cardRows, err := tx.Query(ctx,
+			`SELECT DISTINCT card_id FROM call_requests WHERE id = ANY($1)`, ids)
+		if err != nil {
+			return 0, err
+		}
+		for cardRows.Next() {
+			var cardID string
+			if err := cardRows.Scan(&cardID); err != nil {
+				cardRows.Close()
+				return 0, err
+			}
+			cardIDs = append(cardIDs, cardID)
+		}
+		cardRows.Close()
+		if err := cardRows.Err(); err != nil {
+			return 0, err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM call_requests WHERE id = ANY($1)`, ids)
 		if err != nil {
 			return 0, err
 		}
 		deleted += int(tag.RowsAffected())
-	}
-	var cardIDs []string
-	cardRows, err := tx.Query(ctx,
-		`SELECT DISTINCT card_id FROM call_requests WHERE id = ANY($1)`, ids)
-	if err != nil {
-		return 0, err
-	}
-	for cardRows.Next() {
-		var cardID string
-		if err := cardRows.Scan(&cardID); err != nil {
-			cardRows.Close()
-			return 0, err
+		if len(cardIDs) > 0 {
+			tag, err = tx.Exec(ctx, `
+				DELETE FROM call_cards c WHERE c.id = ANY($1)
+				  AND NOT EXISTS (SELECT 1 FROM call_requests r WHERE r.card_id = c.id)`, cardIDs)
+			if err != nil {
+				return 0, err
+			}
+			deleted += int(tag.RowsAffected())
 		}
-		cardIDs = append(cardIDs, cardID)
 	}
-	cardRows.Close()
-	if err := cardRows.Err(); err != nil {
-		return 0, err
-	}
-	tag, err := tx.Exec(ctx, `DELETE FROM call_requests WHERE id = ANY($1)`, ids)
+	// Standalone call cards (never requested) are the same call-health class and age by
+	// their creation time. Held users/classes are skipped, as above.
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM call_cards c WHERE c.id IN (
+			SELECT c.id FROM call_cards c
+			WHERE c.created_at <= $1 AND ($2 = '' OR c.user_id = $2)
+			  AND NOT EXISTS (SELECT 1 FROM call_requests r WHERE r.card_id = c.id)
+			  AND `+holdClause(3, 4, "c.user_id")+`
+			ORDER BY c.created_at, c.id LIMIT $5)`,
+		cutoff.UTC(), string(userID), now.UTC(), domain.DataClassCallHealth, limit)
 	if err != nil {
 		return 0, err
 	}
 	deleted += int(tag.RowsAffected())
-	if len(cardIDs) > 0 {
-		tag, err = tx.Exec(ctx, `
-			DELETE FROM call_cards c WHERE c.id = ANY($1)
-			  AND NOT EXISTS (SELECT 1 FROM call_requests r WHERE r.card_id = c.id)`, cardIDs)
-		if err != nil {
-			return 0, err
-		}
-		deleted += int(tag.RowsAffected())
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
@@ -484,25 +519,98 @@ func (s *Store) deleteNotificationsRetention(ctx context.Context, cutoff, now ti
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
 	deleted := 0
-	for _, stmt := range []string{
-		`DELETE FROM notification_email_outbox WHERE event_id = ANY($1)`,
-		`DELETE FROM in_app_notifications WHERE event_id = ANY($1)`,
-	} {
-		tag, err := tx.Exec(ctx, stmt, ids)
+	if len(ids) > 0 {
+		for _, stmt := range []string{
+			`DELETE FROM notification_email_outbox WHERE event_id = ANY($1)`,
+			`DELETE FROM in_app_notifications WHERE event_id = ANY($1)`,
+		} {
+			tag, err := tx.Exec(ctx, stmt, ids)
+			if err != nil {
+				return 0, err
+			}
+			deleted += int(tag.RowsAffected())
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM notification_events WHERE id = ANY($1)`, ids)
 		if err != nil {
 			return 0, err
 		}
 		deleted += int(tag.RowsAffected())
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM notification_events WHERE id = ANY($1)`, ids)
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM notification_preferences p WHERE p.user_id IN (
+			SELECT p.user_id FROM notification_preferences p
+			WHERE p.updated_at <= $1 AND ($2 = '' OR p.user_id = $2)
+			  AND `+holdClause(3, 4, "p.user_id")+`
+			ORDER BY p.updated_at, p.user_id LIMIT $5)`,
+		cutoff.UTC(), string(userID), now.UTC(), domain.DataClassNotifications, limit)
 	if err != nil {
 		return 0, err
 	}
 	deleted += int(tag.RowsAffected())
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+func (s *Store) deleteIdentitySessionRetention(ctx context.Context, cutoff, now time.Time, userID domain.UserID, limit int) (int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `
+		SELECT s.token_hash FROM sessions s
+		WHERE s.expires_at <= $1 AND ($2 = '' OR s.user_id = $2)
+		  AND `+holdClause(3, 4, "s.user_id")+`
+		ORDER BY s.expires_at, s.token_hash LIMIT $5`,
+		cutoff.UTC(), string(userID), now.UTC(), domain.DataClassIdentitySession, limit)
+	if err != nil {
+		return 0, err
+	}
+	hashes := make([]string, 0)
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		hashes = append(hashes, hash)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	deleted := 0
+	if len(hashes) > 0 {
+		tag, err := tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash = ANY($1)`, hashes)
+		if err != nil {
+			return 0, err
+		}
+		deleted += int(tag.RowsAffected())
+	}
+	remaining := limit - len(hashes)
+	if remaining > 0 && userID == "" {
+		var blocked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM retention_holds h WHERE h.released_at IS NULL
+			  AND (h.expires_at IS NULL OR h.expires_at > $1)
+			  AND h.data_class IN ($2, '*') AND h.user_id = '*')`,
+			now.UTC(), domain.DataClassIdentitySession).Scan(&blocked); err != nil {
+			return 0, err
+		}
+		if !blocked {
+			tag, err := tx.Exec(ctx, `
+				DELETE FROM identity_token_uses WHERE token_hash IN (
+					SELECT token_hash FROM identity_token_uses WHERE expires_at <= $1
+					ORDER BY expires_at, token_hash LIMIT $2)`, cutoff.UTC(), remaining)
+			if err != nil {
+				return 0, err
+			}
+			deleted += int(tag.RowsAffected())
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
@@ -539,6 +647,8 @@ func (s *Store) CountUserClass(ctx context.Context, userID domain.UserID, class 
 			(SELECT count(*) FROM credit_lots WHERE user_id=$1) +
 			(SELECT count(*) FROM credit_reservations WHERE user_id=$1) +
 			(SELECT count(*) FROM credit_ledger_entries WHERE user_id=$1)`, string(userID)).Scan(&count)
+	case domain.DataClassIdentitySession:
+		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id=$1`, string(userID)).Scan(&count)
 	}
 	return count, err
 }
@@ -557,6 +667,9 @@ func (s *Store) DeleteUserClass(ctx context.Context, userID domain.UserID, class
 		return int(tag.RowsAffected()), err
 	case domain.DataClassDataRights:
 		tag, err := s.pool.Exec(ctx, `DELETE FROM account_data_exports WHERE user_id=$1`, string(userID))
+		return int(tag.RowsAffected()), err
+	case domain.DataClassIdentitySession:
+		tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, string(userID))
 		return int(tag.RowsAffected()), err
 	default:
 		return 0, nil

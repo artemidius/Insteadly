@@ -31,22 +31,49 @@ storage errors are logged without payload values. Tests assert sentinel values a
 ## Alert queries and owner-set thresholds
 
 Thresholds are operational values the owner sets; none are committed as legal/retention
-periods. Example PromQL/SQL starting points:
+periods. These queries use the emitted fixed-label families (enable the feature that emits
+each family; e.g. call/notification metrics appear only while those workers are active):
 
-- Notification backlog/failures: pending outbox rows/oldest age above owner threshold;
-  email delivery failures by kind.
-- Stalled call requests/expired leases: requests in calling/scheduled with stale
-  `lease_until`; call attempts/outcomes anomalies.
-- Provider error ratios and translation lag: `insteadly_translation_pending_age_seconds`,
-  call/outcome metrics.
-- Retention/deletion failure/backlog: `insteadly_retention_jobs_total{result="failed"}`,
-  `insteadly_deletion_jobs_total{result="failed"}`, pending/blocked
-  `account_deletion_requests`, running `retention_runs` without completion.
-- Purchase needs-review/ledger mismatch: `insteadly_purchases_needs_review`,
-  `insteadly-credits report` counts.
-- Backup marker age: owner backup marker age and restore-drill evidence (not shipped).
-- Support denial spikes: `insteadly_support_access_total{result="denied"}`.
-- Disk/DB health: owner database/disk metrics (not shipped).
+```promql
+# HTTP route-class error/latency-independent volume
+sum by (class, status_class) (increase(insteadly_http_requests_total[5m]))
 
-Production alert routing, on-call ownership, retention of metrics/logs and monitoring
-dependencies remain open owner gates. No live alert is claimed.
+# Notification events, email deliveries and backlog/oldest age
+sum by (kind) (increase(insteadly_notification_events_total[15m]))
+sum by (kind, result) (increase(insteadly_email_deliveries_total[15m]))
+insteadly_email_outbox_pending
+insteadly_email_outbox_oldest_age_seconds
+
+# Call attempts/outcomes (owner thresholds; no user labels)
+sum by (outcome) (increase(insteadly_call_requests_completed_total[15m]))
+sum by (status) (increase(insteadly_call_attempts_total[15m]))
+
+# Translation lag
+insteadly_translation_pending_age_seconds
+
+# Retention/deletion job failures, support denials
+increase(insteadly_retention_jobs_total{result="failed"}[15m])
+increase(insteadly_deletion_jobs_total{result="failed"}[15m])
+sum(increase(insteadly_support_access_total{result="denied"}[5m]))
+
+# Payment events needing review and the current purchase count
+sum by (type, result) (increase(insteadly_payment_events_total[15m]))
+insteadly_purchases_needs_review
+
+# Credit expiries materialized by the existing expiry sweep
+increase(insteadly_credit_expiry_total[1h])
+```
+
+SQL for backlogs that are not metrics (owner database access only):
+
+```sql
+SELECT data_state, count(*) FROM account_deletion_requests GROUP BY data_state;
+SELECT state, count(*) FROM retention_runs WHERE completed_at IS NULL GROUP BY state;
+SELECT count(*) FROM call_requests
+ WHERE status = 'calling' AND (lease_until IS NULL OR lease_until < now());
+```
+
+Backup marker age and disk/DB health are owner-supplied production monitoring/backup
+markers and are not shipped by this repo. Production alert routing, on-call ownership,
+retention of metrics/logs and monitoring dependencies remain open owner gates. No live
+alert is claimed.
