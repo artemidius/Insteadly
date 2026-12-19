@@ -71,23 +71,29 @@ func (s *Service) RunTranslationOnce(ctx context.Context) (int, error) {
 			s.failTranslation(ctx, seg, s.now())
 			continue
 		}
+		unlockPublish := s.publishGates.lock(seg.RequestID)
 		updated, cerr := s.Store.CompleteTranslation(ctx, seg.ID, seg.UserID, s.Config.WorkerID,
 			translated, seg.TargetLanguage, s.now())
 		if cerr != nil {
+			unlockPublish()
 			s.Log.Warn("transcript: translation complete failed", "segment_id", seg.ID)
 			continue
 		}
 		s.publishTranslation(updated, s.now())
+		unlockPublish()
 	}
 	return processed, nil
 }
 
 func (s *Service) failTranslation(ctx context.Context, seg domain.TranscriptSegment, now time.Time) {
+	unlockPublish := s.publishGates.lock(seg.RequestID)
 	updated, err := s.Store.FailTranslation(ctx, seg.ID, seg.UserID, s.Config.WorkerID,
 		now, s.Config.MaxTranslationAttempts, s.Config.TranslationBackoff)
 	if err != nil {
+		unlockPublish()
 		s.Log.Warn("transcript: translation failure record failed", "segment_id", seg.ID)
 		return
 	}
 	s.publishTranslation(updated, now)
+	unlockPublish()
 }

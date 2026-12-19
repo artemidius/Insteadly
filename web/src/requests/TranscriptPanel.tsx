@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { api, ApiError } from '../api'
 import { useI18n } from '../i18n'
@@ -21,26 +21,84 @@ function sorted(transcript: CallRequestTranscript): CallRequestTranscript {
   }
 }
 
-function upsertSegment(transcript: CallRequestTranscript, segment: CallTranscriptSegment): CallRequestTranscript {
+// Translation state is monotonic: a late/duplicate pending segment view must never
+// overwrite a snapshot- or event-ready/failed/not_needed translation.
+function translationRank(state: string): number {
+  switch (state) {
+    case 'ready':
+      return 3
+    case 'failed':
+      return 2
+    case 'not_needed':
+    case 'unavailable':
+      return 1
+    default:
+      return 0
+  }
+}
+
+function applyTranslationToSegment(
+  segment: CallTranscriptSegment,
+  event: TranslationEvent,
+): CallTranscriptSegment {
+  if (translationRank(event.translation_state) < translationRank(segment.translation_state)) return segment
+  return {
+    ...segment,
+    translation_state: event.translation_state,
+    translated_text: event.translated_text ?? null,
+    translated_language: event.translated_language ?? null,
+  }
+}
+
+function mergeSegment(
+  existing: CallTranscriptSegment,
+  incoming: CallTranscriptSegment,
+): CallTranscriptSegment {
+  if (translationRank(existing.translation_state) > translationRank(incoming.translation_state)) {
+    return {
+      ...incoming,
+      translation_state: existing.translation_state,
+      translated_text: existing.translated_text,
+      translated_language: existing.translated_language,
+    }
+  }
+  return incoming
+}
+
+function upsertSegment(
+  transcript: CallRequestTranscript,
+  segment: CallTranscriptSegment,
+  buffered?: TranslationEvent,
+): CallRequestTranscript {
   const byID = new Map(transcript.segments.map((item) => [item.id, item]))
-  byID.set(segment.id, segment)
+  const existing = byID.get(segment.id)
+  let next = existing ? mergeSegment(existing, segment) : segment
+  if (buffered) next = applyTranslationToSegment(next, buffered)
+  byID.set(segment.id, next)
   return sorted({ ...transcript, segments: [...byID.values()] })
 }
 
-function applyTranslation(transcript: CallRequestTranscript, event: TranslationEvent): CallRequestTranscript {
+function applyTranslation(
+  transcript: CallRequestTranscript,
+  event: TranslationEvent,
+): CallRequestTranscript {
   return {
     ...transcript,
     segments: transcript.segments.map((segment) =>
-      segment.id === event.segment_id
-        ? {
-            ...segment,
-            translation_state: event.translation_state,
-            translated_text: event.translated_text ?? null,
-            translated_language: event.translated_language ?? null,
-          }
-        : segment,
+      segment.id === event.segment_id ? applyTranslationToSegment(segment, event) : segment,
     ),
   }
+}
+
+function applyBufferedTranslations(
+  transcript: CallRequestTranscript,
+  pending: Map<string, TranslationEvent>,
+): CallRequestTranscript {
+  const segments = transcript.segments.map((segment) => {
+    const update = pending.get(segment.id)
+    return update ? applyTranslationToSegment(segment, update) : segment
+  })
+  return { ...transcript, segments }
 }
 
 function parseData<T>(event: Event): T | null {
@@ -63,12 +121,14 @@ export function TranscriptPanel({ requestId }: { requestId: string }) {
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [streamState, setStreamState] = useState<StreamState>('connecting')
   const [notice, setNotice] = useState<string | null>(null)
+  const pendingTranslations = useRef(new Map<string, TranslationEvent>())
 
   const load = useCallback(async () => {
     setLoadState('loading')
     setNotice(null)
     try {
       const next = await api.getCallRequestTranscript(requestId)
+      pendingTranslations.current.clear()
       setTranscript(sorted(next))
       setLoadState('ready')
       setStreamState('connecting')
@@ -96,19 +156,27 @@ export function TranscriptPanel({ requestId }: { requestId: string }) {
     const handleSnapshot = (event: Event) => {
       const next = parseData<CallRequestTranscript>(event)
       if (!next || !Array.isArray(next.segments)) return
-      setTranscript(sorted(next))
+      const ordered = sorted(next)
+      const merged = applyBufferedTranslations(ordered, pendingTranslations.current)
+      for (const segment of ordered.segments) pendingTranslations.current.delete(segment.id)
+      setTranscript(merged)
       setStreamState('live')
       setNotice(null)
     }
     const handleSegment = (event: Event) => {
       const segment = parseData<CallTranscriptSegment>(event)
       if (!segment || !segment.id) return
-      setTranscript((current) => (current ? upsertSegment(current, segment) : current))
+      const buffered = pendingTranslations.current.get(segment.id)
+      if (buffered) pendingTranslations.current.delete(segment.id)
+      setTranscript((current) => (current ? upsertSegment(current, segment, buffered) : current))
       setStreamState('live')
     }
     const handleTranslation = (event: Event) => {
       const update = parseData<TranslationEvent>(event)
       if (!update || !update.segment_id) return
+      // Retain every update synchronously so a segment frame that arrives later in the
+      // same event batch still sees it; apply by ID when the segment is present now.
+      pendingTranslations.current.set(update.segment_id, update)
       setTranscript((current) => (current ? applyTranslation(current, update) : current))
       setStreamState('live')
     }

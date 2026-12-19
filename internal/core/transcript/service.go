@@ -75,6 +75,47 @@ func (c Config) applyDefaults() Config {
 	return c
 }
 
+// publicationGate serializes original-segment publication and translation publication
+// per request. A translation event can never overtake the original segment event: the
+// writer holds the gate from before append through publish, and the worker holds the same
+// gate while completing/publishing. Entries are ref-counted so the map stays bounded.
+type publicationGate struct {
+	mu      sync.Mutex
+	entries map[domain.CallRequestID]*publicationGateEntry
+}
+
+type publicationGateEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (g *publicationGate) lock(id domain.CallRequestID) func() {
+	g.mu.Lock()
+	if g.entries == nil {
+		g.entries = make(map[domain.CallRequestID]*publicationGateEntry)
+	}
+	entry := g.entries[id]
+	if entry == nil {
+		entry = &publicationGateEntry{}
+		g.entries[id] = entry
+	}
+	entry.refs++
+	g.mu.Unlock()
+	entry.mu.Lock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			entry.mu.Unlock()
+			g.mu.Lock()
+			entry.refs--
+			if entry.refs == 0 && g.entries[id] == entry {
+				delete(g.entries, id)
+			}
+			g.mu.Unlock()
+		})
+	}
+}
+
 // Service is the transcript use-case layer and the engine transcript sink.
 type Service struct {
 	Store      ports.TranscriptStore
@@ -85,8 +126,9 @@ type Service struct {
 	Clock      func() time.Time
 	Log        *slog.Logger
 
-	initOnce sync.Once
-	queue    chan ports.TranscriptUtterance
+	initOnce     sync.Once
+	queue        chan ports.TranscriptUtterance
+	publishGates publicationGate
 
 	overflowMu    sync.Mutex
 	overflow      map[domain.CallID]struct{}
@@ -276,6 +318,11 @@ func (s *Service) persist(ctx context.Context, u ports.TranscriptUtterance) {
 	}
 	expires := s.now().Add(s.Config.Retention)
 	state := s.translationState(req.CallLanguage, req.Locale)
+	// Hold the per-request publication gate across append + publish so the translation
+	// worker cannot complete/publish this request's translations before the original
+	// segment event has been emitted (no poll-timing reliance).
+	unlockPublish := s.publishGates.lock(req.ID)
+	defer unlockPublish()
 	seg, err := s.Store.AppendTranscriptSegment(ctx, ports.TranscriptAppend{
 		RequestID:          req.ID,
 		CallID:             callCtx.Attempt.ID,

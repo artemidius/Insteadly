@@ -261,6 +261,28 @@ func (m *memStore) segmentsFor(requestID domain.CallRequestID) []domain.Transcri
 	return out
 }
 
+// blockingAppendStore blocks the writer after the original segment is durably appended
+// but before persist can publish it. The worker is started while the writer is blocked,
+// so the test can prove the original publication gate prevents a translation event from
+// overtaking the segment event.
+type blockingAppendStore struct {
+	*memStore
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingAppendStore) AppendTranscriptSegment(ctx context.Context, in ports.TranscriptAppend) (domain.TranscriptSegment, error) {
+	seg, err := b.memStore.AppendTranscriptSegment(ctx, in)
+	if err == nil {
+		b.once.Do(func() {
+			close(b.entered)
+			<-b.release
+		})
+	}
+	return seg, err
+}
+
 // --- fakes -------------------------------------------------------------------------
 
 type syncBuffer struct {
@@ -664,6 +686,88 @@ func TestRetentionReadFilterAndOverflowMarker(t *testing.T) {
 	}
 	if len(snap.Calls) != 1 || !snap.Calls[0].TranscriptIncomplete {
 		t.Fatalf("calls projection = %+v", snap.Calls)
+	}
+}
+
+func TestOriginalPublicationGatePreventsTranslationEventOvertakingSegment(t *testing.T) {
+	now := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	clock := newTestClock(now)
+	owner := domain.UserID("owner")
+	req := consentedRequest("request-order", owner, "en", "de")
+	call := callFor("call-order", req, 1)
+	inner := newMemStore([]domain.CallRequest{req}, []domain.CallAttempt{call})
+	store := &blockingAppendStore{memStore: inner, entered: make(chan struct{}), release: make(chan struct{})}
+	translatedDone := make(chan struct{})
+	translator := &funcTranslator{fn: func(ports.TranslateInput) (ports.TranslateResult, error) {
+		close(translatedDone)
+		return ports.TranslateResult{Text: "Hello."}, nil
+	}}
+	svc := newService(inner, clock, translator)
+	svc.Store = store
+	ctx := context.Background()
+	events, unsubscribe, err := svc.Subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsubscribe()
+	svc.Start(ctx)
+	defer func() { _ = svc.Close(ctx) }()
+
+	svc.EmitTranscript(ports.TranscriptUtterance{
+		CallID: call.ID, Speaker: domain.SpeakerAssistant, Text: "Guten Tag.", At: now,
+	})
+	select {
+	case <-store.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writer did not reach the blocked append")
+	}
+
+	workerDone := make(chan struct{})
+	go func() {
+		_, _ = svc.RunTranslationOnce(ctx)
+		close(workerDone)
+	}()
+	select {
+	case <-translatedDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not translate")
+	}
+	// Give the old (ungated) behavior time to complete and publish while the writer is
+	// still blocked. The gated implementation must wait for the original publication.
+	select {
+	case <-workerDone:
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(store.release)
+
+	next := func() Event {
+		t.Helper()
+		select {
+		case ev := <-events:
+			return ev
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for a transcript event")
+			return Event{}
+		}
+	}
+	first := next()
+	if first.Kind != EventSegment || first.Segment.Seq != 1 || first.Segment.TranslationState != domain.TranslationPending {
+		t.Fatalf("first event = %+v, want the original pending segment", first)
+	}
+	second := next()
+	if second.Kind != EventTranslation || second.Translation.SegmentID != first.Segment.ID ||
+		second.Translation.TranslationState != domain.TranslationReady ||
+		second.Translation.TranslatedText == nil || *second.Translation.TranslatedText != "Hello." {
+		t.Fatalf("second event = %+v, want the ready translation", second)
+	}
+	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not finish")
+	}
+	snapshot, err := svc.Read(ctx, owner, req.ID)
+	if err != nil || len(snapshot.Segments) != 1 || snapshot.Segments[0].TranslationState != domain.TranslationReady {
+		t.Fatalf("final snapshot = %+v, %v", snapshot, err)
 	}
 }
 

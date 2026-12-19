@@ -220,6 +220,58 @@ describe('TranscriptPanel', () => {
     expect(screen.getByText('Good day.')).toBeInTheDocument()
   })
 
+  it('buffers an early translation event and never downgrades a ready segment to pending', async () => {
+    installFetch(transcriptFixture({ segments: [], next_seq: 0 }))
+    renderPanel()
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
+    const source = FakeEventSource.instances[0]
+    act(() => {
+      source.emit('snapshot', transcriptFixture({ segments: [], next_seq: 0 }))
+      // The worker's translation event reaches the client before the original segment.
+      source.emit('translation', {
+        segment_id: 's1',
+        translation_state: 'ready',
+        translated_text: 'Good day.',
+        translated_language: 'en',
+      })
+      source.emit('segment', {
+        id: 's1',
+        call_id: 'call1',
+        seq: 1,
+        speaker: 'assistant',
+        original_text: 'Guten Tag.',
+        original_language: 'de',
+        translation_state: 'pending',
+        occurred_at: '2026-12-19T09:02:01Z',
+      })
+    })
+    expect(await screen.findByText('Good day.')).toBeInTheDocument()
+    expect(screen.getByText('Guten Tag.')).toBeInTheDocument()
+    expect(screen.queryByText('Translation pending…')).not.toBeInTheDocument()
+  })
+
+  it('does not let a stale pending segment overwrite a snapshot-ready translation', async () => {
+    installFetch(transcriptFixture({ segments: [transcriptFixture().segments[0]], next_seq: 1 }))
+    renderPanel()
+    expect(await screen.findByText('Good day, I am the AI assistant.')).toBeInTheDocument()
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
+    const source = FakeEventSource.instances[0]
+    act(() => {
+      source.emit('segment', {
+        id: 's1',
+        call_id: 'call1',
+        seq: 1,
+        speaker: 'assistant',
+        original_text: 'Guten Tag, ich bin der KI-Assistent.',
+        original_language: 'de',
+        translation_state: 'pending',
+        occurred_at: '2026-12-19T09:02:01Z',
+      })
+    })
+    await waitFor(() => expect(screen.getByText('Good day, I am the AI assistant.')).toBeInTheDocument())
+    expect(screen.queryByText('Translation pending…')).not.toBeInTheDocument()
+  })
+
   it('shows incomplete and overrun notices and ends the stream on the terminal event', async () => {
     installFetch(transcriptFixture({ calls: transcriptFixture().calls.map((call) => ({ ...call, transcript_incomplete: true })) }))
     renderPanel()
