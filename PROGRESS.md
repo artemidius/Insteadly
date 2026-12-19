@@ -21,10 +21,11 @@
   migration `0008_transcript_segments.sql` merged as
   [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`)** (applied set
   `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete. **Stage 5A notifications +
-  audited support is in review/open as [PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a`** (migrations `0009`, `0010`;
-  applied set `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent). 5B retention/export/delete/
-  operations and 5C SEO/pilot remain unimplemented. Real-phone, G3a/b/c, legal/provider,
-  live-translation and consumer/tax/credit-term/retention/support gates remain open.
+  audited support merged as [PR #34](https://github.com/artemidius/Insteadly/pull/34)
+  (`c257b03`)** (migrations `0009`, `0010`; applied set `{1,2,4,5,6,7,8,9,10}`; version 3
+  stays absent). 5B retention/export/delete/operations is in implementation; 5C SEO/pilot
+  remains unstarted. Real-phone, G3a/b/c, legal/provider, live-translation and
+  consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -130,15 +131,14 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 4 Stage 5A — notifications/outbox/preferences and audited
-  support read path in review/open as [PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a` (migrations 0009/0010). Stage
-  4A/4B are merged. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
+- **Current chunk:** MVP Phase 4 Stage 5B — retention/export/delete, policy/holds/proof,
+  financial-link detach and operations on `feat/mvp-phase5b` (migration 0011). Stage 5A
+  merged; Stage 4 complete. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
   capture/translator default off; the real translator requires explicit health-data
-  approval. Notifications/email/support default off and are refused in production;
-  email is off/log only and the support path uses seeded test-only staff grants.
-- **First action of the next session:** review/merge 5A, then implement 5B only with
-  owner/counsel retention policy and synthetic fixtures; keep 5C SEO/pilot separate and
-  keep all live/legal/provider/support/retention gates open. Promote the existing
+  approval. Notifications/email/support default off and are refused in production.
+- **First action of the next session:** implement 5B only with owner/counsel retention
+  policy and synthetic fixtures; keep 5C SEO/pilot separate and keep all
+  live/legal/provider/support/retention/backup gates open. Promote the existing
   real-phone M0/M1 gates when an operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
@@ -191,9 +191,10 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 5A notifications + audited support in review/open (Europe/Vienna)
+### 2026-12-19 — MVP Stage 5A notifications + audited support merged (Europe/Vienna)
 
-- Implemented Stage 5A only: `0009_notifications.sql` (events, preferences, in-app read
+- Merged [PR #34](https://github.com/artemidius/Insteadly/pull/34) (`c257b03`) after
+  independent review fixes and green CI. Implemented Stage 5A only: `0009_notifications.sql` (events, preferences, in-app read
   model, email outbox, keyed suppressions, source watermarks/lease, source scan indexes)
   and `0010_support_audit.sql` (staff allowlist, JIT grants, append-only content-free
   audit with an UPDATE/DELETE trigger); applied set `{1,2,4,5,6,7,8,9,10}`, no version 3.
