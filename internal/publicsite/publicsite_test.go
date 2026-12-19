@@ -1107,3 +1107,43 @@ func TestCTALinksTargetAllowedAppRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestLivePricingHasNoTestPathAndRendersOnlyApprovedTaxDisplay(t *testing.T) {
+	site := siteForOptions(t, embeddedFS, defaultCfg(), nil, Options{
+		CheckoutEnabled: true, Live: true,
+		TaxDisplay: "Approved synthetic live tax display for tests",
+	})
+	rec := request(t, site, http.MethodGet, "/en/pricing", "example.test")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("live pricing status = %d", rec.Code)
+	}
+	body := bodyOf(rec)
+	if strings.Contains(body, "Test mode: pricing") || strings.Contains(body, "pricing_test_mode_notice") {
+		t.Error("live pricing rendered a test-mode notice")
+	}
+	if strings.Contains(body, "?pack=") || strings.Contains(body, `data-cta-id="pricing-pack-cta"`) {
+		t.Error("live pricing rendered Buy without an enabled gated market")
+	}
+	if !strings.Contains(body, "Approved synthetic live tax display for tests") {
+		t.Error("live pricing did not render the explicit approved tax display")
+	}
+	// Without an explicit approved display, no tax claim is invented.
+	noTax := siteForOptions(t, embeddedFS, defaultCfg(), nil, Options{CheckoutEnabled: true, Live: true})
+	noTaxBody := bodyOf(request(t, noTax, http.MethodGet, "/en/pricing", "example.test"))
+	if strings.Contains(noTaxBody, "Approved synthetic") || strings.Contains(noTaxBody, "Added at checkout") {
+		t.Error("pricing rendered an unapproved tax display")
+	}
+	// The approved display is live-only: a non-live composition carrying the same value
+	// must not turn it into a public tax claim.
+	nonLive := siteForOptions(t, embeddedFS, defaultCfg(), nil, Options{
+		CheckoutEnabled: true, TaxDisplay: "Approved synthetic live tax display for tests",
+	})
+	nonLiveBody := bodyOf(request(t, nonLive, http.MethodGet, "/en/pricing", "example.test"))
+	if strings.Contains(nonLiveBody, "Approved synthetic live tax display") {
+		t.Error("non-live pricing rendered the live tax display")
+	}
+	markets := bodyOf(request(t, site, http.MethodGet, "/en/markets", "example.test"))
+	if strings.Contains(markets, "Test market") {
+		t.Error("live markets page rendered a test-market label")
+	}
+}

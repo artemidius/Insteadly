@@ -42,7 +42,7 @@ func TestStage3BCreditsRoundTripAndConcurrentReserve(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	svc := &credits.Service{
 		Store: store, Catalogue: cat, Payments: pgFakePackPayments{}, Requests: store,
-		TestMode: true, Now: func() time.Time { return now },
+		Mode: domain.PaymentModeTest, Now: func() time.Time { return now },
 	}
 	checkout, err := svc.Checkout(ctx, credits.CheckoutInput{
 		UserID: user.ID, OfferID: "calls-5", MarketID: "at-vienna", IdempotencyKey: "pg-checkout",
@@ -53,6 +53,9 @@ func TestStage3BCreditsRoundTripAndConcurrentReserve(t *testing.T) {
 	purchase, err := svc.Purchase(ctx, user.ID, checkout.PurchaseID)
 	if err != nil {
 		t.Fatalf("Purchase: %v", err)
+	}
+	if purchase.Mode != domain.PaymentModeTest {
+		t.Fatalf("purchase mode = %q, want test", purchase.Mode)
 	}
 	subtotal := purchase.PriceMinor
 	tax := int64(0)

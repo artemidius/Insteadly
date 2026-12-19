@@ -16,14 +16,21 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-// PackConfig configures the separate call-pack payment adapter. SecretKey must be a
-// test-mode key; WebhookSecret is the separate pack endpoint secret and is never logged.
+// PackConfig configures the separate call-pack payment adapter. Mode is explicit: test
+// requires sk_test_ and live requires sk_live_. WebhookSecret is the matching separate
+// pack endpoint secret and is never logged. Live tax/invoice inputs are explicit owner
+// choices; nothing is inferred from a Price or from the account.
 type PackConfig struct {
-	SecretKey     string // sk_test_… (secret; never logged)
-	WebhookSecret string // whsec_… for /webhooks/payments/stripe/credits (secret)
-	PublicURL     string // server origin for Checkout success/cancel URLs
-	BaseURL       string // test-only API origin override (fake server); "" = Stripe default
-	Logger        *slog.Logger
+	Mode            domain.PaymentMode
+	SecretKey       string // sk_test_… / sk_live_… (secret; never logged)
+	WebhookSecret   string // whsec_… for /webhooks/payments/stripe/credits (secret)
+	PublicURL       string // server origin for Checkout success/cancel URLs
+	BaseURL         string // fake-server API origin override; "" = Stripe default
+	AutomaticTax    bool   // live: explicit owner Stripe Tax choice
+	InvoiceCreation bool   // live: explicit owner/accountant invoice choice
+	ProductTaxCode  string // live: approved product tax code when Stripe Tax is enabled
+	TaxTreatment    domain.TaxTreatment
+	Logger          *slog.Logger
 }
 
 // PackAdapter is the test-mode Stripe implementation of ports.CallPackPayments and the
@@ -38,24 +45,50 @@ type PackAdapter struct {
 var _ ports.CallPackPayments = (*PackAdapter)(nil)
 var _ ports.PackPaymentReconciler = (*PackAdapter)(nil)
 
-// NewPackAdapter validates the test-mode configuration and builds a Stripe client. It
-// performs no network I/O and rejects live/restricted-live keys.
+// NewPackAdapter validates the mode-specific configuration and builds a Stripe client. It
+// performs no network I/O and rejects wrong-mode/restricted keys.
 func NewPackAdapter(cfg PackConfig) (*PackAdapter, error) {
 	cfg.SecretKey = strings.TrimSpace(cfg.SecretKey)
 	cfg.WebhookSecret = strings.TrimSpace(cfg.WebhookSecret)
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
-	switch {
-	case cfg.SecretKey == "":
+	cfg.ProductTaxCode = strings.TrimSpace(cfg.ProductTaxCode)
+	switch cfg.Mode {
+	case domain.PaymentModeTest:
+		if !strings.HasPrefix(cfg.SecretKey, "sk_test_") {
+			return nil, fmt.Errorf("stripe pack: a test-mode secret key with prefix sk_test_ is required")
+		}
+		if cfg.AutomaticTax || cfg.InvoiceCreation || cfg.ProductTaxCode != "" || cfg.TaxTreatment != "" {
+			return nil, fmt.Errorf("stripe pack: live tax/invoice settings are refused in test mode")
+		}
+	case domain.PaymentModeLive:
+		if !strings.HasPrefix(cfg.SecretKey, "sk_live_") {
+			return nil, fmt.Errorf("stripe pack: a live-mode secret key with prefix sk_live_ is required")
+		}
+		if cfg.TaxTreatment != domain.TaxTreatmentInclusive && cfg.TaxTreatment != domain.TaxTreatmentExclusive {
+			return nil, fmt.Errorf("stripe pack: live mode requires explicit inclusive or exclusive tax treatment")
+		}
+		if cfg.AutomaticTax && cfg.ProductTaxCode == "" {
+			return nil, fmt.Errorf("stripe pack: live mode with automatic tax requires an approved product tax code")
+		}
+	default:
+		return nil, fmt.Errorf("stripe pack: a test or live mode is required")
+	}
+	if cfg.SecretKey == "" {
 		return nil, fmt.Errorf("stripe pack: secret key is required")
-	case !strings.HasPrefix(cfg.SecretKey, "sk_test_"):
-		return nil, fmt.Errorf("stripe pack: a test-mode secret key is required")
-	case cfg.PublicURL == "":
+	}
+	if cfg.WebhookSecret == "" {
+		return nil, fmt.Errorf("stripe pack: webhook secret is required")
+	}
+	if cfg.PublicURL == "" {
 		return nil, fmt.Errorf("stripe pack: public url is required")
 	}
 	u, err := url.Parse(cfg.PublicURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("stripe pack: public url must be an absolute http(s) URL")
+	}
+	if cfg.Mode == domain.PaymentModeLive && u.Scheme != "https" {
+		return nil, fmt.Errorf("stripe pack: live mode requires an https public url")
 	}
 	log := cfg.Logger
 	if log == nil {
@@ -87,6 +120,14 @@ func (a *PackAdapter) CreatePackCheckout(ctx context.Context, in domain.PackChec
 	if strings.TrimSpace(string(in.Purchase.ID)) == "" {
 		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: purchase id is required")
 	}
+	if in.Purchase.Mode != a.cfg.Mode {
+		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: purchase mode does not match the adapter mode")
+	}
+	if a.cfg.Mode == domain.PaymentModeLive {
+		if err := a.validateLivePrice(ctx, in.Purchase, in.PriceID); err != nil {
+			return domain.PackCheckoutSession{}, err
+		}
+	}
 	metadata := map[string]string{
 		"purchase_id":   string(in.Purchase.ID),
 		"offer_id":      in.Purchase.OfferID,
@@ -106,12 +147,23 @@ func (a *PackAdapter) CreatePackCheckout(ctx context.Context, in domain.PackChec
 		PaymentIntentData: &stripe.CheckoutSessionCreatePaymentIntentDataParams{
 			Metadata: metadata,
 		},
+	}
+	if a.cfg.Mode == domain.PaymentModeTest {
 		// Test-mode workaround: this Stripe account enables Managed Payments by default,
-		// which rejects catalogue test Prices without a product tax code. Final tax,
-		// Managed Payments and live setup remain open decisions; no tax code is invented.
-		ManagedPayments: &stripe.CheckoutSessionCreateManagedPaymentsParams{
+		// which rejects catalogue test Prices without a product tax code. It must never
+		// leak into live mode or imply a tax decision.
+		params.ManagedPayments = &stripe.CheckoutSessionCreateManagedPaymentsParams{
 			Enabled: stripe.Bool(false),
-		},
+		}
+	}
+	if a.cfg.Mode == domain.PaymentModeLive {
+		if a.cfg.AutomaticTax {
+			params.AutomaticTax = &stripe.CheckoutSessionCreateAutomaticTaxParams{Enabled: stripe.Bool(true)}
+			params.BillingAddressCollection = stripe.String(string(stripe.CheckoutSessionBillingAddressCollectionRequired))
+		}
+		if a.cfg.InvoiceCreation {
+			params.InvoiceCreation = &stripe.CheckoutSessionCreateInvoiceCreationParams{Enabled: stripe.Bool(true)}
+		}
 	}
 	params.SetIdempotencyKey("pack-checkout:" + string(in.Purchase.ID))
 	session, err := a.client.V1CheckoutSessions.Create(ctx, params)
@@ -121,18 +173,27 @@ func (a *PackAdapter) CreatePackCheckout(ctx context.Context, in domain.PackChec
 	if strings.TrimSpace(session.ID) == "" || strings.TrimSpace(session.URL) == "" {
 		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: checkout session is incomplete")
 	}
+	if session.Livemode != (a.cfg.Mode == domain.PaymentModeLive) {
+		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: checkout session livemode does not match the adapter mode")
+	}
 	return domain.PackCheckoutSession{URL: session.URL, SessionID: session.ID}, nil
 }
 
 // RetrievePackCheckout retrieves the purchase's existing Checkout Session. A purchase
 // cannot be recreated into a second payable session.
 func (a *PackAdapter) RetrievePackCheckout(ctx context.Context, purchase domain.Purchase) (domain.PackCheckoutSession, error) {
+	if purchase.Mode != a.cfg.Mode {
+		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: purchase mode does not match the adapter mode")
+	}
 	if strings.TrimSpace(purchase.StripeCheckoutSessionID) == "" {
 		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: purchase has no checkout session")
 	}
 	session, err := a.client.V1CheckoutSessions.Retrieve(ctx, purchase.StripeCheckoutSessionID, nil)
 	if err != nil {
 		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: retrieve checkout session: %w", err)
+	}
+	if session.Livemode != (a.cfg.Mode == domain.PaymentModeLive) {
+		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: checkout session livemode does not match the adapter mode")
 	}
 	if strings.TrimSpace(session.URL) == "" {
 		return domain.PackCheckoutSession{}, fmt.Errorf("stripe pack: checkout session has no URL")
@@ -159,6 +220,9 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 	if err != nil {
 		return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: verify webhook: %w", err)
 	}
+	if !a.livemodeMatches(event.Livemode) {
+		return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: webhook event livemode does not match the adapter mode")
+	}
 	ev := domain.PackPaymentEvent{
 		EventID: event.ID, Type: string(event.Type),
 		OccurredAt: time.Unix(event.Created, 0).UTC(),
@@ -174,6 +238,9 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 		var session stripe.CheckoutSession
 		if err := json.Unmarshal(event.Data.Raw, &session); err != nil {
 			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: decode checkout session: %w", err)
+		}
+		if !a.livemodeMatches(session.Livemode) {
+			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: checkout session livemode does not match the adapter mode")
 		}
 		ev.PurchaseID = purchaseIDFromMetadata(session.Metadata)
 		ev.SessionID = session.ID
@@ -194,6 +261,7 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 		ev.Currency = strings.ToUpper(string(session.Currency))
 		if session.Invoice != nil {
 			ev.InvoiceID = session.Invoice.ID
+			ev.InvoiceURL = session.Invoice.HostedInvoiceURL
 		}
 		if session.PaymentIntent != nil && session.PaymentIntent.LatestCharge != nil {
 			ev.ReceiptURL = session.PaymentIntent.LatestCharge.ReceiptURL
@@ -206,6 +274,9 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 		var charge stripe.Charge
 		if err := json.Unmarshal(event.Data.Raw, &charge); err != nil {
 			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: decode charge: %w", err)
+		}
+		if !a.livemodeMatches(charge.Livemode) {
+			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: charge livemode does not match the adapter mode")
 		}
 		ev.PurchaseID = purchaseIDFromMetadata(charge.Metadata)
 		if charge.PaymentIntent != nil {
@@ -229,6 +300,9 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 		var dispute stripe.Dispute
 		if err := json.Unmarshal(event.Data.Raw, &dispute); err != nil {
 			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: decode dispute: %w", err)
+		}
+		if !a.livemodeMatches(dispute.Livemode) {
+			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: dispute livemode does not match the adapter mode")
 		}
 		ev.DisputeID = dispute.ID
 		ev.DisputeStatus = string(dispute.Status)
@@ -256,12 +330,18 @@ func purchaseIDFromMetadata(metadata map[string]string) *domain.PurchaseID {
 // InspectPackPayment returns the provider session state for the operator reconciliation
 // report. It never mutates credits.
 func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Purchase) (domain.PackPaymentInspection, error) {
+	if purchase.Mode != a.cfg.Mode {
+		return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: purchase mode does not match the adapter mode")
+	}
 	if strings.TrimSpace(purchase.StripeCheckoutSessionID) == "" {
 		return domain.PackPaymentInspection{}, nil
 	}
 	session, err := a.client.V1CheckoutSessions.Retrieve(ctx, purchase.StripeCheckoutSessionID, nil)
 	if err != nil {
 		return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve checkout session: %w", err)
+	}
+	if !a.livemodeMatches(session.Livemode) {
+		return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: checkout session livemode does not match the adapter mode")
 	}
 	out := domain.PackPaymentInspection{
 		SessionID:        session.ID,
@@ -281,6 +361,9 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 		if err != nil {
 			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve payment intent: %w", err)
 		}
+		if !a.livemodeMatches(paymentIntent.Livemode) {
+			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: payment intent livemode does not match the adapter mode")
+		}
 		out.PaymentIntentID = paymentIntent.ID
 		chargeID := ""
 		if paymentIntent.LatestCharge != nil {
@@ -294,6 +377,9 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 			if err != nil {
 				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve charge: %w", err)
 			}
+			if !a.livemodeMatches(charge.Livemode) {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: charge livemode does not match the adapter mode")
+			}
 			out.ReceiptURL = charge.ReceiptURL
 			out.RefundedAmountMinor = charge.AmountRefunded
 			chargeDisputed = charge.Disputed
@@ -304,6 +390,9 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 			dispute, err := a.client.V1Disputes.Retrieve(ctx, purchase.StripeDisputeID, nil)
 			if err != nil {
 				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve dispute: %w", err)
+			}
+			if !a.livemodeMatches(dispute.Livemode) {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: dispute livemode does not match the adapter mode")
 			}
 			out.DisputeID = dispute.ID
 			out.DisputeStatus = string(dispute.Status)
@@ -326,6 +415,9 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 				}
 			}
 			if latest != nil {
+				if !a.livemodeMatches(latest.Livemode) {
+					return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: dispute livemode does not match the adapter mode")
+				}
 				out.DisputeID = latest.ID
 				out.DisputeStatus = string(latest.Status)
 			} else {
@@ -337,6 +429,17 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 	}
 	if session.Invoice != nil {
 		out.InvoiceID = session.Invoice.ID
+		out.InvoiceURL = session.Invoice.HostedInvoiceURL
+		if strings.TrimSpace(out.InvoiceID) != "" && out.InvoiceURL == "" {
+			invoice, err := a.client.V1Invoices.Retrieve(ctx, out.InvoiceID, nil)
+			if err != nil {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve invoice: %w", err)
+			}
+			if !a.livemodeMatches(invoice.Livemode) {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: invoice livemode does not match the adapter mode")
+			}
+			out.InvoiceURL = invoice.HostedInvoiceURL
+		}
 	}
 	return out, nil
 }

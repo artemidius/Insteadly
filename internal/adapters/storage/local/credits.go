@@ -66,6 +66,15 @@ func (s *Store) loadCreditState() (*creditState, error) {
 	if state.Events == nil {
 		state.Events = map[string]domain.ProcessedStripeEvent{}
 	}
+	for id, purchase := range state.Purchases {
+		if purchase.Mode == "" {
+			// Local records written before live mode existed are test records.
+			purchase.Mode = domain.PaymentModeTest
+			state.Purchases[id] = purchase
+		} else if !purchase.Mode.Stamped() {
+			return nil, fmt.Errorf("local credits: purchase %s has invalid mode %q", id, purchase.Mode)
+		}
+	}
 	return state, nil
 }
 
@@ -370,6 +379,9 @@ func (t *localCreditTx) ListPurchases(userID domain.UserID) ([]domain.Purchase, 
 }
 
 func (t *localCreditTx) InsertPurchase(p domain.Purchase) error {
+	if !p.Mode.Stamped() {
+		return fmt.Errorf("local credits: purchase %s: %w", p.ID, ports.ErrInvalidInput)
+	}
 	if _, ok := t.state.Purchases[p.ID]; ok {
 		return fmt.Errorf("local credits: purchase %s: %w", p.ID, ports.ErrConflict)
 	}
@@ -386,6 +398,9 @@ func (t *localCreditTx) UpdatePurchase(p domain.Purchase) error {
 	existing, ok := t.state.Purchases[p.ID]
 	if !ok || existing.UserID != t.userID {
 		return fmt.Errorf("local credits: purchase %s: %w", p.ID, ports.ErrNotFound)
+	}
+	if !p.Mode.Stamped() {
+		return fmt.Errorf("local credits: purchase %s: %w", p.ID, ports.ErrInvalidInput)
 	}
 	t.state.Purchases[p.ID] = p
 	return nil

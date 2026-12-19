@@ -3,13 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
+	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
+	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
 )
@@ -126,7 +132,7 @@ func TestCLIReportIsReadOnlyAndPIIFree(t *testing.T) {
 }
 
 func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
-	shipping, err := openCatalogue("")
+	shipping, err := openCatalogue("", config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +145,7 @@ func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
 			t.Fatal("default CLI catalogue must remain shipping/fail-closed")
 		}
 	}
-	paymentTest, err := openCatalogue("payment_test")
+	paymentTest, err := openCatalogue("payment_test", config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +159,196 @@ func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
 	if len(snapshot.Markets) != 1 || !snapshot.Markets[0].Enabled || len(snapshot.Markets[0].CallLanguages) != 1 || snapshot.Markets[0].CallLanguages[0] != "de" {
 		t.Errorf("CLI payment-test market = %+v", snapshot.Markets)
 	}
-	if _, err := openCatalogue("bogus"); err == nil {
+	if _, err := openCatalogue("bogus", config.Config{}); err == nil {
 		t.Fatal("unknown CLI catalogue mode accepted")
+	}
+}
+
+type cliFakePackPayments struct{}
+
+func (cliFakePackPayments) CreatePackCheckout(_ context.Context, in domain.PackCheckoutInput) (domain.PackCheckoutSession, error) {
+	return domain.PackCheckoutSession{
+		URL: "https://checkout.stripe.test/" + string(in.Purchase.ID), SessionID: "cs_cli_" + string(in.Purchase.ID),
+	}, nil
+}
+
+func (cliFakePackPayments) RetrievePackCheckout(_ context.Context, p domain.Purchase) (domain.PackCheckoutSession, error) {
+	return domain.PackCheckoutSession{URL: "https://checkout.stripe.test/" + string(p.ID), SessionID: p.StripeCheckoutSessionID}, nil
+}
+
+func (cliFakePackPayments) HandleWebhook(context.Context, []byte, string) (domain.PackPaymentEvent, bool, error) {
+	return domain.PackPaymentEvent{}, false, nil
+}
+
+func seedCLIReconcilePurchase(t *testing.T, dir string, mode domain.PaymentMode, key string) domain.Purchase {
+	t.Helper()
+	store, err := local.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := cataloguefixture.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &credits.Service{
+		Store: store, Catalogue: cat, Payments: cliFakePackPayments{}, Requests: store,
+		Mode: mode, Now: func() time.Time { return now },
+	}
+	user := domain.UserID("33333333333333333333333333333333")
+	checkout, err := svc.Checkout(context.Background(), credits.CheckoutInput{
+		UserID: user, OfferID: "calls-5", MarketID: "at-vienna", IdempotencyKey: key,
+	})
+	if err != nil {
+		t.Fatalf("Checkout: %v", err)
+	}
+	purchase, err := svc.Purchase(context.Background(), user, checkout.PurchaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subtotal, total := purchase.PriceMinor, purchase.PriceMinor
+	tax := int64(0)
+	ev := domain.PackPaymentEvent{
+		EventID: "evt_" + key, Type: "checkout.session.completed", PurchaseID: &purchase.ID,
+		SessionID: purchase.StripeCheckoutSessionID, PaymentIntentID: "pi_" + key, Paid: true,
+		PaymentStatus: "paid", AmountSubtotalMinor: &subtotal, AmountTaxMinor: &tax,
+		AmountTotalMinor: &total, Currency: "EUR", OccurredAt: now,
+	}
+	if err := svc.ApplyPaymentEvent(context.Background(), ev); err != nil {
+		t.Fatalf("ApplyPaymentEvent: %v", err)
+	}
+	paid, err := svc.Purchase(context.Background(), user, purchase.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paid.Status != domain.PurchasePaid || paid.StripePaymentIntentID == "" {
+		t.Fatalf("seeded purchase not paid: %+v", paid)
+	}
+	return paid
+}
+
+func newCLIReconcileStripe(t *testing.T, live bool, purchase domain.Purchase) *httptest.Server {
+	t.Helper()
+	chargeID := "ch_" + string(purchase.ID)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/checkout/sessions/" + purchase.StripeCheckoutSessionID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": purchase.StripeCheckoutSessionID, "object": "checkout.session", "livemode": live,
+				"payment_status": "paid", "amount_total": purchase.PriceMinor, "currency": "eur",
+				"payment_intent": purchase.StripePaymentIntentID,
+			})
+		case "/v1/payment_intents/" + purchase.StripePaymentIntentID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": purchase.StripePaymentIntentID, "object": "payment_intent", "livemode": live,
+				"latest_charge": chargeID,
+			})
+		case "/v1/charges/" + chargeID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": chargeID, "object": "charge", "livemode": live,
+				"amount": purchase.PriceMinor, "amount_refunded": 0, "currency": "eur",
+			})
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func reconcileCLIForMode(t *testing.T, dir string, mode domain.PaymentMode, serverURL string) (string, error) {
+	t.Helper()
+	cfg := config.Config{
+		Environment: "development",
+		HTTP:        config.HTTP{PublicURL: "https://example.test"},
+		Storage:     config.Storage{Provider: "local", Local: config.Local{Dir: dir}},
+		Catalogue:   config.Catalogue{Mode: "shipping"},
+		Payments:    config.Payments{Stripe: config.Stripe{SecretKey: "sk_test_cli"}},
+		CallPacks: config.CallPacks{
+			Mode:                       string(mode),
+			StripeCreditsWebhookSecret: "whsec_cli_test",
+		},
+	}
+	if mode == domain.PaymentModeLive {
+		cfg.Environment = "production"
+		cfg.Payments.Stripe.SecretKey = "sk_live_cli"
+		cfg.CallPacks.StripeCreditsLiveWebhookSecret = "whsec_cli_live"
+		cfg.CallPacks.TaxTreatment = "inclusive"
+		cfg.CallPacks.StripeTax = "disabled"
+		cfg.CallPacks.InvoiceCreation = "disabled"
+		cfg.CallPacks.TaxDisplay = "Approved synthetic tax display"
+	}
+	deps := reconcileDependencies{
+		loadConfig:  func() (config.Config, error) { return cfg, nil },
+		openService: openService,
+		buildAdapter: func(cfg config.Config) (*paymentsstripe.PackAdapter, error) {
+			webhookSecret := cfg.CallPacks.StripeCreditsWebhookSecret
+			if mode == domain.PaymentModeLive {
+				webhookSecret = cfg.CallPacks.StripeCreditsLiveWebhookSecret
+			}
+			return paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+				Mode: mode, SecretKey: cfg.Payments.Stripe.SecretKey, WebhookSecret: webhookSecret,
+				PublicURL: cfg.HTTP.PublicURL, BaseURL: serverURL,
+				TaxTreatment: domain.TaxTreatment(cfg.CallPacks.TaxTreatment),
+			})
+		},
+	}
+	var stdout, stderr bytes.Buffer
+	err := runReconcileWithDependencies(nil, &stdout, &stderr, deps)
+	return stdout.String(), err
+}
+
+func TestCLIReconcileTestAndLiveAgainstFakeStripe(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode domain.PaymentMode
+	}{
+		{name: "test", mode: domain.PaymentModeTest},
+		{name: "live", mode: domain.PaymentModeLive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			purchase := seedCLIReconcilePurchase(t, dir, tc.mode, "reconcile-"+tc.name)
+			server := newCLIReconcileStripe(t, tc.mode == domain.PaymentModeLive, purchase)
+			stateBefore, readErr := os.ReadFile(filepath.Join(dir, "credits", "state.json"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			out, err := reconcileCLIForMode(t, dir, tc.mode, server.URL)
+			if err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			if !strings.Contains(out, "reconciled 1 purchases") || !strings.Contains(out, string(purchase.ID)) {
+				t.Fatalf("reconcile output = %q", out)
+			}
+			if strings.Contains(out, "mismatches= ") {
+				t.Fatalf("unexpected mismatches: %q", out)
+			}
+			stateAfter, readErr := os.ReadFile(filepath.Join(dir, "credits", "state.json"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if !bytes.Equal(stateBefore, stateAfter) {
+				t.Error("reconcile mutated the local store")
+			}
+		})
+	}
+}
+
+func TestCLIReconcileTestModeScopesReadsAndLiveModeGuardsTestStore(t *testing.T) {
+	dir := t.TempDir()
+	testPurchase := seedCLIReconcilePurchase(t, dir, domain.PaymentModeTest, "scope-test")
+	_ = seedCLIReconcilePurchase(t, dir, domain.PaymentModeLive, "scope-live")
+	server := newCLIReconcileStripe(t, false, testPurchase)
+	out, err := reconcileCLIForMode(t, dir, domain.PaymentModeTest, server.URL)
+	if err != nil {
+		t.Fatalf("test reconcile: %v", err)
+	}
+	if !strings.Contains(out, "reconciled 1 purchases") {
+		t.Fatalf("test reconcile did not scope to test purchases: %q", out)
+	}
+	if _, err := reconcileCLIForMode(t, dir, domain.PaymentModeLive, server.URL); err == nil || !strings.Contains(err.Error(), "test-mode purchase") {
+		t.Fatalf("live reconcile over a test store err = %v", err)
 	}
 }

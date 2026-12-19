@@ -327,7 +327,7 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 		return resolveLegalTokens(text, s.content.Identity, draftToken, page.Reviewed && !page.Provisional)
 	}
 	blocks := make([]blockView, 0, len(page.Blocks)+1)
-	if page.ID == "pricing" && s.options.PaymentTest {
+	if page.ID == "pricing" && s.options.PaymentTest && !s.options.Live {
 		blocks = append(blocks, blockView{
 			Type:    "notice",
 			Variant: "warning",
@@ -386,12 +386,19 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 				}
 				bv.Packs = append(bv.Packs, row)
 			}
+			if s.options.Live && strings.TrimSpace(s.options.TaxDisplay) != "" {
+				blocks = append(blocks, blockView{
+					Type:    "notice",
+					Variant: "info",
+					Text:    s.options.TaxDisplay,
+				})
+			}
 		case "market_table":
 			for _, market := range opts.markets {
 				availability := messages["market_unavailable"]
 				if market.Enabled && market.Gates.All() {
 					availability = messages["market_available"]
-					if s.options.PaymentTest {
+					if s.options.PaymentTest && !s.options.Live {
 						availability = messages["market_test_label"]
 					}
 				}

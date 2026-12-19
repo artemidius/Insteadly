@@ -37,7 +37,7 @@ type creditsStage struct {
 	packServer *httptest.Server
 }
 
-func newFakePackStripeForHTTP(t *testing.T) *httptest.Server {
+func newFakePackStripeForHTTPMode(t *testing.T, live bool) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
 	sessions := map[string]string{}
@@ -55,7 +55,7 @@ func newFakePackStripeForHTTP(t *testing.T) *httptest.Server {
 			sessions[sessionID] = "https://checkout.stripe.test/pay/" + sessionID
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": sessionID, "object": "checkout.session",
+				"id": sessionID, "object": "checkout.session", "livemode": live,
 				"url": "https://checkout.stripe.test/pay/" + sessionID,
 			})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/checkout/sessions/"):
@@ -64,7 +64,18 @@ func newFakePackStripeForHTTP(t *testing.T) *httptest.Server {
 			url := sessions[sessionID]
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": sessionID, "object": "checkout.session", "url": url,
+				"id": sessionID, "object": "checkout.session", "livemode": live, "url": url,
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/prices/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": strings.TrimPrefix(r.URL.Path, "/v1/prices/"), "object": "price", "livemode": live,
+				"active": true, "type": "one_time", "billing_scheme": "per_unit",
+				"currency": "eur", "unit_amount": 399, "tax_behavior": "inclusive",
+				"product": "prod_http_live",
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/products/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "prod_http_live", "object": "product", "livemode": live, "active": true,
 			})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
@@ -105,20 +116,33 @@ func newCreditsStageWithCatalogue(t *testing.T, mutate func(*config.Config), sou
 		}
 	}
 	a.Catalogue = cat
-	packServer := newFakePackStripeForHTTP(t)
+	packServer := newFakePackStripeForHTTPMode(t, cfg.CallPacks.Mode == "live")
+	adapterMode := domain.PaymentMode(cfg.CallPacks.Mode)
+	if !adapterMode.CheckoutEnabled() {
+		adapterMode = domain.PaymentModeTest
+	}
+	webhookSecret := cfg.CallPacks.StripeCreditsWebhookSecret
+	if adapterMode == domain.PaymentModeLive {
+		webhookSecret = cfg.CallPacks.StripeCreditsLiveWebhookSecret
+	}
 	adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
-		SecretKey: "sk_test_http", WebhookSecret: "whsec_test_pack",
+		Mode:      adapterMode,
+		SecretKey: cfg.Payments.Stripe.SecretKey, WebhookSecret: webhookSecret,
 		PublicURL: "https://example.test", BaseURL: packServer.URL,
+		AutomaticTax:    cfg.CallPacks.StripeTax == "enabled",
+		InvoiceCreation: cfg.CallPacks.InvoiceCreation == "enabled",
+		ProductTaxCode:  cfg.CallPacks.ProductTaxCode,
+		TaxTreatment:    domain.TaxTreatment(cfg.CallPacks.TaxTreatment),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc := &corecredits.Service{
 		Store: store, Catalogue: cat, Payments: adapter, Reconciler: adapter,
-		Requests: store, TestMode: cfg.CallPacks.Mode == "test",
+		Requests: store, Mode: domain.PaymentMode(cfg.CallPacks.Mode), TaxDisplay: cfg.CallPacks.TaxDisplay,
 	}
 	a.Credits = svc
-	if cfg.CallPacks.Mode == "test" {
+	if cfg.CallPacks.Mode == "test" || cfg.CallPacks.Mode == "live" {
 		a.PackPayments = adapter
 	}
 	a.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -529,6 +553,68 @@ func TestCreditsWebhookRouteOnlyInTestMode(t *testing.T) {
 	resp = creditsRequest(t, h, http.MethodGet, "/api/v1/credits/packs?market_id=at-vienna", "", cookie)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("disabled-mode packs status = %d, want 503", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestCreditsLiveModeUsesLiveProjectionAndSignedLiveWebhook(t *testing.T) {
+	h := newCreditsStage(t, func(cfg *config.Config) {
+		cfg.CallPacks.Mode = "live"
+		cfg.CallPacks.StripeCreditsLiveWebhookSecret = "whsec_live_http"
+		cfg.CallPacks.TaxTreatment = "inclusive"
+		cfg.CallPacks.StripeTax = "disabled"
+		cfg.CallPacks.InvoiceCreation = "disabled"
+		cfg.CallPacks.TaxDisplay = "Approved synthetic live tax display"
+		cfg.Catalogue.Mode = "live"
+		cfg.Payments.Stripe.SecretKey = "sk_live_http"
+	})
+	cookie := signInCredits(t, h, "uid-credits-live", "credits-live@example.test", "+43123450009")
+	resp := creditsRequest(t, h, http.MethodGet, "/api/v1/credits/packs?market_id=at-vienna", "", cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("live packs status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var packs corecredits.PacksResult
+	decodeCreditsBody(t, resp, &packs)
+	if packs.TestMode || packs.TaxDisplay != "Approved synthetic live tax display" || !packs.CheckoutAvailable || len(packs.Packs) != 3 {
+		t.Fatalf("live packs = %+v", packs)
+	}
+	body := `{"offer_id":"calls-5","market_id":"at-vienna","idempotency_key":"live-route-1"}`
+	resp = creditsRequest(t, h, http.MethodPost, "/api/v1/credits/checkout", body, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("live checkout status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var checkout creditsCheckoutResponse
+	decodeCreditsBody(t, resp, &checkout)
+	user, err := h.store.GetUserByEmail(context.Background(), "credits-live@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	purchase, err := h.credits.Purchase(context.Background(), user.ID, domain.PurchaseID(checkout.PurchaseID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if purchase.Mode != domain.PaymentModeLive {
+		t.Fatalf("live purchase mode = %q", purchase.Mode)
+	}
+	payload := packEventPayload("evt_live_http_paid", "checkout.session.completed", purchase, purchase.StripeCheckoutSessionID, 0)
+	payload = strings.Replace(payload, `"object": "event",`, `"object": "event", "livemode": true,`, 1)
+	payload = strings.Replace(payload, `"object": "checkout.session",`, `"object": "checkout.session", "livemode": true,`, 1)
+	resp = postSignedPackEvent(t, h, payload, "whsec_live_http")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("live webhook status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	_ = resp.Body.Close()
+	paid, err := h.credits.Purchase(context.Background(), user.ID, purchase.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paid.Status != domain.PurchasePaid {
+		t.Fatalf("live purchase not paid: %+v", paid)
+	}
+	// The live route is mounted with the live secret; a test-signed event is rejected.
+	resp = postSignedPackEvent(t, h, payload, "whsec_test_pack")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("test-signed event on live endpoint status = %d, want 400", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
 }

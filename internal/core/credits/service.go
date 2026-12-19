@@ -38,11 +38,13 @@ type Pack struct {
 	Version        string `json:"version"`
 }
 
-// PacksResult is the GET /credits/packs payload.
+// PacksResult is the GET /credits/packs payload. test_mode is exposed only in test mode;
+// tax_display is the owner/counsel-approved live copy and is never synthesized here.
 type PacksResult struct {
 	Packs             []Pack `json:"packs"`
-	TestMode          bool   `json:"test_mode"`
+	TestMode          bool   `json:"test_mode,omitempty"`
 	CheckoutAvailable bool   `json:"checkout_available"`
+	TaxDisplay        string `json:"tax_display,omitempty"`
 }
 
 // CheckoutResult is the server-derived Checkout redirect and purchase identity.
@@ -128,8 +130,11 @@ type Service struct {
 	Requests     ports.CallCardStore
 	Restrictions ports.AccountRestrictionReader
 	Metrics      *metrics.Registry
-	TestMode     bool
-	Now          func() time.Time
+	// Mode is the explicit payment mode. disabled means no checkout, while test/live
+	// isolate purchases, owner reads and reconciliation.
+	Mode       domain.PaymentMode
+	TaxDisplay string
+	Now        func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -140,7 +145,53 @@ func (s *Service) now() time.Time {
 }
 
 func (s *Service) checkoutEnabled() bool {
-	return s != nil && s.TestMode && s.Payments != nil && s.Store != nil
+	return s != nil && s.Mode.CheckoutEnabled() && s.Payments != nil && s.Store != nil
+}
+
+// ValidateLiveStore is the production live-mode guard: a live composition must not start
+// over a store containing any test-mode purchase (including legacy rows without a mode).
+func ValidateLiveStore(ctx context.Context, store ports.CreditStore) error {
+	if store == nil {
+		return ports.ErrInvalidInput
+	}
+	purchases, err := store.ListAllPurchases(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range purchases {
+		if p.Mode != domain.PaymentModeLive {
+			return fmt.Errorf("credits: live mode refuses a store containing test-mode purchase %s", p.ID)
+		}
+	}
+	return nil
+}
+
+// ValidateLiveStore runs the live-mode store guard through this service's store.
+func (s *Service) ValidateLiveStore(ctx context.Context) error {
+	if s == nil || s.Mode != domain.PaymentModeLive {
+		return nil
+	}
+	return ValidateLiveStore(ctx, s.Store)
+}
+
+// modeVisible reports whether a purchase belongs to the service's active mode. With
+// checkout disabled (no active payment mode) historical purchases stay visible so an
+// emergency disable does not hide records; active test/live modes are strictly isolated.
+func (s *Service) modeVisible(p domain.Purchase) bool {
+	if s == nil || !s.Mode.CheckoutEnabled() {
+		return true
+	}
+	return p.Mode == s.Mode
+}
+
+func (s *Service) visiblePurchases(purchases []domain.Purchase) []domain.Purchase {
+	out := make([]domain.Purchase, 0, len(purchases))
+	for _, p := range purchases {
+		if s.modeVisible(p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (s *Service) cataloguePacks(ctx context.Context, marketID string) (domain.CatalogueSnapshot, []domain.PackOffer, error) {
@@ -173,7 +224,13 @@ func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, erro
 		}
 		return PacksResult{}, err
 	}
-	res := PacksResult{Packs: make([]Pack, 0, len(packs)), TestMode: s.TestMode}
+	res := PacksResult{Packs: make([]Pack, 0, len(packs))}
+	if s.Mode == domain.PaymentModeTest {
+		res.TestMode = true
+	}
+	if s.Mode == domain.PaymentModeLive {
+		res.TaxDisplay = s.TaxDisplay
+	}
 	var market domain.Market
 	if marketID != "" {
 		if m, ok := marketByID(snapshot, marketID); ok {
@@ -196,7 +253,7 @@ func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, erro
 // Checkout validates the server catalogue gates, idempotently snapshots a pending
 // purchase and creates (or retrieves) a test-mode one-time Checkout Session.
 func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResult, error) {
-	if !s.checkoutEnabled() {
+	if !s.checkoutEnabled() || !s.Mode.Stamped() {
 		return CheckoutResult{}, ports.ErrPaymentsUnavailable
 	}
 	if s.Restrictions != nil {
@@ -255,6 +312,7 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 			ID: domain.NewPurchaseID(), UserID: in.UserID,
 			OfferID: offer.OfferID, OfferVersion: offer.Version,
 			MarketID: market.ID, MarketTimezone: market.Timezone,
+			Mode:    s.Mode,
 			Credits: offer.Credits, ValidityMonths: offer.ValidityMonths,
 			PriceMinor: offer.PriceMinor, Currency: offer.Currency,
 			TaxTreatment: offer.TaxTreatment, StripePriceID: *offer.StripePriceID,
@@ -300,14 +358,26 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 	return CheckoutResult{URL: session.URL, PurchaseID: purchase.ID}, nil
 }
 
-// Purchase returns one owner purchase or ports.ErrNotFound for cross-user/unknown ids.
+// Purchase returns one owner purchase or ports.ErrNotFound for cross-user/unknown ids and
+// for a purchase in another active payment mode.
 func (s *Service) Purchase(ctx context.Context, userID domain.UserID, id domain.PurchaseID) (domain.Purchase, error) {
-	return s.Store.GetPurchase(ctx, userID, id)
+	p, err := s.Store.GetPurchase(ctx, userID, id)
+	if err != nil {
+		return domain.Purchase{}, err
+	}
+	if !s.modeVisible(p) {
+		return domain.Purchase{}, ports.ErrNotFound
+	}
+	return p, nil
 }
 
-// Purchases returns the owner purchases newest first.
+// Purchases returns the owner purchases newest first for the active payment mode.
 func (s *Service) Purchases(ctx context.Context, userID domain.UserID) ([]domain.Purchase, error) {
-	return s.Store.ListPurchases(ctx, userID)
+	purchases, err := s.Store.ListPurchases(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.visiblePurchases(purchases), nil
 }
 
 func rawAvailable(entries []domain.CreditLedgerEntry) int {

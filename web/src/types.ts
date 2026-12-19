@@ -475,8 +475,9 @@ export interface CreditPack {
 
 export interface CreditsPacksResponse {
   packs: CreditPack[]
-  test_mode: boolean
+  test_mode?: boolean
   checkout_available: boolean
+  tax_display?: string
 }
 
 export interface CreditsCheckoutInput {
@@ -546,6 +547,7 @@ export interface CreditPurchase {
   amount_total_minor?: number
   refunded_amount_minor: number
   receipt_url?: string
+  invoice_url?: string
   dispute_status?: string
   paid_at?: string
   created_at: string

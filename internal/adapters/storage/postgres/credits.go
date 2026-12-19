@@ -21,9 +21,9 @@ var _ ports.CreditStore = (*Store)(nil)
 const purchaseColumns = `id, user_id, offer_id, offer_version, market_id, market_timezone,
 	credits, validity_months, price_minor, currency, tax_treatment, stripe_price_id,
 	stripe_checkout_session_id, stripe_payment_intent_id, stripe_receipt_url,
-	stripe_invoice_id, stripe_dispute_id, stripe_dispute_status, status,
+	stripe_invoice_id, stripe_invoice_url, stripe_dispute_id, stripe_dispute_status, status,
 	amount_subtotal_minor, amount_tax_minor, amount_total_minor, refunded_amount_minor,
-	idempotency_key, paid_at, created_at, updated_at`
+	idempotency_key, paid_at, created_at, updated_at, mode`
 
 const lotColumns = `id, user_id, purchase_id, source, offer_id, offer_version, market_id,
 	market_timezone, credits_granted, expires_at, granted_by, grant_reason, created_at`
@@ -52,9 +52,9 @@ func scanPurchase(row creditRowScanner) (domain.Purchase, error) {
 	var (
 		p                                                        domain.Purchase
 		id, uid, offer, offerVersion, market, timezone, currency string
-		tax                                                      string
+		tax, mode                                                string
 		stripePrice                                              string
-		session, paymentIntent, receipt, invoice                 sql.NullString
+		session, paymentIntent, receipt, invoice, invoiceURL     sql.NullString
 		disputeID, disputeStatus                                 sql.NullString
 		status                                                   string
 		subtotal, taxAmount, total                               sql.NullInt64
@@ -64,8 +64,8 @@ func scanPurchase(row creditRowScanner) (domain.Purchase, error) {
 	)
 	if err := row.Scan(&id, &uid, &offer, &offerVersion, &market, &timezone,
 		&p.Credits, &p.ValidityMonths, &p.PriceMinor, &currency, &tax, &stripePrice,
-		&session, &paymentIntent, &receipt, &invoice, &disputeID, &disputeStatus, &status,
-		&subtotal, &taxAmount, &total, &refunded, &idem, &paidAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		&session, &paymentIntent, &receipt, &invoice, &invoiceURL, &disputeID, &disputeStatus, &status,
+		&subtotal, &taxAmount, &total, &refunded, &idem, &paidAt, &p.CreatedAt, &p.UpdatedAt, &mode); err != nil {
 		return domain.Purchase{}, err
 	}
 	p.ID = domain.PurchaseID(id)
@@ -81,6 +81,7 @@ func scanPurchase(row creditRowScanner) (domain.Purchase, error) {
 	p.StripePaymentIntentID = paymentIntent.String
 	p.StripeReceiptURL = receipt.String
 	p.StripeInvoiceID = invoice.String
+	p.StripeInvoiceURL = invoiceURL.String
 	p.StripeDisputeID = disputeID.String
 	p.StripeDisputeStatus = disputeStatus.String
 	p.Status = domain.PurchaseStatus(status)
@@ -89,6 +90,7 @@ func scanPurchase(row creditRowScanner) (domain.Purchase, error) {
 	p.AmountTotalMinor = nullInt64Ptr(total)
 	p.RefundedAmountMinor = refunded
 	p.IdempotencyKey = idem
+	p.Mode = domain.PaymentMode(mode)
 	if paidAt.Valid {
 		t := paidAt.Time.UTC()
 		p.PaidAt = &t
@@ -479,16 +481,19 @@ func (t *postgresCreditTx) ListPurchases(userID domain.UserID) ([]domain.Purchas
 }
 
 func (t *postgresCreditTx) InsertPurchase(p domain.Purchase) error {
+	if !p.Mode.Stamped() {
+		return fmt.Errorf("postgres: insert purchase: %w", ports.ErrInvalidInput)
+	}
 	_, err := t.tx.Exec(t.ctx,
 		`INSERT INTO purchases (`+purchaseColumns+`) VALUES
-		($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+		($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
 		string(p.ID), string(p.UserID), p.OfferID, p.OfferVersion, p.MarketID, p.MarketTimezone,
 		p.Credits, p.ValidityMonths, p.PriceMinor, p.Currency, string(p.TaxTreatment), p.StripePriceID,
 		nullStringValue(p.StripeCheckoutSessionID), nullStringValue(p.StripePaymentIntentID),
-		p.StripeReceiptURL, p.StripeInvoiceID, p.StripeDisputeID, p.StripeDisputeStatus,
+		p.StripeReceiptURL, p.StripeInvoiceID, p.StripeInvoiceURL, p.StripeDisputeID, p.StripeDisputeStatus,
 		string(p.Status), nullInt64(p.AmountSubtotalMinor), nullInt64(p.AmountTaxMinor),
 		nullInt64(p.AmountTotalMinor), p.RefundedAmountMinor, p.IdempotencyKey,
-		p.PaidAt, p.CreatedAt, p.UpdatedAt)
+		p.PaidAt, p.CreatedAt, p.UpdatedAt, string(p.Mode))
 	if err != nil {
 		return fmt.Errorf("postgres: insert purchase: %w", mapCreditConflict(err))
 	}
@@ -502,14 +507,15 @@ func (t *postgresCreditTx) UpdatePurchase(p domain.Purchase) error {
 			stripe_price_id=$12, stripe_checkout_session_id=$13, stripe_payment_intent_id=$14,
 			stripe_receipt_url=$15, stripe_invoice_id=$16, stripe_dispute_id=$17,
 			stripe_dispute_status=$18, status=$19, amount_subtotal_minor=$20, amount_tax_minor=$21,
-			amount_total_minor=$22, refunded_amount_minor=$23, paid_at=$24, updated_at=$25
+			amount_total_minor=$22, refunded_amount_minor=$23, paid_at=$24, updated_at=$25,
+			stripe_invoice_url=$26
 			WHERE id=$1 AND user_id=$2`,
 		string(p.ID), string(p.UserID), p.OfferID, p.OfferVersion, p.MarketID, p.MarketTimezone,
 		p.Credits, p.ValidityMonths, p.PriceMinor, p.Currency, string(p.TaxTreatment), p.StripePriceID,
 		nullStringValue(p.StripeCheckoutSessionID), nullStringValue(p.StripePaymentIntentID),
 		p.StripeReceiptURL, p.StripeInvoiceID, p.StripeDisputeID, p.StripeDisputeStatus,
 		string(p.Status), nullInt64(p.AmountSubtotalMinor), nullInt64(p.AmountTaxMinor),
-		nullInt64(p.AmountTotalMinor), p.RefundedAmountMinor, p.PaidAt, p.UpdatedAt)
+		nullInt64(p.AmountTotalMinor), p.RefundedAmountMinor, p.PaidAt, p.UpdatedAt, p.StripeInvoiceURL)
 	if err != nil {
 		return fmt.Errorf("postgres: update purchase: %w", mapCreditConflict(err))
 	}

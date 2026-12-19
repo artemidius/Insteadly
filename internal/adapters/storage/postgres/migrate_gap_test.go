@@ -48,6 +48,7 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		"0007_call_requests_scheduling.sql", "0008_transcript_segments.sql",
 		"0009_notifications.sql", "0010_support_audit.sql", "0011_retention_deletion.sql",
 		"0012_test_phone_verification.sql", "0013_drop_test_phone_verification.sql",
+		"0014_purchase_mode.sql",
 	} {
 		stage1 = withoutMigration(stage1, name)
 	}
@@ -101,14 +102,14 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	if got := versions(); !reflect.DeepEqual(got, []int{1, 2}) {
 		t.Fatalf("after stage 1 = %v, want [1 2]", got)
 	}
-	stage5a := withoutMigration(withoutMigration(withoutMigration(full, "0011_retention_deletion.sql"), "0012_test_phone_verification.sql"), "0013_drop_test_phone_verification.sql")
+	stage5a := withoutMigration(withoutMigration(withoutMigration(withoutMigration(full, "0011_retention_deletion.sql"), "0012_test_phone_verification.sql"), "0013_drop_test_phone_verification.sql"), "0014_purchase_mode.sql")
 	run(stage5a)
 	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10}) {
 		t.Fatalf("after Stage 5A = %v, want [1 2 4 5 6 7 8 9 10]", got)
 	}
 	// Applying 5B's 0011, 6C's 0012 and 7B's 0013 changes only new state; 4 keeps its applied_at.
 	run(full)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}) {
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}) {
 		t.Fatalf("after Stage 5B/6C/7B = %v, want [1 2 4 5 6 7 8 9 10 11 12 13]", got)
 	}
 	var appliedAt4 time.Time
@@ -122,7 +123,7 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		Data: []byte("CREATE TABLE synthetic_three (id integer);"),
 	}
 	run(withSynthetic)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}) {
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}) {
 		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5 6 7 8 9 10 11 12 13]", got)
 	}
 	var after time.Time
@@ -282,4 +283,113 @@ func withoutMigration(fsys fstest.MapFS, name string) fstest.MapFS {
 		out[path] = file
 	}
 	return out
+}
+
+// TestMigration0014BackfillsPurchaseMode proves existing purchases become test rows,
+// the mode column is required with no default for new inserts, and live is accepted.
+func TestMigration0014BackfillsPurchaseMode(t *testing.T) {
+	dsn := os.Getenv("INSTEADLY_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("postgres test DSN is only set by the package TestMain")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgx.Connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	schema := fmt.Sprintf("stage7c_0014_%d", time.Now().UnixNano())
+	quoted := pgx.Identifier{schema}.Sanitize()
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+quoted+" CASCADE")
+	})
+	full, err := migrationMap(migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before0014 := withoutMigration(full, "0014_purchase_mode.sql")
+	run := func(fsys fs.FS) {
+		t.Helper()
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+quoted); err != nil {
+			t.Fatalf("set search_path: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+			version integer PRIMARY KEY,
+			applied_at timestamptz NOT NULL DEFAULT now()
+		)`); err != nil {
+			t.Fatalf("create schema_migrations: %v", err)
+		}
+		if err := applyMigrations(ctx, tx, fsys, nil); err != nil {
+			t.Fatalf("applyMigrations: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+	run(before0014)
+	if _, err := conn.Exec(ctx, "SET search_path TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO users
+		(id, email, created_at, firebase_uid, auth_source, status, email_verified)
+		VALUES ('legacy-owner', 'legacy@example.test', now(), 'uid-legacy', 'firebase', 'active', true)`); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO purchases
+		(id, user_id, offer_id, offer_version, market_id, market_timezone, credits, validity_months,
+		 price_minor, currency, tax_treatment, stripe_price_id, status, idempotency_key, created_at, updated_at)
+		VALUES ('legacy-purchase', 'legacy-owner', 'calls-5', 'v1', 'at-vienna', 'Europe/Vienna', 5, 1,
+		 399, 'EUR', 'inclusive', 'price_test_legacy', 'checkout_pending', 'legacy-key', now(), now())`); err != nil {
+		t.Fatalf("seed purchase: %v", err)
+	}
+	run(full)
+
+	var mode, invoiceURL string
+	if err := conn.QueryRow(ctx, `SELECT mode, stripe_invoice_url FROM purchases WHERE id = 'legacy-purchase'`).Scan(&mode, &invoiceURL); err != nil {
+		t.Fatalf("read migrated purchase: %v", err)
+	}
+	if mode != "test" {
+		t.Errorf("legacy purchase mode = %q, want test", mode)
+	}
+	if invoiceURL != "" {
+		t.Errorf("legacy purchase invoice_url = %q, want empty", invoiceURL)
+	}
+	var nullable string
+	var defaultValue *string
+	if err := conn.QueryRow(ctx, `SELECT is_nullable, column_default FROM information_schema.columns
+		WHERE table_schema=$1 AND table_name='purchases' AND column_name='mode'`, schema).Scan(&nullable, &defaultValue); err != nil {
+		t.Fatal(err)
+	}
+	if nullable != "NO" || defaultValue != nil {
+		t.Errorf("mode column nullable=%q default=%v, want required with no default", nullable, defaultValue)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO purchases
+		(id, user_id, offer_id, offer_version, market_id, market_timezone, credits, validity_months,
+		 price_minor, currency, tax_treatment, stripe_price_id, status, idempotency_key, created_at, updated_at)
+		VALUES ('no-mode', 'legacy-owner', 'calls-5', 'v1', 'at-vienna', 'Europe/Vienna', 5, 1,
+		 399, 'EUR', 'inclusive', 'price_test_legacy', 'checkout_pending', 'no-mode-key', now(), now())`); err == nil {
+		t.Error("purchase insert without mode succeeded after 0014")
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO purchases
+		(id, user_id, offer_id, offer_version, market_id, market_timezone, credits, validity_months,
+		 price_minor, currency, tax_treatment, stripe_price_id, status, idempotency_key, created_at, updated_at, mode)
+		VALUES ('live-purchase', 'legacy-owner', 'calls-5', 'v1', 'at-vienna', 'Europe/Vienna', 5, 1,
+		 399, 'EUR', 'inclusive', 'price_live_legacy', 'checkout_pending', 'live-key', now(), now(), 'live')`); err != nil {
+		t.Fatalf("live purchase insert failed: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO purchases
+		(id, user_id, offer_id, offer_version, market_id, market_timezone, credits, validity_months,
+		 price_minor, currency, tax_treatment, stripe_price_id, status, idempotency_key, created_at, updated_at, mode)
+		VALUES ('bad-mode', 'legacy-owner', 'calls-5', 'v1', 'at-vienna', 'Europe/Vienna', 5, 1,
+		 399, 'EUR', 'inclusive', 'price_live_legacy', 'checkout_pending', 'bad-key', now(), now(), 'demo')`); err == nil {
+		t.Error("invalid purchase mode insert succeeded after 0014")
+	}
 }

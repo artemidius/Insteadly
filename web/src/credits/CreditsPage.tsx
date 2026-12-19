@@ -385,7 +385,7 @@ export function CreditsPage() {
                     <th scope="col">{t('credits_pack_credits')}</th>
                     <th scope="col">{t('credits_pack_price')}</th>
                     <th scope="col">{t('credits_pack_validity')}</th>
-                    <th scope="col">{t('credits_pack_tax')}</th>
+                    {!packInfo?.tax_display && <th scope="col">{t('credits_pack_tax')}</th>}
                     <th scope="col">{t('credits_pack_version')}</th>
                     <th scope="col">
                       <span className="visually-hidden">{t('credits_pack_buy')}</span>
@@ -405,7 +405,7 @@ export function CreditsPage() {
                             ? t('credits_validity_month', { months: pack.validity_months })
                             : t('credits_validity_months', { months: pack.validity_months })}
                         </td>
-                        <td>{taxLabel(pack.tax_treatment)}</td>
+                        {!packInfo?.tax_display && <td>{taxLabel(pack.tax_treatment)}</td>}
                         <td>{pack.version}</td>
                         <td>
                           <button
@@ -430,11 +430,16 @@ export function CreditsPage() {
               </table>
             </div>
           )}
+          {packInfo?.tax_display && (
+            <p role="note" className="notice">
+              {packInfo.tax_display}
+            </p>
+          )}
           {selectedMarket && packsUnavailable && (
             <p className="muted">{t('credits_market_unavailable')}</p>
           )}
           <p className="muted">
-            {t('credits_terms_note')}{' '}
+            {packInfo?.test_mode && <>{t('credits_terms_note')} </>}
             <a href="/en/pricing">{t('credits_pricing_link')}</a>
           </p>
         </section>
@@ -502,7 +507,7 @@ export function CreditsPage() {
                     <th scope="col">{t('credits_purchase_tax')}</th>
                     <th scope="col">{t('credits_purchase_refunded')}</th>
                     <th scope="col">{t('credits_purchase_date')}</th>
-                    <th scope="col">{t('credits_purchase_receipt')}</th>
+                    <th scope="col">{t('credits_purchase_receipt_or_invoice')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -527,10 +532,20 @@ export function CreditsPage() {
                       <td>{formatMoney(locale, purchase.refunded_amount_minor, purchase.currency)}</td>
                       <td>{formatDateTime(purchase.created_at)}</td>
                       <td>
-                        {purchase.receipt_url ? (
-                          <a href={purchase.receipt_url} target="_blank" rel="noreferrer">
-                            {t('credits_purchase_receipt_link')}
-                          </a>
+                        {purchase.receipt_url || purchase.invoice_url ? (
+                          <>
+                            {purchase.receipt_url && (
+                              <a href={purchase.receipt_url} target="_blank" rel="noreferrer">
+                                {t('credits_purchase_receipt_link')}
+                              </a>
+                            )}
+                            {purchase.receipt_url && purchase.invoice_url && ' / '}
+                            {purchase.invoice_url && (
+                              <a href={purchase.invoice_url} target="_blank" rel="noreferrer">
+                                {t('credits_purchase_invoice_link')}
+                              </a>
+                            )}
+                          </>
                         ) : (
                           '—'
                         )}

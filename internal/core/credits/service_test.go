@@ -114,7 +114,7 @@ func newFixture(t *testing.T, market string) *fixture {
 	payments := &fakePackPayments{sessions: map[domain.PurchaseID]string{}}
 	svc := &Service{
 		Store: store, Catalogue: cat, Payments: payments, Requests: requests,
-		TestMode: true, Now: func() time.Time { return now },
+		Mode: domain.PaymentModeTest, Now: func() time.Time { return now },
 	}
 	return &fixture{svc: svc, store: store, requests: requests, payments: payments, now: &now,
 		user:  domain.UserID("11111111111111111111111111111111"),
@@ -214,7 +214,7 @@ func TestPacksAndCheckoutGate(t *testing.T) {
 	}
 	// Disabled mode and unknown market fail closed.
 	disabled := *f.svc
-	disabled.TestMode = false
+	disabled.Mode = domain.PaymentModeDisabled
 	if _, err := disabled.Packs(ctx, "at-vienna"); !errors.Is(err, ports.ErrPaymentsUnavailable) {
 		t.Errorf("disabled Packs err = %v", err)
 	}

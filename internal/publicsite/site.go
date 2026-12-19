@@ -41,6 +41,11 @@ type Site struct {
 type Options struct {
 	CheckoutEnabled bool
 	PaymentTest     bool
+	// Live selects live-mode rendering. It never adds a test notice or test-market label.
+	Live bool
+	// TaxDisplay is the owner/counsel-approved live tax display. It has no default and is
+	// rendered only when explicitly supplied.
+	TaxDisplay string
 }
 
 // New loads the embedded content and templates. It fails fast on invalid content.

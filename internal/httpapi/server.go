@@ -180,8 +180,9 @@ func (a *API) routes() *http.ServeMux {
 	if a.paymentsProvider() == "stripe" {
 		mux.HandleFunc("POST /webhooks/payments/stripe", a.stripeWebhook)
 	}
-	// The separate pack webhook exists only in test pack mode with its own signature.
-	if a.app != nil && a.cfg.CallPacks.Mode == "test" && a.app.PackPayments != nil {
+	// The separate pack webhook exists only in an active pack mode (test or live) with
+	// its own signature and mode-specific secret.
+	if a.app != nil && a.app.Credits != nil && a.app.Credits.Mode.CheckoutEnabled() && a.app.PackPayments != nil {
 		mux.HandleFunc("POST /webhooks/payments/stripe/credits", a.creditsWebhook)
 	}
 	// An unmounted webhook path is 404, not the SPA and not a confusing 405.
