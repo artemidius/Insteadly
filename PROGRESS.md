@@ -23,10 +23,11 @@
   `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete. **Stage 5A notifications +
   audited support merged as [PR #34](https://github.com/artemidius/Insteadly/pull/34)
   (`c257b03`)** (migrations `0009`, `0010`; applied set `{1,2,4,5,6,7,8,9,10}`; version 3
-  stays absent). **Stage 5B retention/export/delete/operations is in review/open as
-  [PR #35](https://github.com/artemidius/Insteadly/pull/35) on `feat/mvp-phase5b`** (migration `0011_retention_deletion.sql`; applied set
-  `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays absent); 5C SEO/pilot remains unstarted. Real-phone, G3a/b/c, legal/provider, live-translation and
-  consumer/tax/credit-term/retention/support gates remain open.
+  stays absent). **Stage 5B retention/export/delete/operations merged as
+  [PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`)** (migration
+  `0011_retention_deletion.sql`; applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays
+  absent); 5C SEO/LLM + pilot is in implementation. Real-phone, G3a/b/c, legal/provider,
+  live-translation and consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -132,18 +133,16 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 4 Stage 5B — retention/export/delete + operations is **in
-  review/open** as [PR #35](https://github.com/artemidius/Insteadly/pull/35) on
-  `feat/mvp-phase5b` (migration `0011_retention_deletion.sql`; applied set
-  `{1,2,4,5,6,7,8,9,10,11}`). Stage 5A merged; Stage 4 complete. Active stack = Giggy
-  (STT/TTS) + DeepSeek (dialogue). Stage 4B capture/translator default off; the real
-  translator requires explicit health-data approval. Notifications/email/support and
-  retention/export/deletion/metrics/rate limits default off; notifications/support and
-  retention/deletion are refused in production.
-- **First action of the next session:** review and merge 5B; implement 5C only after that
-  and only as the reviewed SEO/pilot increment. Keep the 5B policy/holds/export-scope,
-  live/legal/provider/support/retention/backup/monitoring gates open; no production
-  deployment, live provider, real user/health data or production backup is claimed.
+- **Current chunk:** MVP Phase 4 Stage 5C — SEO/LLM launch measurement and pilot
+  readiness on `feat/mvp-phase5c` (no migration). Stage 5A/5B merged; Stage 4 complete.
+  Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B capture/translator default
+  off; the real translator requires explicit health-data approval. Notifications/email/
+  support and retention/export/deletion/metrics/rate limits default off; notifications/
+  support and retention/deletion are refused in production.
+- **First action of the next session:** implement 5C only — private-noindex/reviewed
+  locale locks, owner SEO/LLM measurement runbooks/checklist, pilot preflight CLI,
+  deterministic local end-to-end pilot smoke and sign-off owners. Keep all live/legal/
+  provider/support/retention/backup/monitoring gates open; no pilot or launch claim.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -195,9 +194,10 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 5B retention/export/delete + operations (in review/open)
+### 2026-12-19 — MVP Stage 5B retention/export/delete + operations merged (Europe/Vienna)
 
-- Implemented 5B only on `feat/mvp-phase5b`: `0011_retention_deletion.sql` (holds/runs/
+- Merged [PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`) after
+  independent review fixes and green CI. Implemented 5B only on `feat/mvp-phase5b`: `0011_retention_deletion.sql` (holds/runs/
   deletion state+steps/export audit/restrictions/retention lease, nullable request FKs
   with `ON DELETE SET NULL`, scan indexes; no seeds/periods/version 3) and the applied set
   `{1,2,4,5,6,7,8,9,10,11}`. Stage 5A notification/support semantics, call/credit/
