@@ -396,6 +396,38 @@ export interface CallRequest {
   appointment?: Appointment | null
 }
 
+export interface CallTranscriptSegment {
+  id: string
+  call_id: string
+  seq: number
+  speaker: 'assistant' | 'practice' | string
+  original_text: string
+  original_language: string
+  translated_text?: string | null
+  translated_language?: string | null
+  translation_state: 'not_needed' | 'pending' | 'ready' | 'failed' | 'unavailable' | string
+  occurred_at: string
+}
+
+export interface CallTranscriptCall {
+  call_id: string
+  candidate_id: string
+  status: string
+  started_at?: string | null
+  finished_at?: string | null
+  transcript_incomplete: boolean
+}
+
+export interface CallRequestTranscript {
+  request_id: string
+  call_language: string
+  locale: string
+  generated_at: string
+  calls: CallTranscriptCall[]
+  segments: CallTranscriptSegment[]
+  next_seq: number
+}
+
 export interface CallCardConfirmInput {
   expected_revision: number
   reviewed: boolean

@@ -444,3 +444,33 @@ no automatic callback is placed. Appointments are written only from a validated
 tool-confirmed `booked` outcome. The normal suite uses fake telephony/loopback fixtures;
 no real-phone, G3a/b/c, provider or legal gate is closed. See
 [docs/plans/mvp-phase4.md](plans/mvp-phase4.md).
+
+## MVP Stage 4B — owner-only live translated transcript
+
+All Stage 4B routes require the same owner account session and server-verified phone as
+Stage 4A, are `Cache-Control: no-store`, and are never public. Ownership/feature/consent
+checks happen before any SSE header. Cross-user/unknown → `404 not_found`; capture disabled
+→ `503 transcript_unavailable`; recorded call/transcript consent absent or no longer
+current → `403 transcript_not_consented`. No route accepts a client user ID, speaker,
+language, translation text, translation state or sequence. Transcript text never enters
+URLs, logs, analytics, localStorage or event names; no transcript text is added to the
+Stage 4A request/status projections.
+
+| Method / path | Auth | Contract |
+|---|---|---|
+| `GET /api/v1/call-requests/{id}/transcript` | account + verified phone | `200` owner snapshot `{request_id, call_language, locale, generated_at, calls:[{call_id, candidate_id, status, started_at, finished_at, transcript_incomplete}], segments:[{id, call_id, seq, speaker, original_text, original_language, translated_text?, translated_language?, translation_state, occurred_at}], next_seq}`. Segments are ordered by per-request `seq`; retained-expired rows are omitted. |
+| `GET /api/v1/call-requests/{id}/transcript/stream` | account + verified phone | Snapshot-first SSE: `retry: 3000`, then `event: snapshot` with the complete current transcript, then `event: segment` for new originals and `event: translation` for state/text updates; `: ping` every 15s. `event: end` is sent when the request is terminal (the stream may close after it). Segment/translation frames carry the advisory sequence `id`; `Last-Event-ID` is accepted but never replayed — every reconnect re-snapshots. A dropped subscriber receives `event: error {"code":"overrun"}` before close. |
+
+Capture accepts only playback-mark-confirmed assistant segments and exactly one accepted
+final practice STT result per utterance. Partials, empty/discarded speech, audio, prompts,
+tool payloads, model reasoning and provider text are never stored. Originals persist before
+translation; same-primary-language segments are `not_needed`, a configured/approved
+translator queues `pending` work, and a missing translator records `unavailable`. The async
+worker leases pending segments, retries within the bounded attempt count and marks terminal
+failures `failed`; original text is immutable. A bounded capture-queue overflow records only
+the text-free `transcript_incomplete` flag on that call. Retention expiry is read-filtered
+here; deletion/export is Stage 5. The shipping composition leaves capture off, has no
+reviewed retention value and no call-consent scope; the test-only translator fake is never
+selectable by production config. Translator `openai`/`deepseek` reuses existing dialogue
+provider configuration and requires the explicit health-data approval flag; no live
+translation provider or real clinic call is exercised by the normal suite.

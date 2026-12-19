@@ -30,11 +30,44 @@ type localCallRequest struct {
 }
 
 type callCardState struct {
-	Cards        map[string]localCallCard      `json:"cards"`
-	Requests     map[string]localCallRequest   `json:"requests"`
-	Attempts     map[string]domain.CallAttempt `json:"attempts"`
-	Appointments map[string]domain.Appointment `json:"appointments"`
-	Control      *domain.CallControl           `json:"control,omitempty"`
+	Cards        map[string]localCallCard        `json:"cards"`
+	Requests     map[string]localCallRequest     `json:"requests"`
+	Attempts     map[string]domain.CallAttempt   `json:"attempts"`
+	Appointments map[string]domain.Appointment   `json:"appointments"`
+	Transcript   map[string]localTranscriptEntry `json:"transcript,omitempty"`
+	Control      *domain.CallControl             `json:"control,omitempty"`
+}
+
+// localTranscriptEntry persists the owner and worker-internal fields that the owner
+// projection deliberately hides (domain JSON tags). The local store is an internal
+// single-process file, not the owner HTTP projection.
+type localTranscriptEntry struct {
+	Segment               domain.TranscriptSegment `json:"segment"`
+	UserID                string                   `json:"user_id"`
+	TargetLanguage        string                   `json:"target_language"`
+	RetentionExpiresAt    *time.Time               `json:"retention_expires_at,omitempty"`
+	TranslationAttempts   int                      `json:"translation_attempts"`
+	TranslationLeaseOwner string                   `json:"translation_lease_owner,omitempty"`
+	TranslationLeaseUntil *time.Time               `json:"translation_lease_until,omitempty"`
+}
+
+func newLocalTranscriptEntry(seg domain.TranscriptSegment) localTranscriptEntry {
+	return localTranscriptEntry{
+		Segment: seg, UserID: string(seg.UserID), TargetLanguage: seg.TargetLanguage,
+		RetentionExpiresAt: seg.RetentionExpiresAt, TranslationAttempts: seg.TranslationAttempts,
+		TranslationLeaseOwner: seg.TranslationLeaseOwner, TranslationLeaseUntil: seg.TranslationLeaseUntil,
+	}
+}
+
+func (e localTranscriptEntry) domain() domain.TranscriptSegment {
+	seg := e.Segment
+	seg.UserID = domain.UserID(e.UserID)
+	seg.TargetLanguage = e.TargetLanguage
+	seg.RetentionExpiresAt = e.RetentionExpiresAt
+	seg.TranslationAttempts = e.TranslationAttempts
+	seg.TranslationLeaseOwner = e.TranslationLeaseOwner
+	seg.TranslationLeaseUntil = e.TranslationLeaseUntil
+	return seg
 }
 
 func (s *Store) callCardPath() string { return filepath.Join(s.dir, "callcard", "state.json") }
@@ -45,6 +78,7 @@ func (s *Store) readCallCardLocked() (callCardState, error) {
 		Requests:     map[string]localCallRequest{},
 		Attempts:     map[string]domain.CallAttempt{},
 		Appointments: map[string]domain.Appointment{},
+		Transcript:   map[string]localTranscriptEntry{},
 	}
 	data, err := os.ReadFile(s.callCardPath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -67,6 +101,9 @@ func (s *Store) readCallCardLocked() (callCardState, error) {
 	}
 	if state.Appointments == nil {
 		state.Appointments = map[string]domain.Appointment{}
+	}
+	if state.Transcript == nil {
+		state.Transcript = map[string]localTranscriptEntry{}
 	}
 	return state, nil
 }
@@ -240,6 +277,11 @@ func (s *Store) ConfirmCallCard(ctx context.Context, userID domain.UserID, id do
 	}
 	if request.UserID != userID || request.CardID != id || request.MarketID != card.MarketID {
 		return domain.CallRequest{}, domain.CallCard{}, fmt.Errorf("local callcard: invalid request")
+	}
+	if request.Locale == "" {
+		// Match the Postgres confirmation and the 0007 backfill: the request's locale
+		// is the confirmed card locale (Stage 4B translation target).
+		request.Locale = card.Locale
 	}
 	request, err = s.attachCandidateLocked(request, card, now)
 	if err != nil {

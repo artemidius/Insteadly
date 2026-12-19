@@ -341,3 +341,24 @@ Call requests reuse the same engine with additive, nil-by-default context:
   (`consumer`/`operator`/`runner_shutdown`/`kill_switch`), its own shutdown and the
   provider `EndAborted` fallback, and never accepts a source from model text. Legacy
   nil-brief outcomes remain empty/unchanged. Transcript capture is absent in 4A.
+
+## Stage 4B final-utterance transcript sink
+
+Stage 4B adds one optional, nil-for-legacy hook to `agent.Config`: a non-blocking
+`ports.TranscriptSink`. It receives only an opaque final-utterance record (attempt call ID,
+speaker, exact final text, timestamp). It never receives audio, partial STT, prompts, tool
+arguments/results, model reasoning or provider raw text. The sink resolves the request,
+owner, consent, locale and call language server-side; the agent does not trust or set any
+owner field.
+
+- **Assistant final text** is emitted in the segment player only after the provider playback
+  mark was confirmed and the exact segment was appended to confirmed speech. The fixed
+  greeting is covered. Segmented text that was cleared/barged/aborted before confirmation is
+  never emitted.
+- **Practice final text** is emitted when the listener accepts exactly one final STT result
+  for an utterance. Partials, empty text, barge-discarded utterances and STT errors are not
+  emitted and a rejected/multiple-final utterance is not captured.
+- The sink call is a bounded in-memory enqueue and must return promptly; a full queue is
+  marked text-free as `transcript_incomplete` on the call. Turn-taking, VAD, barge-in, IVR,
+  tool/outcome handling and the legacy Order agent are unchanged. The legacy runner/agent
+  are never configured with the sink.

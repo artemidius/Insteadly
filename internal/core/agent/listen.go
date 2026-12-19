@@ -173,6 +173,7 @@ type listener struct {
 	call     AudioSession
 	language string
 	hints    []string
+	callID   domain.CallID
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -554,6 +555,7 @@ func (l *listener) handleWorkerDone(r workerResult) {
 	}
 	select {
 	case l.results <- utteranceResult{text: r.text}:
+		l.agent.emitTranscript(l.callID, domain.SpeakerPractice, r.text)
 	default:
 		l.fatalError(errUtteranceOverflow)
 	}

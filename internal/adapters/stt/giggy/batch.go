@@ -235,7 +235,7 @@ func (a *Adapter) fetchTranscript(ctx context.Context, artifactURL string) (batc
 // mapTranscript maps Giggy's final transcript to the domain shape. Giggy has no
 // segments, timestamps, or diarization, so Segments is always non-nil and empty.
 func mapTranscript(resp batchTranscript) domain.Transcript {
-	return domain.Transcript{Text: resp.Text, Segments: []domain.TranscriptSegment{}}
+	return domain.Transcript{Text: resp.Text, Segments: []domain.TranscriptLine{}}
 }
 
 func nextPollDelay(d time.Duration) time.Duration {

@@ -110,21 +110,22 @@ type CallAttempt struct {
 	DialPractice  Practice          `json:"dial_practice"`
 	// Selected certified language profile and market timezone, persisted when the attempt
 	// is scheduled. The engine projection uses these instead of hardcoded values.
-	LanguagePack        string               `json:"language_pack,omitempty"`
-	STTLanguage         string               `json:"stt_language,omitempty"`
-	TTSVoice            string               `json:"tts_voice,omitempty"`
-	MarketTimezone      string               `json:"market_timezone,omitempty"`
-	ConnectedAt         *time.Time           `json:"connected_at,omitempty"`
-	RunnerError         bool                 `json:"runner_error,omitempty"`
-	CreditReservationID *CreditReservationID `json:"credit_reservation_id,omitempty"`
-	FinalizationState   string               `json:"finalization_state"`
-	FinalizationPlan    *AttemptFinalization `json:"finalization_plan,omitempty"`
-	ScheduledFor        time.Time            `json:"scheduled_for"`
-	StartedAt           *time.Time           `json:"started_at,omitempty"`
-	FinishedAt          *time.Time           `json:"finished_at,omitempty"`
-	CreatedAt           time.Time            `json:"created_at"`
-	UpdatedAt           time.Time            `json:"updated_at"`
-	Captured            map[string]string    `json:"captured,omitempty"`
+	LanguagePack         string               `json:"language_pack,omitempty"`
+	STTLanguage          string               `json:"stt_language,omitempty"`
+	TTSVoice             string               `json:"tts_voice,omitempty"`
+	MarketTimezone       string               `json:"market_timezone,omitempty"`
+	ConnectedAt          *time.Time           `json:"connected_at,omitempty"`
+	RunnerError          bool                 `json:"runner_error,omitempty"`
+	TranscriptIncomplete bool                 `json:"transcript_incomplete,omitempty"`
+	CreditReservationID  *CreditReservationID `json:"credit_reservation_id,omitempty"`
+	FinalizationState    string               `json:"finalization_state"`
+	FinalizationPlan     *AttemptFinalization `json:"finalization_plan,omitempty"`
+	ScheduledFor         time.Time            `json:"scheduled_for"`
+	StartedAt            *time.Time           `json:"started_at,omitempty"`
+	FinishedAt           *time.Time           `json:"finished_at,omitempty"`
+	CreatedAt            time.Time            `json:"created_at"`
+	UpdatedAt            time.Time            `json:"updated_at"`
+	Captured             map[string]string    `json:"captured,omitempty"`
 }
 
 // AttemptFinalization is the request-store transaction input produced by the calls

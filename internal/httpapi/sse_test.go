@@ -38,6 +38,7 @@ func newSSEServer(t *testing.T, tune func(*API)) (*httptest.Server, *app.App) {
 }
 
 type sseEvent struct {
+	id      string
 	name    string
 	data    string
 	comment string
@@ -61,6 +62,8 @@ func startSSEReader(body interface{ Read([]byte) (int, error) }) <-chan sseEvent
 					out <- current
 					current = sseEvent{}
 				}
+			case strings.HasPrefix(line, "id: "):
+				current.id = strings.TrimPrefix(line, "id: ")
 			case strings.HasPrefix(line, "event: "):
 				current.name = strings.TrimPrefix(line, "event: ")
 			case strings.HasPrefix(line, "data: "):

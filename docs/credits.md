@@ -103,9 +103,9 @@ audited support access design, approval workflow and admin console remain Phase 
 ## Migration and rollback
 
 Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
-and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A adds
-`0007_call_requests_scheduling.sql` for the current set `{1,2,4,5,6,7}`; version 3 stays
-absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
+and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A added
+`0007_call_requests_scheduling.sql`; Stage 4B adds `0008_transcript_segments.sql` for the
+current set `{1,2,4,5,6,7,8}`; version 3 stays absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
 
 ## Managed Payments and tax test-mode gate
@@ -212,8 +212,10 @@ deployment/secret store/distributed limits. Code completion is not a Phase 2 exi
 ## Stage 4A call-request integration
 
 Migration `0007_call_requests_scheduling.sql` adds one-outstanding-reservation and unique
-call-ID constraints and the scheduler integration. The applied migration set is
-`{1,2,4,5,6,7}`; version 3 remains absent and there is no `0008` in this stage.
+call-ID constraints and the scheduler integration. Stage 4A's applied set was
+`{1,2,4,5,6,7}`; Stage 4B adds the additive `0008_transcript_segments.sql` (current set
+`{1,2,4,5,6,7,8}`) without changing any credit semantics or ledger rule; version 3 remains
+absent.
 
 - The calls scheduler reserves one credit when the next attempt is scheduled (for its
   stable `CallID`), before the attempt becomes runnable, and holds it through any allowed

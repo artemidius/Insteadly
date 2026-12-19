@@ -21,7 +21,7 @@ var _ ports.CallStore = (*Store)(nil)
 const attemptColumns = `id, request_id, user_id, candidate_id, practice_id, attempt_number,
 	status, outcome, dial_practice, language_pack, stt_language, tts_voice, market_timezone,
 	connected_at, runner_error, credit_reservation_id, finalization_state, finalization_plan,
-	scheduled_for, started_at, finished_at, captured, created_at, updated_at`
+	scheduled_for, started_at, finished_at, captured, created_at, updated_at, transcript_incomplete`
 
 // CallStore returns the Stage 4A orchestration store view.
 func (s *Store) CallStore() ports.CallStore { return s }
@@ -31,54 +31,56 @@ func (s *Store) CallAttemptStore() ports.CallAttemptStore { return &attemptEngin
 
 func scanAttempt(row rowScanner) (domain.CallAttempt, error) {
 	var (
-		a                domain.CallAttempt
-		id, reqID        string
-		userID           string
-		candidateID      string
-		practiceID       string
-		number           int32
-		status           string
-		outcome          []byte
-		dialPractice     []byte
-		languagePack     string
-		sttLanguage      string
-		ttsVoice         string
-		marketTimezone   string
-		connectedAt      sql.NullTime
-		runnerError      bool
-		reservation      sql.NullString
-		finalization     string
-		finalizationPlan []byte
-		scheduledFor     time.Time
-		startedAt        sql.NullTime
-		finishedAt       sql.NullTime
-		captured         []byte
-		createdAt        time.Time
-		updatedAt        time.Time
+		a                    domain.CallAttempt
+		id, reqID            string
+		userID               string
+		candidateID          string
+		practiceID           string
+		number               int32
+		status               string
+		outcome              []byte
+		dialPractice         []byte
+		languagePack         string
+		sttLanguage          string
+		ttsVoice             string
+		marketTimezone       string
+		connectedAt          sql.NullTime
+		runnerError          bool
+		reservation          sql.NullString
+		finalization         string
+		finalizationPlan     []byte
+		scheduledFor         time.Time
+		startedAt            sql.NullTime
+		finishedAt           sql.NullTime
+		captured             []byte
+		createdAt            time.Time
+		updatedAt            time.Time
+		transcriptIncomplete bool
 	)
 	if err := row.Scan(&id, &reqID, &userID, &candidateID, &practiceID, &number, &status,
 		&outcome, &dialPractice, &languagePack, &sttLanguage, &ttsVoice, &marketTimezone,
 		&connectedAt, &runnerError, &reservation, &finalization, &finalizationPlan, &scheduledFor, &startedAt,
-		&finishedAt, &captured, &createdAt, &updatedAt); err != nil {
+		&finishedAt, &captured, &createdAt, &updatedAt, &transcriptIncomplete); err != nil {
 		return domain.CallAttempt{}, err
 	}
 	a = domain.CallAttempt{
-		ID:                domain.CallID(id),
-		RequestID:         domain.CallRequestID(reqID),
-		UserID:            domain.UserID(userID),
-		CandidateID:       candidateID,
-		PracticeID:        domain.PracticeID(practiceID),
-		AttemptNumber:     int(number),
-		Status:            domain.CallAttemptStatus(status),
-		LanguagePack:      languagePack,
-		STTLanguage:       sttLanguage,
-		TTSVoice:          ttsVoice,
-		MarketTimezone:    marketTimezone,
-		RunnerError:       runnerError,
-		FinalizationState: finalization,
-		ScheduledFor:      scheduledFor,
-		CreatedAt:         createdAt,
-		UpdatedAt:         updatedAt,
+		ID:                   domain.CallID(id),
+		RequestID:            domain.CallRequestID(reqID),
+		UserID:               domain.UserID(userID),
+		CandidateID:          candidateID,
+		PracticeID:           domain.PracticeID(practiceID),
+		AttemptNumber:        int(number),
+		Status:               domain.CallAttemptStatus(status),
+		LanguagePack:         languagePack,
+		STTLanguage:          sttLanguage,
+		TTSVoice:             ttsVoice,
+		MarketTimezone:       marketTimezone,
+		RunnerError:          runnerError,
+		TranscriptIncomplete: transcriptIncomplete,
+		FinalizationState:    finalization,
+		ScheduledFor:         scheduledFor,
+		CreatedAt:            createdAt,
+		UpdatedAt:            updatedAt,
 	}
 	if err := json.Unmarshal(dialPractice, &a.DialPractice); err != nil {
 		return domain.CallAttempt{}, fmt.Errorf("postgres: decode attempt dial practice: %w", err)
@@ -441,11 +443,11 @@ func (s *Store) CreateAttempt(ctx context.Context, a domain.CallAttempt) (domain
 	a.CreatedAt = now
 	a.UpdatedAt = now
 	if _, err := tx.Exec(ctx, `INSERT INTO call_attempts (`+attemptColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
 		string(a.ID), string(a.RequestID), string(a.UserID), a.CandidateID, string(a.PracticeID),
 		a.AttemptNumber, string(a.Status), nil, dialJSON, a.LanguagePack, a.STTLanguage,
 		a.TTSVoice, a.MarketTimezone, a.ConnectedAt, a.RunnerError,
-		nil, a.FinalizationState, nil, a.ScheduledFor, a.StartedAt, a.FinishedAt, []byte("{}"), now, now); err != nil {
+		nil, a.FinalizationState, nil, a.ScheduledFor, a.StartedAt, a.FinishedAt, []byte("{}"), now, now, a.TranscriptIncomplete); err != nil {
 		return domain.CallAttempt{}, fmt.Errorf("postgres: create attempt: %w", mapCreditConflict(err))
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -35,16 +35,17 @@ the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
 and protocol doc were removed and remain in git history.
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
-appointments) is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`.** It reuses the existing runner/agent
-through a second composition over durable `call_attempts`, adds migration
-`0007_call_requests_scheduling.sql` (applied set `{1,2,4,5,6,7}`; version 3 stays absent),
-credit reserve-before-call plus exact connected-call consume/release, owner cancellation,
-kill-switch control, appointment creation only from a tool-confirmed booking, and owner
-request/appointment APIs with noindex SPA UI. Normal tests remain fake/loopback-only; the
-real-phone, G3a/b/c, legal/provider, real-translation and consumer/tax/credit-term gates
-remain open. Live translated transcript, translation worker/adapters, transcript storage/
-SSE/UI, migration `0008`, notifications and retention jobs are **not** implemented (4B/Stage
-5).
+appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
+`8bf1034`). Stage 4B (owner-only live translated transcript) is in review/open on
+`feat/mvp-phase4b`.** It adds migration
+`0008_transcript_segments.sql` (applied set `{1,2,4,5,6,7,8}`; version 3 stays absent),
+owner-scoped transcript storage, playback-confirmed assistant/final-STT practice capture, a
+provider-gated translation port with a deterministic test fake, an async translation worker,
+and owner transcript JSON + snapshot-first SSE with a noindex SPA panel. Normal tests remain
+fake/loopback-only; the real-phone, G3a/b/c, legal/provider, live-translation,
+consumer/tax/credit-term and retention/support gates remain open. Transcript capture and the
+translator are off by default; no retention deletion/export job, notifications, support
+console or live provider call is added (Stage 5/4B boundaries).
 
 C4's conversation engine is proven credential-free against loopback fake Giggy speech and
 DeepSeek chat servers plus scripted fake telephony, and the full C4 unit/race suite is green,
@@ -267,8 +268,22 @@ ignored.
 | `INSTEADLY_STRIPE_WEBHOOK_SECRET` | — | **secret**; required when provider is `stripe`; `whsec_…` |
 | `INSTEADLY_STRIPE_PRICE_ID` | — | one Stripe Price id for the prototype Checkout Session |
 | `INSTEADLY_RECORDING_ENABLED` | `false` | master recording gate (DESIGN.md §3.4); C7 makes it effective |
-| `INSTEADLY_TRANSCRIPT_ENABLED` | `false` | persist a post-call transcript (requires the master gate) |
+| `INSTEADLY_TRANSCRIPT_ENABLED` | `false` | legacy C7 post-call transcript flag (requires the master gate); unchanged by 4B |
+| `INSTEADLY_CALL_TRANSCRIPT_ENABLED` | `false` | Stage 4B call-request transcript capture/store/SSE; requires a reviewed retention value; production calls require it |
+| `INSTEADLY_CALL_TRANSCRIPT_RETENTION` | — | required duration when call-transcript capture is enabled; no invented default |
+| `INSTEADLY_TRANSLATOR_PROVIDER` | `off` | `off`, `openai` or `deepseek` (reuses existing dialogue provider credentials) |
+| `INSTEADLY_TRANSLATOR_HEALTH_DATA_APPROVED` | `false` | explicit health-data approval required for a real translator; provider config alone is insufficient |
+| `INSTEADLY_TRANSLATOR_TIMEOUT` | `20s` | one translation provider request bound; translation never blocks the call |
+| `INSTEADLY_TRANSLATOR_MAX_ATTEMPTS` | `3` | bounded translation attempts before the segment becomes `failed` |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist WAV audio (requires the master gate); see [docs/recording.md](docs/recording.md) |
+
+Stage 4B uses the `INSTEADLY_CALL_TRANSCRIPT_*` prefix for its new gate so enabling the
+call-request transcript cannot silently activate the legacy C7 post-call recording
+transcript flag above. The recorder remains untouched and audio stays off for call
+requests. For compatibility with the approved plan wording, the plan-named pair
+`INSTEADLY_TRANSCRIPT_ENABLED=true` + `INSTEADLY_TRANSCRIPT_RETENTION=<duration>` is also
+accepted for 4B capture; the legacy flag alone keeps its original C7 meaning and does not
+enable call-request capture.
 | `INSTEADLY_GIGGY_API_KEY` | — | **secret**; required when `tts.provider=giggy` or `stt.provider=giggy` |
 | `INSTEADLY_GIGGY_API_BASE_URL` | `https://api.giggy.ai` | absolute **https** origin |
 | `INSTEADLY_GIGGY_TTS_VOICE` | `912cc55b-d819-5eda-9d89-df2ec59bb565` | Giggy voice UUID (`Adler B.`) |
@@ -351,6 +366,8 @@ internal/core/runner/     single-attempt call runner: claim, dial, events, Finis
 internal/core/scheduler/  eligibility loop, windows, retries, callback requeue
 internal/core/events/     in-process order-status hub (runner/scheduler → SSE)
 internal/core/recorder/   recording-flag resolution, WAV/transcript capture + persistence (C7)
+internal/core/transcript/ 4B owner transcript service, sequence/retention, translation worker + SSE hub
+internal/adapters/translator/{fake,llm}/ deterministic test fake and provider-gated real translator
 internal/core/notify/     terminal-outcome → notification worker with dedupe (C7)
 internal/core/auth/       register/login/logout, opaque sessions, sha256-at-rest
 internal/core/catalogue/  read-only pack/market resolver (effective windows, market fallback)

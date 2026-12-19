@@ -42,6 +42,8 @@ type Config struct {
 	CallCards       CallCards
 	CallPacks       CallPacks
 	Calls           Calls
+	Transcript      Transcript
+	Translator      Translator
 	Log             Log
 }
 
@@ -293,6 +295,23 @@ type Calls struct {
 // German behavior. No new language or provider is claimed.
 const DefaultCallLanguageProfiles = `[{"call_language":"de","prompt_pack":"de","stt_language":"de-AT","tts_voice":""}]`
 
+// Transcript configures the Stage 4B owner transcript. Enabled defaults false and a
+// positive reviewed Retention is required when enabled; there is no invented default.
+type Transcript struct {
+	Enabled   bool
+	Retention time.Duration
+}
+
+// Translator configures the provider-gated real translator. Provider "off" is the
+// default; a real provider also requires explicit health-data approval plus that
+// provider's existing configuration and credential. The test fake is never selectable.
+type Translator struct {
+	Provider           string // "off" | "openai" | "deepseek"
+	HealthDataApproved bool
+	Timeout            time.Duration
+	MaxAttempts        int
+}
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -315,6 +334,7 @@ var (
 	intakeAssistantProviders = []string{"off", "openai", "deepseek"}
 	callPackModes            = []string{"disabled", "test"}
 	notifyChannels           = []string{"email", "sms"}
+	translatorProviders      = []string{"off", "openai", "deepseek"}
 	logLevels                = []string{"debug", "info", "warn", "error"}
 	logFormats               = []string{"text", "json"}
 	publicAnalyticsProviders = []string{"off", "ga4"}
@@ -339,6 +359,9 @@ func (c Config) Validate() error {
 	}
 	if err := checkEnum("environment", environment, environments); err != nil {
 		return err
+	}
+	if environment == "production" && c.Calls.Enabled && (!c.Transcript.Enabled || c.Transcript.Retention <= 0) {
+		return fmt.Errorf("config: production calls require call transcript capture with a reviewed retention value")
 	}
 	if strings.TrimSpace(c.HTTP.Addr) == "" {
 		return fmt.Errorf("config: http.addr is required")
@@ -428,6 +451,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateCalls(); err != nil {
+		return err
+	}
+	if err := c.validateTranscript(); err != nil {
 		return err
 	}
 	return c.validateGiggy()
@@ -806,6 +832,46 @@ func (c Config) validateCalls() error {
 // validateScheduler rejects zero/negative timing knobs and malformed opening windows.
 // It is unconditional: a disabled scheduler still holds values that a future start would
 // trust, and the defaults keep a no-env boot valid.
+// validateTranscript requires a positive reviewed retention value when capture is
+// enabled and gates a real translator behind explicit health-data approval plus the
+// existing provider configuration. The fake is never selectable here.
+func (c Config) validateTranscript() error {
+	if c.Transcript.Retention < 0 {
+		return fmt.Errorf("config: transcript.retention: must not be negative")
+	}
+	if c.Transcript.Enabled && c.Transcript.Retention <= 0 {
+		return fmt.Errorf("config: transcript.retention: required when transcript.enabled is true")
+	}
+	if err := checkEnum("translator.provider", c.Translator.Provider, translatorProviders); err != nil {
+		return err
+	}
+	if c.Translator.Timeout <= 0 {
+		return fmt.Errorf("config: translator.timeout: must be positive")
+	}
+	if c.Translator.MaxAttempts < 1 {
+		return fmt.Errorf("config: translator.max_attempts: must be at least 1")
+	}
+	switch c.Translator.Provider {
+	case "off", "":
+		return nil
+	case "openai":
+		if !c.Translator.HealthDataApproved {
+			return fmt.Errorf("config: translator.health_data_approved: required when translator.provider is openai")
+		}
+		if strings.TrimSpace(c.OpenAI.APIKey) == "" {
+			return fmt.Errorf("config: openai.api_key: required when translator.provider is openai")
+		}
+	case "deepseek":
+		if !c.Translator.HealthDataApproved {
+			return fmt.Errorf("config: translator.health_data_approved: required when translator.provider is deepseek")
+		}
+		if strings.TrimSpace(c.DeepSeek.APIKey) == "" {
+			return fmt.Errorf("config: deepseek.api_key: required when translator.provider is deepseek")
+		}
+	}
+	return nil
+}
+
 func (c Config) validateScheduler() error {
 	s := c.Scheduler
 	for _, d := range []struct {
@@ -1070,6 +1136,12 @@ func (c Config) Summary() map[string]any {
 		"calls.max_candidates":                  c.Calls.MaxCandidates,
 		"calls.lease":                           c.Calls.Lease.String(),
 		"calls.window_horizon_days":             c.Calls.WindowHorizonDays,
+		"call_transcript.enabled":               c.Transcript.Enabled,
+		"call_transcript.retention":             c.Transcript.Retention.String(),
+		"translator.provider":                   c.Translator.Provider,
+		"translator.health_data_approved":       c.Translator.HealthDataApproved,
+		"translator.timeout":                    c.Translator.Timeout.String(),
+		"translator.max_attempts":               c.Translator.MaxAttempts,
 		"stripe.credits_webhook_secret":         redacted(c.CallPacks.StripeCreditsWebhookSecret),
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/artemidius/insteadly/internal/adapters/stub"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/telnyx"
 	"github.com/artemidius/insteadly/internal/adapters/telephony/twilio"
+	translatorllm "github.com/artemidius/insteadly/internal/adapters/translator/llm"
 	ttsgiggy "github.com/artemidius/insteadly/internal/adapters/tts/giggy"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -295,6 +296,35 @@ func buildIntakeAssistant(c config.IntakeAssistant, openai config.OpenAI, deepse
 		return llm.New(llm.Config{Provider: "deepseek", APIKey: deepseek.APIKey, BaseURL: deepseek.BaseURL, Model: deepseek.DialogueModel})
 	default:
 		return nil, fmt.Errorf("unknown intake assistant provider %q", c.Provider)
+	}
+}
+
+// buildTranslator selects the provider-gated real translator. "off" (the default)
+// returns nil: no adapter is constructed and no utterance can leave the server. A real
+// provider requires explicit health-data approval plus that existing provider's api key;
+// the deterministic fake is never selectable here.
+func buildTranslator(c config.Translator, openai config.OpenAI, deepseek config.DeepSeek) (ports.Translator, error) {
+	switch c.Provider {
+	case "off", "":
+		return nil, nil
+	case "openai":
+		if !c.HealthDataApproved || strings.TrimSpace(openai.APIKey) == "" {
+			return nil, fmt.Errorf("openai translator requires health-data approval and an existing openai api key")
+		}
+		return translatorllm.New(translatorllm.Config{
+			Provider: "openai", APIKey: openai.APIKey, BaseURL: openai.BaseURL,
+			Model: openai.DialogueModel, Timeout: c.Timeout,
+		})
+	case "deepseek":
+		if !c.HealthDataApproved || strings.TrimSpace(deepseek.APIKey) == "" {
+			return nil, fmt.Errorf("deepseek translator requires health-data approval and an existing deepseek api key")
+		}
+		return translatorllm.New(translatorllm.Config{
+			Provider: "deepseek", APIKey: deepseek.APIKey, BaseURL: deepseek.BaseURL,
+			Model: deepseek.DialogueModel, Timeout: c.Timeout,
+		})
+	default:
+		return nil, fmt.Errorf("unknown translator provider %q", c.Provider)
 	}
 }
 

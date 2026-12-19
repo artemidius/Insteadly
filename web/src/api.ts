@@ -12,6 +12,7 @@ import type {
   CallCardFields,
   CallCardRequirements,
   CallRequest,
+  CallRequestTranscript,
   Appointment,
   CheckoutResponse,
   ConsentsResponse,
@@ -257,6 +258,16 @@ export const api = {
 
   callRequestEventsURL(id: string): string {
     return `/api/v1/call-requests/${encodeURIComponent(id)}/events`
+  },
+
+  getCallRequestTranscript(id: string): Promise<CallRequestTranscript> {
+    return request<CallRequestTranscript>(
+      `/api/v1/call-requests/${encodeURIComponent(id)}/transcript`,
+    )
+  },
+
+  callRequestTranscriptStreamURL(id: string): string {
+    return `/api/v1/call-requests/${encodeURIComponent(id)}/transcript/stream`
   },
 
   appointments(): Promise<Appointment[]> {

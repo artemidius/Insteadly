@@ -256,6 +256,30 @@ var registry = map[string]setter{
 	"INSTEADLY_CALL_LANGUAGE_PROFILES": {
 		apply: strSetter(func(c *Config, v string) { c.Calls.LanguageProfilesJSON = v }),
 	},
+	"INSTEADLY_CALL_TRANSCRIPT_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Transcript.Enabled = v }),
+	},
+	"INSTEADLY_CALL_TRANSCRIPT_RETENTION": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Transcript.Retention = v }),
+	},
+	// Plan-compatible retention alias. Setting the legacy recording transcript flag
+	// together with this value enables Stage 4B capture; the legacy flag alone keeps its
+	// original C7 meaning and does not enable call-request capture.
+	"INSTEADLY_TRANSCRIPT_RETENTION": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Transcript.Retention = v }),
+	},
+	"INSTEADLY_TRANSLATOR_PROVIDER": {
+		apply: strSetter(func(c *Config, v string) { c.Translator.Provider = v }),
+	},
+	"INSTEADLY_TRANSLATOR_HEALTH_DATA_APPROVED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Translator.HealthDataApproved = v }),
+	},
+	"INSTEADLY_TRANSLATOR_TIMEOUT": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Translator.Timeout = v }),
+	},
+	"INSTEADLY_TRANSLATOR_MAX_ATTEMPTS": {
+		apply: intSetter(func(c *Config, v int) { c.Translator.MaxAttempts = v }),
+	},
 	"INSTEADLY_CALL_PACKS_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.CallPacks.Mode = v }),
 	},
@@ -381,6 +405,8 @@ func defaults() Config {
 			CreditRetry:                   5 * time.Minute,
 			LanguageProfilesJSON:          DefaultCallLanguageProfiles,
 		},
+		Transcript: Transcript{Enabled: false},
+		Translator: Translator{Provider: "off", Timeout: 20 * time.Second, MaxAttempts: 3},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
@@ -414,6 +440,13 @@ func load(path string, environ []string) (Config, error) {
 	if err := applyEnviron(&c, environ); err != nil {
 		return c, err
 	}
+	// Plan-compatible alias: the approved plan calls the pair
+	// INSTEADLY_TRANSCRIPT_ENABLED + INSTEADLY_TRANSCRIPT_RETENTION. The enabled name is
+	// shared with the legacy C7 recording flag, so it enables Stage 4B only when a
+	// retention value is also configured. The dedicated CALL_TRANSCRIPT pair always works.
+	if !c.Transcript.Enabled && c.Recording.TranscriptEnabled && c.Transcript.Retention > 0 {
+		c.Transcript.Enabled = true
+	}
 	// The standard Firebase Admin SDK selector is outside the INSTEADLY_* namespace.
 	c.Firebase.EmulatorHost = strings.TrimSpace(environValue(environ, "FIREBASE_AUTH_EMULATOR_HOST"))
 	// A trailing slash is a common copy/paste artifact from tunnel tools and would turn
@@ -442,6 +475,7 @@ func load(path string, environ []string) (Config, error) {
 	c.PublicSite.AnalyticsProvider = strings.TrimSpace(c.PublicSite.AnalyticsProvider)
 	c.PublicSite.GA4MeasurementID = strings.TrimSpace(c.PublicSite.GA4MeasurementID)
 	c.IntakeAssistant.Provider = strings.TrimSpace(c.IntakeAssistant.Provider)
+	c.Translator.Provider = strings.TrimSpace(c.Translator.Provider)
 	c.Telephony.Telnyx.APIKey = strings.TrimSpace(c.Telephony.Telnyx.APIKey)
 	c.Telephony.Telnyx.ConnectionID = strings.TrimSpace(c.Telephony.Telnyx.ConnectionID)
 	c.Telephony.Telnyx.FromNumber = strings.TrimSpace(c.Telephony.Telnyx.FromNumber)

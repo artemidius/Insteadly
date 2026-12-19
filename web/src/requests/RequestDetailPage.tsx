@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
 import type { CallRequest, CallRequestOutcome } from '../types'
+import { TranscriptPanel } from './TranscriptPanel'
 import {
   abortSourceLabel,
   attemptStatusLabel,
@@ -275,6 +276,10 @@ export function RequestDetailPage() {
                   <dd>{request.appointment.status}</dd>
                 </dl>
               </section>
+            )}
+
+            {['scheduled', 'calling', 'completed'].includes(request.status) && (
+              <TranscriptPanel requestId={request.id} />
             )}
 
             <section aria-labelledby="request-calls-heading">

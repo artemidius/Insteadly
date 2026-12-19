@@ -180,6 +180,7 @@ func (p *segmentPlayer) play(ctx context.Context, text, marker string) error {
 	p.mu.Lock()
 	p.confirmed = append(p.confirmed, text)
 	p.mu.Unlock()
+	p.agent.emitTranscript(p.pb.callID, domain.SpeakerAssistant, text)
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -18,6 +19,7 @@ type playbackState struct {
 	tracker speechTracker
 	markers markerSeq
 	voice   string
+	callID  domain.CallID
 }
 
 func (p *playbackState) generation() uint64 { return p.gen.Load() }
