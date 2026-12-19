@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f7fa">
 <title>{{.DocumentTitle}}</title>
 <meta name="description" content="{{.Description}}">
 <meta name="robots" content="{{.RobotsMeta}}">
@@ -21,6 +22,7 @@
 <meta name="twitter:description" content="{{.Description}}">
 {{end}}
 <link rel="icon" href="/site/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site/assets/design-system.css">
 <link rel="stylesheet" href="/site/assets/site.css">
 {{if .JSONLD}}<script type="application/ld+json" nonce="{{.Nonce}}">{{.JSONLD}}</script>{{end}}
 <script type="application/json" id="insteadly-site-config" nonce="{{.Nonce}}">{{.ConfigJSON}}</script>
@@ -28,37 +30,56 @@
 <body>
 <a class="skip-link" href="#main">{{.Msg "skip_link"}}</a>
 <header class="site-header">
-<a class="site-name" href="{{.HomeHref}}">{{.SiteName}}</a>
-<nav aria-label="{{.Msg "nav_label"}}">
-<ul>{{range .Nav}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
+<div class="site-header__inner">
+<a class="site-brand" href="{{.HomeHref}}" aria-label="{{.Msg "brand_home_label"}}"><img src="/site/assets/favicon.svg" alt="" width="36" height="36"><span>{{.SiteName}}</span></a>
+<nav class="ds-nav site-nav" aria-label="{{.Msg "nav_label"}}">
+<ul>{{range .Nav}}<li><a class="ds-nav__link" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
 </nav>
-<div class="language-switcher">
-<span>{{.Msg "language_label"}}:</span>
+<div class="site-header__tools">
+<nav class="site-header__actions" aria-label="{{.Msg "header_actions_label"}}">
+<a class="ds-button ds-button--quiet" href="/app/sign-in" data-cta-id="header-sign-in">{{.Msg "header_sign_in"}}</a>
+<a class="ds-button ds-button--primary" href="/app/sign-up" data-cta-id="header-get-started">{{.Msg "header_get_started"}}</a>
+</nav>
+<div class="language-switcher" role="group" aria-label="{{.Msg "language_label"}}">
+<span class="language-switcher__label">{{.Msg "language_label"}}:</span>
 {{range .Languages}}{{if .Href}}<a href="{{.Href}}" lang="{{.Code}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a>{{else}}<span lang="{{.Code}}">{{.Name}}</span>{{end}} {{end}}
 </div>
+</div>
+</div>
 </header>
-<main id="main">
+<main id="main" class="site-main">
 {{if .NotFound}}{{template "not_found_content" .}}{{else}}{{template "page_content" .}}{{end}}
 </main>
-<footer class="site-footer" aria-label="{{.Msg "footer_label"}}">
-<p>{{.Msg "footer_note"}}</p>
-<nav aria-label="{{.Msg "footer_label"}}"><ul>
-{{range .Footer}}<li><a href="{{.Href}}">{{.Label}}</a></li>{{end}}
-<li><a href="/app/" data-cta-id="open-app">{{.Msg "app_link"}}</a></li>
-</ul></nav>
-<button type="button" id="consent-open-footer" data-consent-open aria-haspopup="dialog" aria-controls="consent-dialog">{{.Msg "cookie_settings"}}</button>
+<footer class="site-footer ds-footer" aria-label="{{.Msg "footer_label"}}">
+<div class="site-footer__inner">
+<div class="site-footer__groups">
+{{range .FooterGroups}}
+<nav class="site-footer__group" aria-labelledby="{{.ID}}-title">
+<h2 class="site-footer__title" id="{{.ID}}-title">{{.Title}}</h2>
+<ul class="site-footer__links">{{range .Links}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
+</nav>
+{{end}}
+</div>
+<div class="site-footer__bottom">
+<p class="site-footer__note">{{.Msg "footer_note"}}</p>
+<div class="site-footer__actions">
+<a class="ds-button ds-button--quiet" href="/app/" data-cta-id="open-app">{{.Msg "app_link"}}</a>
+<button type="button" class="ds-button ds-button--quiet" id="consent-open-footer" data-consent-open aria-haspopup="dialog" aria-controls="consent-dialog">{{.Msg "cookie_settings"}}</button>
+</div>
+</div>
+</div>
 </footer>
-<dialog class="consent" id="consent-dialog" aria-labelledby="consent-title" aria-describedby="consent-body">
-<h2 id="consent-title">{{.Msg "consent_title"}}</h2>
+<dialog class="ds-dialog consent" id="consent-dialog" aria-labelledby="consent-title" aria-describedby="consent-body">
+<h2 class="ds-dialog__title" id="consent-title">{{.Msg "consent_title"}}</h2>
 <p id="consent-body">{{.Msg "consent_body"}}</p>
+<p class="ds-field__help">{{.Msg "consent_privacy_note"}}</p>
 <p id="consent-message" data-accepted="{{.Msg "consent_accepted"}}" data-rejected="{{.Msg "consent_rejected"}}" hidden></p>
 <p id="consent-status" role="status" aria-live="polite"></p>
-<p class="note">{{.Msg "consent_privacy_note"}}</p>
-{{if not .AnalyticsConfigured}}<p id="consent-off-note">{{.Msg "consent_off"}}</p>{{end}}
-<div class="button-row consent-actions">
-<button type="button" id="consent-accept">{{.Msg "consent_accept"}}</button>
-<button type="button" id="consent-reject">{{.Msg "consent_reject"}}</button>
-<button type="button" id="consent-close">{{.Msg "consent_close"}}</button>
+{{if not .AnalyticsConfigured}}<p class="ds-state ds-state--empty" id="consent-off-note">{{.Msg "consent_off"}}</p>{{end}}
+<div class="ds-dialog__actions button-row consent-actions">
+<button type="button" class="ds-button ds-button--primary" id="consent-accept">{{.Msg "consent_accept"}}</button>
+<button type="button" class="ds-button ds-button--secondary" id="consent-reject">{{.Msg "consent_reject"}}</button>
+<button type="button" class="ds-button ds-button--quiet" id="consent-close">{{.Msg "consent_close"}}</button>
 </div>
 </dialog>
 <script src="/site/assets/analytics.js" defer></script>

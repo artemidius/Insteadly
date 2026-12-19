@@ -2,14 +2,33 @@
   "id": "terms",
   "slug": "legal/terms",
   "locale": "en",
-  "title": "Terms of service (draft)",
-  "description": "Draft terms of service for Insteadly, pending owner and legal review.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "title": "Terms of service (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional terms of service for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with these terms",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "note",
-      "text": "This is a draft legal document. It is not published, not linked and not indexed. Final consumer terms are not approved."
+      "type": "provisional_notice"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The service"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is an AI voice assistant that makes appointment requests to medical practices on your behalf. It is not a medical service and does not give medical advice."
     },
     {
       "type": "heading",
@@ -18,7 +37,7 @@
     },
     {
       "type": "paragraph",
-      "text": "Pack facts are shown on the pricing page from the server-side catalogue. Validity is measured in calendar months in the market timezone. The expiry is the start of the local day after the validity period ends, with month-end clamping. Final wording is under review."
+      "text": "Pack facts are shown on the pricing page from the live catalogue. Validity is measured in calendar months in the market timezone. The expiry is the start of the local day after the validity period ends, with month-end clamping."
     },
     {
       "type": "heading",
@@ -27,7 +46,31 @@
     },
     {
       "type": "paragraph",
-      "text": "The current product rule for using credits is shown on the pricing page. Final contractual wording is under review and no purchase is available in this stage."
+      "text": "The current product rule for using credits is shown on the pricing page. One credit is consumed per connected call to one practice, subject to the retry, duration and per-request limits described there."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Calls and outcomes"
+    },
+    {
+      "type": "list",
+      "items": [
+        "The assistant identifies itself as an AI at the start of the call.",
+        "Insteadly works from the call card you confirmed.",
+        "A practice may have no appointment available. Insteadly does not guarantee a booking.",
+        "A callback request is not an appointment, and a failed call is not a booking.",
+        "Insteadly is not an emergency service and does not handle urgent clinical questions."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Your responsibilities"
+    },
+    {
+      "type": "paragraph",
+      "text": "You agree to use the service only for lawful requests, to give accurate information, and to have the authority to request a call for the patient named in the call card."
     },
     {
       "type": "heading",
@@ -36,11 +79,7 @@
     },
     {
       "type": "paragraph",
-      "text": "Operator: {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
-    },
-    {
-      "type": "note",
-      "text": "This document is a draft and must not be treated as final terms."
+      "text": "Insteadly is operated by {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
     }
   ]
 }

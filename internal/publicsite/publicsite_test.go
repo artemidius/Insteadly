@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -122,10 +124,11 @@ func TestStage1ReviewedContentSet(t *testing.T) {
 	if !loc.Reviewed || loc.Dir != "ltr" {
 		t.Fatalf("en locale = %+v", loc)
 	}
-	want := []string{"home", "how-it-works", "pricing", "markets", "safety"}
+	want := []string{"home", "how-it-works", "pricing", "markets", "safety", "help", "about"}
 	if len(content.Indexable) != len(want) {
 		t.Fatalf("indexable = %v, want %v", content.Indexable, want)
 	}
+	primaryNav := map[string]bool{"home": true, "how-it-works": true, "pricing": true, "markets": true, "safety": true}
 	for _, id := range want {
 		if !content.Indexable[id] {
 			t.Errorf("indexable allowlist missing %q", id)
@@ -134,28 +137,46 @@ func TestStage1ReviewedContentSet(t *testing.T) {
 		if page == nil || !page.Reviewed {
 			t.Errorf("indexable page %q is missing or not reviewed", id)
 		}
-		if page != nil && (page.Nav == nil || page.Nav.Label == "") {
-			t.Errorf("indexable page %q has no navigation entry", id)
+		if page != nil && primaryNav[id] && (page.Nav == nil || page.Nav.Label == "") {
+			t.Errorf("indexable primary-nav page %q has no navigation entry", id)
+		}
+		if page != nil && !primaryNav[id] && page.Nav != nil {
+			t.Errorf("indexable page %q must stay out of the primary navigation", id)
 		}
 	}
-	for _, id := range []string{"help", "about", "privacy", "terms", "cookies", "imprint", "subprocessors"} {
+	for _, id := range []string{"privacy", "terms", "cookies", "imprint", "subprocessors"} {
 		page := content.PageByID("en", id)
 		if page == nil {
-			t.Errorf("expected page %q", id)
+			t.Errorf("expected legal page %q", id)
 			continue
 		}
-		if page.Reviewed {
-			t.Errorf("page %q must stay unreviewed in Stage 1", id)
+		if !page.Reviewed || !page.Provisional {
+			t.Errorf("legal page %q must be reviewed and provisional", id)
 		}
 		if content.Indexable[id] {
-			t.Errorf("page %q must not be indexable", id)
+			t.Errorf("provisional legal page %q must not be indexable", id)
 		}
 		if page.Nav != nil {
-			t.Errorf("unreviewed page %q must not be in navigation", id)
+			t.Errorf("legal page %q must not be in primary navigation", id)
+		}
+		if page.Version == "" || page.EffectiveDate == "" {
+			t.Errorf("legal page %q requires a version and effective date", id)
 		}
 	}
-	if content.Identity.EntityName != "" || content.Identity.RegisteredAddress != "" || content.Identity.ContactEmail != "" {
-		t.Errorf("legal identity must stay empty: %+v", content.Identity)
+	for _, id := range []string{"help", "about"} {
+		page := content.PageByID("en", id)
+		if page == nil || !page.Reviewed {
+			t.Errorf("page %q must be reviewed and published", id)
+		}
+		if !content.Indexable[id] {
+			t.Errorf("page %q must be indexable", id)
+		}
+	}
+	if content.Identity.EntityName != "Dohn Doe, Foobar GmbH" {
+		t.Errorf("legal identity entity = %q", content.Identity.EntityName)
+	}
+	if content.Identity.RegisteredAddress == "" || content.Identity.ContactEmail == "" {
+		t.Errorf("placeholder legal identity must be complete: %+v", content.Identity)
 	}
 }
 
@@ -166,11 +187,13 @@ func TestIndexablePagesRenderInitialHTML(t *testing.T) {
 		id     string
 		needle string
 	}{
-		{"/en/", "home", "Phone calls to medical practices, handled by AI"},
+		{"/en/", "home", "you get the appointment."},
 		{"/en/how-it-works", "how-it-works", "The process"},
 		{"/en/pricing", "pricing", "Current product rule for using a credit"},
-		{"/en/markets", "markets", "Not yet available"},
+		{"/en/markets", "markets", "Not open for requests"},
 		{"/en/safety", "safety", "Medical and emergency limits"},
+		{"/en/help", "help", "Common questions"},
+		{"/en/about", "about", "Operator and contact"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
@@ -180,10 +203,13 @@ func TestIndexablePagesRenderInitialHTML(t *testing.T) {
 			}
 			body := bodyOf(rec)
 			for _, needle := range []string{
-				`<h1>`, `<main id="main">`, `<nav aria-label="Primary navigation">`, `<footer`,
+				`<h1 class="ds-display">`, `<main id="main" class="site-main">`,
+				`aria-label="Primary navigation"`, `<footer`, `data-consent-open`,
 				`<meta name="robots" content="index,follow">`, tc.needle,
 				`lang="en" dir="ltr"`, `rel="canonical" href="https://example.test` + tc.path + `"`,
 				`hreflang="en"`, `hreflang="x-default"`,
+				`href="/app/sign-in"`, `href="/app/sign-up"`,
+				`href="/en/help"`, `href="/en/about"`, `href="/en/legal/privacy"`,
 			} {
 				if !strings.Contains(body, needle) {
 					t.Errorf("body missing %q", needle)
@@ -229,7 +255,10 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 		"No-answer, busy, pre-connect-failed and system-failed attempts within the bounded retry policy do not consume a credit.",
 		"under a maximum set by the user",
 		"Hard per-call duration and retry caps apply.",
-		"current product rule",
+		"Current product rule for using a credit",
+		`href="/app/credits" data-cta-id="pricing-pack-cta"`,
+		`href="/app/credits" data-cta-id="pricing-cta"`,
+		`href="/app/sign-up"`,
 	} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("pricing body missing %q", needle)
@@ -314,9 +343,9 @@ func TestIndexabilityGate(t *testing.T) {
 		}
 	})
 
-	t.Run("draft pages are served noindex and unlinked", func(t *testing.T) {
+	t.Run("provisional legal pages are noindex but footer-linked", func(t *testing.T) {
 		site := siteFor(t, embeddedFS, defaultCfg(), nil)
-		for _, path := range []string{"/en/help", "/en/about", "/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors"} {
+		for _, path := range []string{"/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors"} {
 			rec := request(t, site, http.MethodGet, path, "example.test")
 			if rec.Code != http.StatusOK {
 				t.Errorf("%s status = %d", path, rec.Code)
@@ -332,11 +361,38 @@ func TestIndexabilityGate(t *testing.T) {
 			if rec.Header().Get("X-Robots-Tag") != "noindex, nofollow" {
 				t.Errorf("%s X-Robots-Tag = %q", path, rec.Header().Get("X-Robots-Tag"))
 			}
-			if !strings.Contains(body, "Draft:") {
-				t.Errorf("%s has no visible draft notice", path)
+			if strings.Contains(body, "Draft:") {
+				t.Errorf("%s has stale draft wording", path)
 			}
-			if strings.Contains(body, `href="`+path+`"`) {
-				t.Errorf("%s is linked from navigation/footer", path)
+			for _, needle := range []string{
+				`href="` + path + `"`, "Dohn Doe, Foobar GmbH", "phase6-placeholder-1",
+				"2026-12-19", "ds-legal-banner", "This is a provisional legal document with placeholder operator details",
+			} {
+				if !strings.Contains(body, needle) {
+					t.Errorf("%s missing %q", path, needle)
+				}
+			}
+		}
+	})
+
+	t.Run("help and about are indexable and footer-linked", func(t *testing.T) {
+		site := siteFor(t, embeddedFS, defaultCfg(), nil)
+		for _, path := range []string{"/en/help", "/en/about"} {
+			rec := request(t, site, http.MethodGet, path, "example.test")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s status = %d", path, rec.Code)
+			}
+			body := bodyOf(rec)
+			for _, needle := range []string{
+				`<meta name="robots" content="index,follow">`, `rel="canonical" href="https://example.test` + path + `"`,
+				`href="` + path + `"`,
+			} {
+				if !strings.Contains(body, needle) {
+					t.Errorf("%s missing %q", path, needle)
+				}
+			}
+			if got := rec.Header().Get("X-Robots-Tag"); got != "" {
+				t.Errorf("%s X-Robots-Tag = %q", path, got)
 			}
 		}
 	})
@@ -407,13 +463,15 @@ func TestRobotsAndSitemaps(t *testing.T) {
 	var locs []string
 	for _, u := range set.URLs {
 		locs = append(locs, u.Loc)
-		if u.LastMod != "2026-12-18" {
+		if u.LastMod != "2026-12-19" {
 			t.Errorf("lastmod = %q", u.LastMod)
 		}
 	}
 	sort.Strings(locs)
 	want := []string{
 		"https://example.test/en/",
+		"https://example.test/en/about",
+		"https://example.test/en/help",
 		"https://example.test/en/how-it-works",
 		"https://example.test/en/markets",
 		"https://example.test/en/pricing",
@@ -422,10 +480,8 @@ func TestRobotsAndSitemaps(t *testing.T) {
 	if strings.Join(locs, "\n") != strings.Join(want, "\n") {
 		t.Errorf("sitemap locs = %v, want %v", locs, want)
 	}
-	for _, forbidden := range []string{"help", "about", "legal"} {
-		if strings.Contains(bodyOf(sm), forbidden) {
-			t.Errorf("sitemap contains unreviewed %q content", forbidden)
-		}
+	if strings.Contains(bodyOf(sm), "legal") {
+		t.Error("sitemap contains provisional legal content")
 	}
 	if got := request(t, site, http.MethodGet, "/sitemaps/xx.xml", "example.test").Code; got != http.StatusNotFound {
 		t.Errorf("unknown locale sitemap status = %d", got)
@@ -495,16 +551,31 @@ func TestQueryStringDoesNotCreateVariants(t *testing.T) {
 	}
 }
 
-func TestDraftLegalHasNoRawPlaceholders(t *testing.T) {
+func TestPublicPagesResolvePlaceholdersWithoutDraftCopy(t *testing.T) {
 	site := siteFor(t, embeddedFS, defaultCfg(), nil)
 	for _, path := range []string{"/en/help", "/en/about", "/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors"} {
 		rec := request(t, site, http.MethodGet, path, "example.test")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s status = %d", path, rec.Code)
+			continue
+		}
 		body := bodyOf(rec)
 		if strings.Contains(body, "{{legal.") || strings.Contains(body, "{{") {
 			t.Errorf("%s rendered a raw placeholder", path)
 		}
-		if !strings.Contains(body, "To be supplied by the owner") && !strings.Contains(body, "Draft:") {
-			t.Errorf("%s has neither a draft notice nor a draft token replacement", path)
+		if strings.Contains(body, "Draft:") || strings.Contains(body, "To be supplied by the owner") {
+			t.Errorf("%s rendered stale draft copy", path)
+		}
+		if strings.HasPrefix(path, "/en/legal/") {
+			for _, needle := range []string{
+				"Dohn Doe, Foobar GmbH", "phase6-placeholder-1", "2026-12-19",
+				"This is a provisional legal document with placeholder operator details",
+				"ds-legal__meta", "ds-badge--warning",
+			} {
+				if !strings.Contains(body, needle) {
+					t.Errorf("%s missing %q", path, needle)
+				}
+			}
 		}
 	}
 }
@@ -572,7 +643,8 @@ func TestConsentAndAnalyticsAreOffByDefault(t *testing.T) {
 
 func TestAnalyticsConfigEmittedOnlyWithReviewedLegalPages(t *testing.T) {
 	fsys := embeddedMap(t)
-	// Fill the owner-supplied identity and review the two prerequisite legal pages.
+	// Fill the owner-supplied identity and clear the provisional flag on the two
+	// prerequisite legal pages to exercise the final-legal analytics path.
 	identity := readMapJSON(t, fsys, "content/legal-identity.json")
 	identity["entity_name"] = "Example Operator GmbH"
 	identity["registered_address"] = "Example Street 1, 1010 Vienna"
@@ -582,7 +654,8 @@ func TestAnalyticsConfigEmittedOnlyWithReviewedLegalPages(t *testing.T) {
 		name := "content/en/legal/" + id + ".json"
 		page := readMapJSON(t, fsys, name)
 		page["reviewed"] = true
-		page["version"] = "2026-12-18.draft-test"
+		page["provisional"] = false
+		page["version"] = "2026-12-18.final-test"
 		page["effective_date"] = "2026-12-18"
 		writeMapJSON(t, fsys, name, page)
 	}
@@ -610,8 +683,8 @@ func TestRawHTMLInContentIsEscaped(t *testing.T) {
 	fsys := embeddedMap(t)
 	page := readMapJSON(t, fsys, "content/en/pages/home.json")
 	blocks := page["blocks"].([]any)
-	first := blocks[0].(map[string]any)
-	first["text"] = `<script>alert("x")</script>`
+	blocks = append(blocks, map[string]any{"type": "paragraph", "text": `<script>alert("x")</script>`})
+	page["blocks"] = blocks
 	writeMapJSON(t, fsys, "content/en/pages/home.json", page)
 	site := siteFor(t, fsys, defaultCfg(), nil)
 	body := bodyOf(request(t, site, http.MethodGet, "/en/", "example.test"))
@@ -625,27 +698,31 @@ func TestRawHTMLInContentIsEscaped(t *testing.T) {
 
 func TestAssetsCachingAndProgressiveEnhancement(t *testing.T) {
 	site := siteFor(t, embeddedFS, defaultCfg(), nil)
-	rec := request(t, site, http.MethodGet, "/site/assets/site.css", "example.test")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("css status = %d", rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
-		t.Errorf("css content-type = %q", ct)
-	}
-	if !strings.Contains(rec.Header().Get("Cache-Control"), "max-age") {
-		t.Errorf("css cache-control = %q", rec.Header().Get("Cache-Control"))
-	}
-	etag := rec.Header().Get("ETag")
-	if etag == "" {
-		t.Fatal("css has no ETag")
-	}
-	req := httptest.NewRequest(http.MethodGet, "/site/assets/site.css", nil)
-	req.Host = "example.test"
-	req.Header.Set("If-None-Match", etag)
-	second := httptest.NewRecorder()
-	site.Handler().ServeHTTP(second, req)
-	if second.Code != http.StatusNotModified {
-		t.Errorf("conditional asset status = %d, want 304", second.Code)
+	for _, name := range []string{"site.css", "design-system.css"} {
+		t.Run(name, func(t *testing.T) {
+			rec := request(t, site, http.MethodGet, "/site/assets/"+name, "example.test")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("css status = %d", rec.Code)
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
+				t.Errorf("css content-type = %q", ct)
+			}
+			if !strings.Contains(rec.Header().Get("Cache-Control"), "max-age") {
+				t.Errorf("css cache-control = %q", rec.Header().Get("Cache-Control"))
+			}
+			etag := rec.Header().Get("ETag")
+			if etag == "" {
+				t.Fatal("css has no ETag")
+			}
+			req := httptest.NewRequest(http.MethodGet, "/site/assets/"+name, nil)
+			req.Host = "example.test"
+			req.Header.Set("If-None-Match", etag)
+			second := httptest.NewRecorder()
+			site.Handler().ServeHTTP(second, req)
+			if second.Code != http.StatusNotModified {
+				t.Errorf("conditional asset status = %d, want 304", second.Code)
+			}
+		})
 	}
 	analytics := request(t, site, http.MethodGet, "/site/assets/analytics.js", "example.test")
 	for _, event := range []string{"page_view", "language_changed", "pricing_viewed", "cta_clicked", "signup_completed", "phone_verified"} {
@@ -694,20 +771,49 @@ func TestLoaderRejectsInvalidContent(t *testing.T) {
 			writeMapJSON(t, fsys, "content/indexable.json", doc)
 		}},
 		{"allowlist names unreviewed page", func(t *testing.T, fsys fstest.MapFS) {
-			doc := readMapJSON(t, fsys, "content/indexable.json")
-			doc["pages"] = append(doc["pages"].([]any), "help")
-			writeMapJSON(t, fsys, "content/indexable.json", doc)
+			page := readMapJSON(t, fsys, "content/en/pages/help.json")
+			page["reviewed"] = false
+			writeMapJSON(t, fsys, "content/en/pages/help.json", page)
 		}},
 		{"unresolved token in reviewed page", func(t *testing.T, fsys fstest.MapFS) {
 			page := readMapJSON(t, fsys, "content/en/pages/home.json")
-			page["description"] = "Operator: {{legal.entity_name}}"
+			page["description"] = "Operator: {{legal.entity_name}} {{legal.nope}}"
 			writeMapJSON(t, fsys, "content/en/pages/home.json", page)
 		}},
 		{"reviewed legal page without identity", func(t *testing.T, fsys fstest.MapFS) {
+			identity := readMapJSON(t, fsys, "content/legal-identity.json")
+			identity["entity_name"] = ""
+			identity["registered_address"] = ""
+			identity["contact_email"] = ""
+			writeMapJSON(t, fsys, "content/legal-identity.json", identity)
+		}},
+		{"action targets arbitrary URL", func(t *testing.T, fsys fstest.MapFS) {
+			page := readMapJSON(t, fsys, "content/en/pages/home.json")
+			actions := page["actions"].([]any)
+			actions[0].(map[string]any)["href"] = "https://example.invalid/phish"
+			writeMapJSON(t, fsys, "content/en/pages/home.json", page)
+		}},
+		{"action targets both page and app path", func(t *testing.T, fsys fstest.MapFS) {
+			page := readMapJSON(t, fsys, "content/en/pages/home.json")
+			actions := page["actions"].([]any)
+			actions[1].(map[string]any)["href"] = "/app/"
+			writeMapJSON(t, fsys, "content/en/pages/home.json", page)
+		}},
+		{"provisional legal page without notice", func(t *testing.T, fsys fstest.MapFS) {
 			page := readMapJSON(t, fsys, "content/en/legal/privacy.json")
-			page["reviewed"] = true
-			page["version"] = "v1"
-			page["effective_date"] = "2026-12-18"
+			blocks := page["blocks"].([]any)
+			kept := make([]any, 0, len(blocks))
+			for _, block := range blocks {
+				if block.(map[string]any)["type"] != "provisional_notice" {
+					kept = append(kept, block)
+				}
+			}
+			page["blocks"] = kept
+			writeMapJSON(t, fsys, "content/en/legal/privacy.json", page)
+		}},
+		{"provisional legal page without version", func(t *testing.T, fsys fstest.MapFS) {
+			page := readMapJSON(t, fsys, "content/en/legal/privacy.json")
+			page["version"] = ""
 			writeMapJSON(t, fsys, "content/en/legal/privacy.json", page)
 		}},
 		{"unknown field", func(t *testing.T, fsys fstest.MapFS) {
@@ -741,5 +847,145 @@ func TestRootLocaleRedirectAndHostHelpers(t *testing.T) {
 	rec = request(t, site, http.MethodGet, "/robots.txt", "example.test")
 	if rec.Code != http.StatusOK {
 		t.Fatal(rec.Code)
+	}
+}
+
+var (
+	h1ElementPattern = regexp.MustCompile(`(?s)<h1[^>]*>(.*?)</h1>`)
+	h2ElementPattern = regexp.MustCompile(`(?s)<h2[^>]*>(.*?)</h2>`)
+	htmlTagPattern   = regexp.MustCompile(`<[^>]+>`)
+	ctaLinkPattern   = regexp.MustCompile(`href="([^"]+)" data-cta-id="([^"]+)"`)
+)
+
+func visibleText(raw string) string {
+	return normalizeText(html.UnescapeString(htmlTagPattern.ReplaceAllString(raw, " ")))
+}
+
+func TestEveryPublicPageHasOneH1AndNoDuplicateSectionHeading(t *testing.T) {
+	content, err := Load(embeddedFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := siteFor(t, embeddedFS, defaultCfg(), nil)
+	pages := make([]*Page, 0, len(content.Pages["en"]))
+	for _, page := range content.Pages["en"] {
+		pages = append(pages, page)
+	}
+	sort.Slice(pages, func(i, j int) bool { return PagePath("en", pages[i]) < PagePath("en", pages[j]) })
+	for _, page := range pages {
+		t.Run(page.ID, func(t *testing.T) {
+			rec := request(t, site, http.MethodGet, PagePath("en", page), "example.test")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			body := bodyOf(rec)
+			if got := strings.Count(body, "<h1"); got != 1 {
+				t.Fatalf("H1 count = %d, want 1", got)
+			}
+			h1 := h1ElementPattern.FindStringSubmatch(body)
+			if len(h1) != 2 {
+				t.Fatal("H1 not found")
+			}
+			wantTitle := normalizeText(page.Title)
+			if page.TitleAccent != "" {
+				wantTitle = normalizeText(page.Title + " " + page.TitleAccent)
+			}
+			if got := visibleText(h1[1]); got != wantTitle {
+				t.Errorf("H1 = %q, want %q", got, wantTitle)
+			}
+			for _, h2 := range h2ElementPattern.FindAllStringSubmatch(body, -1) {
+				if len(h2) != 2 {
+					continue
+				}
+				got := visibleText(h2[1])
+				if got == wantTitle || got == normalizeText(page.Title) {
+					t.Errorf("section heading repeats the page title: %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestReviewedPublicPagesHaveNoStaleCopy(t *testing.T) {
+	content, err := Load(embeddedFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := siteFor(t, embeddedFS, defaultCfg(), nil)
+	banned := []string{
+		"coming soon", "not yet", "orderable", "not available in this stage",
+		"information only", "readiness gate", "under review", "this stage",
+		"must be reviewed", "draft", "not published", "not indexed",
+		"not a purchase offer", "final consumer terms",
+	}
+	for _, page := range content.Pages["en"] {
+		if !page.Reviewed {
+			continue
+		}
+		body := strings.ToLower(bodyOf(request(t, site, http.MethodGet, PagePath("en", page), "example.test")))
+		for _, phrase := range banned {
+			if strings.Contains(body, phrase) {
+				t.Errorf("%s contains stale copy %q", PagePath("en", page), phrase)
+			}
+		}
+	}
+}
+
+func TestPrimaryNavFooterGroupsAndCurrentPage(t *testing.T) {
+	site := siteFor(t, embeddedFS, defaultCfg(), nil)
+	home := bodyOf(request(t, site, http.MethodGet, "/en/", "example.test"))
+	for _, needle := range []string{
+		`aria-label="Insteadly home"`, `src="/site/assets/favicon.svg"`, `href="/app/sign-in"`, `href="/app/sign-up"`,
+		`<h2 class="site-footer__title" id="footer-product-title">Product</h2>`,
+		`<h2 class="site-footer__title" id="footer-company-title">Company</h2>`,
+		`<h2 class="site-footer__title" id="footer-legal-title">Legal</h2>`,
+		`href="/en/help"`, `href="/en/about"`, `href="/en/legal/privacy"`, `href="/en/legal/terms"`,
+		`href="/en/legal/cookies"`, `href="/en/legal/imprint"`, `href="/en/legal/subprocessors"`,
+		`href="/app/sign-up" data-cta-id="home-hero-signup"`,
+		`href="/app/" data-cta-id="open-app"`, `role="group" aria-label="Language"`,
+	} {
+		if !strings.Contains(home, needle) {
+			t.Errorf("home missing %q", needle)
+		}
+	}
+	if got := strings.Count(home, `class="ds-nav__link"`); got != 5 {
+		t.Errorf("primary nav link count = %d, want 5", got)
+	}
+	primary := []struct {
+		path  string
+		label string
+	}{
+		{"/en/", "Home"},
+		{"/en/how-it-works", "How it works"},
+		{"/en/pricing", "Pricing"},
+		{"/en/markets", "Markets"},
+		{"/en/safety", "Safety"},
+	}
+	for _, nav := range primary {
+		body := bodyOf(request(t, site, http.MethodGet, nav.path, "example.test"))
+		needle := `class="ds-nav__link" href="` + nav.path + `" aria-current="page">` + nav.label + `</a>`
+		if !strings.Contains(body, needle) {
+			t.Errorf("%s missing current primary nav link", nav.path)
+		}
+	}
+}
+
+func TestCTALinksTargetAllowedAppRoutes(t *testing.T) {
+	content, err := Load(embeddedFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := siteFor(t, embeddedFS, defaultCfg(), nil)
+	for _, page := range content.Pages["en"] {
+		body := bodyOf(request(t, site, http.MethodGet, PagePath("en", page), "example.test"))
+		matches := ctaLinkPattern.FindAllStringSubmatch(body, -1)
+		if len(matches) == 0 {
+			t.Errorf("%s has no data-cta-id link", PagePath("en", page))
+		}
+		for _, match := range matches {
+			if !allowedAppPaths[match[1]] {
+				t.Errorf("%s CTA %q targets disallowed path %q", PagePath("en", page), match[2], match[1])
+			}
+		}
 	}
 }

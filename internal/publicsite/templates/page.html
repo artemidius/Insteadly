@@ -1,34 +1,57 @@
 {{define "page_content"}}
-{{if .Draft}}<p class="draft-notice" role="note">{{.Msg "draft_notice"}}</p>{{end}}
-<h1>{{.Title}}</h1>
+{{if .Draft}}<p class="ds-notice ds-notice--warning" role="note">{{.Msg "draft_notice"}}</p>{{end}}
+{{if .Legal}}<article class="ds-legal">
+{{template "page_header" .}}
 {{template "blocks" .}}
+</article>{{else}}{{template "page_header" .}}{{template "blocks" .}}{{end}}
+{{end}}
+
+{{define "page_header"}}
+<header class="page-header{{if .Hero}} page-header--hero{{end}}{{if .Legal}} page-header--legal{{end}}">
+{{if .Eyebrow}}<p class="ds-eyebrow">{{.Eyebrow}}</p>{{end}}
+<h1 class="ds-display">{{.Title}}{{if .TitleAccent}} <span class="ds-display__accent">{{.TitleAccent}}</span>{{end}}</h1>
+{{if .Lead}}<p class="ds-lead">{{.Lead}}</p>{{end}}
+{{if .Legal}}<div class="ds-legal__meta">{{if .Provisional}}<span class="ds-badge ds-badge--warning">{{.Msg "legal_provisional_label"}}</span>{{end}}<span>{{.Msg "legal_version_label"}}: {{.Version}}</span><span>{{.Msg "legal_effective_label"}}: {{.EffectiveDate}}</span></div>{{end}}
+{{if .Actions}}<div class="ds-actions">{{template "actions" .Actions}}</div>{{end}}
+</header>
 {{end}}
 
 {{define "not_found_content"}}
-<h1>{{.Title}}</h1>
-<p>{{.Description}}</p>
-<p><a href="{{.HomeHref}}">{{.Msg "not_found_home"}}</a></p>
+<header class="page-header page-header--not-found">
+<h1 class="ds-display">{{.Title}}</h1>
+<p class="ds-lead">{{.Description}}</p>
+<div class="ds-actions"><a class="ds-button ds-button--primary" href="{{.HomeHref}}">{{.Msg "not_found_home"}}</a></div>
+</header>
 {{end}}
+
+{{define "actions"}}{{range .}}<a class="ds-button{{if eq .Variant "secondary"}} ds-button--secondary{{else if eq .Variant "quiet"}} ds-button--quiet{{else}} ds-button--primary{{end}}" href="{{.Href}}"{{if .CtaID}} data-cta-id="{{.CtaID}}"{{end}}{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}{{end}}
 
 {{define "blocks"}}
 {{range .Blocks}}
-{{if eq .Type "heading"}}{{if eq .Level 2}}<h2>{{.Text}}</h2>{{else if eq .Level 3}}<h3>{{.Text}}</h3>{{else}}<h4>{{.Text}}</h4>{{end}}
+{{if eq .Type "heading"}}{{if eq .Level 2}}<h2 class="site-heading">{{.Text}}</h2>{{else if eq .Level 3}}<h3>{{.Text}}</h3>{{else}}<h4>{{.Text}}</h4>{{end}}
 {{else if eq .Type "paragraph"}}<p>{{.Text}}</p>
-{{else if eq .Type "note"}}<p class="note">{{.Text}}</p>
-{{else if eq .Type "list"}}{{if .Ordered}}<ol>{{range .Items}}<li>{{.}}</li>{{end}}</ol>{{else}}<ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{end}}
-{{else if eq .Type "table"}}<div class="table-wrap"><table><thead><tr>{{range .Headers}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>
-{{else if eq .Type "links"}}<ul class="link-list">{{range .Links}}<li><a href="{{.Href}}">{{.Label}}</a></li>{{end}}</ul>
-{{else if eq .Type "pack_table"}}{{if .Packs}}<div class="table-wrap"><table>
-<caption>{{$.Msg "pricing_title"}}</caption>
-<thead><tr><th scope="col">{{$.Msg "pack_credits"}}</th><th scope="col">{{$.Msg "pack_price"}}</th><th scope="col">{{$.Msg "pack_validity"}}</th></tr></thead>
-<tbody>{{range .Packs}}<tr><td>{{.Credits}}</td><td>{{.Price}}</td><td>{{.Validity}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p>{{$.Msg "pricing_unavailable"}}</p>{{end}}
-{{else if eq .Type "credits_cta"}}<p class="credits-cta"><a href="/app/credits">{{$.Msg "credits_cta"}}</a></p>
-{{else if eq .Type "market_table"}}{{if .Markets}}<div class="table-wrap"><table>
-<caption>{{$.Msg "markets_title"}}</caption>
-<thead><tr><th scope="col">{{$.Msg "market_city"}}</th><th scope="col">{{$.Msg "market_country"}}</th><th scope="col">{{$.Msg "market_availability"}}</th></tr></thead>
-<tbody>{{range .Markets}}<tr><td>{{.City}}</td><td>{{.Country}}</td><td>{{.Availability}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p>{{$.Msg "market_none"}}</p>{{end}}
+{{else if eq .Type "note"}}<p class="ds-notice ds-notice--info" role="note">{{.Text}}</p>
+{{else if eq .Type "notice"}}<div class="ds-notice ds-notice--{{.Variant}}" role="note">{{if .Title}}<p class="ds-notice__title">{{.Title}}</p>{{end}}<p>{{.Text}}</p></div>
+{{else if eq .Type "provisional_notice"}}<div class="ds-notice ds-notice--provisional ds-legal-banner" role="note"><p class="ds-notice__title">{{$.Msg "legal_provisional_label"}}</p><p>{{$.Msg "provisional_notice"}}</p></div>
+{{else if eq .Type "list"}}{{if .Ordered}}<ol class="ds-list">{{range .Items}}<li>{{.}}</li>{{end}}</ol>{{else}}<ul class="ds-list">{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{else if eq .Type "table"}}<div class="ds-table-wrap"><table class="ds-table"><thead><tr>{{range .Headers}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table></div>
+{{else if eq .Type "links"}}<ul class="site-link-list">{{range .Links}}<li><a href="{{.Href}}"{{if .CtaID}} data-cta-id="{{.CtaID}}"{{end}}>{{.Label}}</a></li>{{end}}</ul>
+{{else if eq .Type "cards"}}<section class="ds-section{{if eq .Variant "trust"}} ds-trust-band{{end}}">
+<div class="ds-section__header"><h2 class="ds-section__title">{{.Title}}</h2>{{if .Text}}<p class="ds-section__lead">{{.Text}}</p>{{end}}</div>
+<ul class="ds-card-grid">{{range .Cards}}<li class="ds-feature-card"><h3>{{.Title}}</h3><p>{{.Text}}</p></li>{{end}}</ul>
+</section>
+{{else if eq .Type "steps"}}<section class="ds-section">
+<div class="ds-section__header"><h2 class="ds-section__title">{{.Title}}</h2>{{if .Text}}<p class="ds-section__lead">{{.Text}}</p>{{end}}</div>
+<ol class="ds-steps">{{range .Steps}}<li class="ds-step"><span class="ds-step__number" aria-hidden="true">{{.Number}}</span><div class="ds-step__body"><h3 class="ds-step__title">{{.Title}}</h3><p class="ds-step__text">{{.Text}}</p></div></li>{{end}}</ol>
+</section>
+{{else if eq .Type "faq"}}<section class="ds-section">
+<div class="ds-section__header"><h2 class="ds-section__title">{{.Title}}</h2>{{if .Text}}<p class="ds-section__lead">{{.Text}}</p>{{end}}</div>
+<div class="ds-faq">{{range .FAQ}}<details class="ds-faq__item"><summary class="ds-faq__question">{{.Question}}</summary><p class="ds-faq__answer">{{.Answer}}</p></details>{{end}}</div>
+</section>
+{{else if eq .Type "cta"}}<section class="ds-cta-band"><div class="ds-cta-band__copy"><h2>{{.Title}}</h2><p>{{.Text}}</p></div><div class="ds-actions">{{template "actions" .Actions}}</div></section>
+{{else if eq .Type "pack_table"}}<section class="site-pricing">{{if .Packs}}<ul class="ds-pricing-grid" aria-label="{{$.Msg "pricing_title"}}">{{range .Packs}}<li class="ds-price-card"><p class="ds-price-card__credits">{{.Credits}} {{$.Msg "pack_credits"}}</p><p class="ds-price-card__price"><span class="ds-visually-hidden">{{$.Msg "pack_price"}}: </span>{{.Price}}</p><p class="ds-price-card__validity">{{$.Msg "pack_validity"}}: {{.Validity}}</p><a class="ds-button ds-button--primary" href="/app/credits" data-cta-id="pricing-pack-cta">{{$.Msg "pricing_cta"}}</a></li>{{end}}</ul>{{else}}<p class="ds-state ds-state--empty">{{$.Msg "pricing_unavailable"}}</p>{{end}}</section>
+{{else if eq .Type "credits_cta"}}<div class="ds-actions site-pricing-cta"><a class="ds-button ds-button--primary" href="/app/credits" data-cta-id="pricing-cta">{{$.Msg "pricing_cta"}}</a></div>
+{{else if eq .Type "market_table"}}{{if .Markets}}<ul class="ds-card-grid site-market-grid" aria-label="{{$.Msg "markets_title"}}">{{range .Markets}}<li class="ds-feature-card"><h3><span class="ds-visually-hidden">{{$.Msg "market_city"}}: </span>{{.City}}</h3><p>{{$.Msg "market_country"}}: {{.Country}}</p><p><span class="ds-badge{{if eq .Availability ($.Msg "market_available")}} ds-badge--success{{else}} ds-badge--warning{{end}}"><span class="ds-visually-hidden">{{$.Msg "market_availability"}}: </span>{{.Availability}}</span></p></li>{{end}}</ul>{{else}}<p class="ds-state ds-state--empty">{{$.Msg "market_none"}}</p>{{end}}
 {{end}}
 {{end}}
 {{end}}

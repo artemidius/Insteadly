@@ -3,69 +3,118 @@
   "slug": "how-it-works",
   "locale": "en",
   "title": "How Insteadly works",
+  "eyebrow": "The call, step by step",
+  "lead": "You stay in control from the first call card to the final outcome. The assistant handles the phone call; you decide what it may say.",
   "description": "See the Insteadly process: prepare a call card, confirm consent, let an AI call the practice, follow a live translated transcript and receive a structured outcome.",
   "reviewed": true,
-  "updated": "2026-12-18",
+  "updated": "2026-12-19",
   "nav": {
     "label": "How it works",
     "order": 2
   },
+  "actions": [
+    {
+      "label": "Get started",
+      "href": "/app/sign-up",
+      "variant": "primary",
+      "cta_id": "how-hero-signup"
+    },
+    {
+      "label": "See pricing",
+      "page": "pricing",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "paragraph",
-      "text": "This page describes the Insteadly product process. It does not promise that a practice will have an appointment available."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "The process"
-    },
-    {
-      "type": "list",
-      "items": [
-        "Call card: you enter the practice, the patient, the reason for the call and your preferences.",
-        "Consent: you review and explicitly confirm the call card, including permission for Insteadly to call on your behalf and consent to the call and transcript.",
-        "Call: an AI voice assistant calls the practice in the practice's configured language, says that it is an AI, and works only from the approved call card.",
-        "Live translated transcript: the conversation is shown to you as text in your own language while the call is in progress.",
-        "Outcome: you see an appointment, a callback request, or a failure with a reason. A failure is never shown as a booking."
-      ],
-      "ordered": true
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "AI disclosure"
-    },
-    {
-      "type": "paragraph",
-      "text": "The assistant identifies itself as an AI at the start of the call. A practice can end the call at any time. Insteadly does not pretend to be a person."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Live translated transcript"
-    },
-    {
-      "type": "paragraph",
-      "text": "The practice is called in its configured language. You read the conversation in your own language as a translated transcript. Translation happens alongside the call and does not block the call."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Outcomes and limits"
-    },
-    {
-      "type": "list",
-      "items": [
-        "An appointment is recorded only after the practice confirms it.",
-        "A callback request means the practice asked to be contacted again, not that an appointment exists.",
-        "No-answer, busy, failed or aborted attempts are reported as failures with a reason.",
-        "Insteadly does not give medical advice and cannot guarantee availability."
+      "type": "steps",
+      "title": "The process",
+      "text": "Every call follows the same consent-first path.",
+      "steps": [
+        {
+          "title": "Call card",
+          "text": "You enter the practice, the patient, the reason for the call and your preferences."
+        },
+        {
+          "title": "Consent",
+          "text": "You review and explicitly confirm the call card, including permission for Insteadly to call on your behalf and consent to the call and its transcript."
+        },
+        {
+          "title": "Call with AI disclosure",
+          "text": "The AI voice assistant calls the practice in its configured language, says that it is an AI at the start and works only from the approved call card."
+        },
+        {
+          "title": "Live translated transcript",
+          "text": "The conversation is shown to you as text in your own language while the call is in progress."
+        },
+        {
+          "title": "Confirmed outcome",
+          "text": "You see an appointment, a callback request or a failure with a reason. A failure is never shown as a booking."
+        }
       ]
     },
     {
-      "type": "note",
-      "text": "The service is not yet orderable in any market."
+      "type": "cards",
+      "title": "Credit and validity facts",
+      "text": "The current product rules apply to every pack. The pricing page shows the live pack details from the catalogue.",
+      "cards": [
+        {
+          "title": "One credit per connected practice call",
+          "text": "A credit is consumed when a call connects to one practice."
+        },
+        {
+          "title": "Failed attempts within the retry policy",
+          "text": "No-answer, busy, pre-connect-failed and system-failed attempts do not consume a credit."
+        },
+        {
+          "title": "Any suitable practice",
+          "text": "A request may spend one credit per connected practice, under a maximum set by the user."
+        },
+        {
+          "title": "Validity follows the pack",
+          "text": "Each pack is valid for its listed number of calendar months from purchase, measured on the local calendar of the market timezone."
+        }
+      ]
+    },
+    {
+      "type": "cards",
+      "title": "AI disclosure and the live transcript",
+      "cards": [
+        {
+          "title": "The assistant identifies itself",
+          "text": "It says that it is an AI at the start of the call. It does not pretend to be a person."
+        },
+        {
+          "title": "A practice can end the call",
+          "text": "The practice can ask the assistant to stop or end the call at any time."
+        },
+        {
+          "title": "Translation runs alongside the call",
+          "text": "The practice is called in its configured language, while you read the conversation in your own language."
+        },
+        {
+          "title": "A structured result, not a guess",
+          "text": "A callback request means the practice asked to be contacted again; it is not an appointment. No-answer, busy, failed and aborted attempts are reported as failures."
+        }
+      ]
+    },
+    {
+      "type": "cta",
+      "title": "Start with a call card",
+      "text": "Create an account, describe the request and decide when to confirm the call.",
+      "actions": [
+        {
+          "label": "Get started",
+          "href": "/app/sign-up",
+          "variant": "primary",
+          "cta_id": "how-final-signup"
+        },
+        {
+          "label": "See pricing",
+          "page": "pricing",
+          "variant": "secondary"
+        }
+      ]
     }
   ]
 }

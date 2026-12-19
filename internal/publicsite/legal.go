@@ -11,9 +11,10 @@ import (
 
 var _ ports.LegalDocumentSource = (*Site)(nil)
 
-// RequiredLegalDocuments returns the reviewed, versioned legal documents required for
-// account creation in a locale. Missing, unreviewed, unversioned or undated required
-// documents fail the whole set, never a partial list.
+// RequiredLegalDocuments returns the reviewed, versioned, dated legal documents required
+// for account creation in a locale. Provisional documents are allowed so 6C can use the
+// reviewed placeholder set; optional analytics still refuses them. Missing, unreviewed,
+// unversioned or undated required documents fail the whole set, never a partial list.
 func (s *Site) RequiredLegalDocuments(_ context.Context, locale string) ([]domain.LegalDocumentVersion, error) {
 	if s == nil || s.content == nil {
 		return nil, ports.ErrLegalUnavailable
@@ -65,8 +66,8 @@ func (s *Site) DefaultLocaleCode() string {
 	return s.content.DefaultLocale
 }
 
-// AnalyticsBootstrap returns the public analytics configuration only when the Stage 1
-// reviewed privacy + cookies gate is satisfied for the default locale.
+// AnalyticsBootstrap returns the public analytics configuration only when the reviewed
+// privacy + cookies pages are final (not provisional) for the default locale.
 func (s *Site) AnalyticsBootstrap() (provider, measurementID string) {
 	if s == nil || s.content == nil {
 		return "off", ""
@@ -77,7 +78,8 @@ func (s *Site) AnalyticsBootstrap() (provider, measurementID string) {
 	return "ga4", s.cfg.GA4MeasurementID
 }
 
-// LegalReady reports whether the current default-locale required set is reviewed.
+// LegalReady reports whether the current default-locale required set is reviewed,
+// versioned and dated; provisional documents are accepted.
 func (s *Site) LegalReady() bool {
 	_, err := s.RequiredLegalDocuments(context.Background(), s.DefaultLocaleCode())
 	return err == nil

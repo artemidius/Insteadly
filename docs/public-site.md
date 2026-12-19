@@ -5,6 +5,18 @@ This is not a Phase 0 exit and not a production launch. The approved contract is
 [plans/mvp-phase1.md](plans/mvp-phase1.md) and the scope inputs are under
 [mvp/](mvp/).
 
+## Stage 6B update (2026-12-19)
+
+Stage 6B replaces the flat document renderer with the shared design system and a
+structured public content vocabulary. `help` and `about` are reviewed and indexable; the
+five legal pages are reviewed, versioned, effective-dated and **provisional**, remain
+noindex, and are linked from the footer. The placeholder operator identity
+("Dohn Doe, Foobar GmbH") lives only in `content/legal-identity.json`. Optional analytics
+stays off while privacy/cookies are provisional. Pack cards still come only from the
+server-side catalogue, and the pack-fact guard still passes. The earlier Stage 1 bullets
+below describe the foundation and remain historical context where they say Help/About and
+legal were unreviewed. See [docs/design/design-system.md](design/design-system.md).
+
 ## What is implemented
 
 - **Go SSR public site** at `/en/...`, rendered from embedded structured JSON content and

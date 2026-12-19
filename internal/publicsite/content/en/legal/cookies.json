@@ -2,27 +2,42 @@
   "id": "cookies",
   "slug": "legal/cookies",
   "locale": "en",
-  "title": "Cookie policy (draft)",
-  "description": "Draft cookie and consent policy for Insteadly, pending owner and legal review.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "title": "Cookie policy (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional cookie policy for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with cookies",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "note",
-      "text": "This is a draft legal document. It is not published, not linked and not indexed. It must be reviewed before optional analytics can be enabled."
+      "type": "provisional_notice"
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "What the public site uses now"
+      "text": "Who is responsible"
     },
     {
-      "type": "list",
-      "items": [
-        "No optional analytics is loaded by default.",
-        "If you make a choice in cookie settings, that choice is stored in your browser's local storage. It is not sent to a server.",
-        "The public site does not set an application cookie."
-      ]
+      "type": "paragraph",
+      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Your cookie choice"
+    },
+    {
+      "type": "paragraph",
+      "text": "When you choose accept or reject in cookie settings, that choice is stored in your browser's local storage. It is not sent to a server. The app uses a session cookie when you sign in."
     },
     {
       "type": "heading",
@@ -31,7 +46,29 @@
     },
     {
       "type": "paragraph",
-      "text": "Optional analytics is off until you consent and until a reviewed cookie policy and privacy policy are published. When enabled, only allowlisted events without personal or health data are sent."
+      "text": "Optional analytics is off while this policy is provisional. If it is enabled later, it will load only after you accept. When enabled, only allowlisted events without personal or health data are sent."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What the public site uses"
+    },
+    {
+      "type": "list",
+      "items": [
+        "No optional analytics is loaded by default.",
+        "Your cookie settings choice is kept in local storage in your browser.",
+        "The public site does not set an application cookie."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Changing your choice"
+    },
+    {
+      "type": "paragraph",
+      "text": "Use cookie settings in the footer to accept or reject optional analytics. You can also clear site data in your browser. Clearing the stored choice may cause the dialog to appear again."
     },
     {
       "type": "heading",
@@ -40,11 +77,7 @@
     },
     {
       "type": "paragraph",
-      "text": "Operator: {{legal.entity_name}}. Contact: {{legal.contact_email}}."
-    },
-    {
-      "type": "note",
-      "text": "This document is a draft and must not be treated as final."
+      "text": "Questions about cookies can be sent to {{legal.contact_email}}."
     }
   ]
 }

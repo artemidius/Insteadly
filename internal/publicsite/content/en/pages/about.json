@@ -3,27 +3,67 @@
   "slug": "about",
   "locale": "en",
   "title": "About Insteadly",
+  "eyebrow": "Why we built Insteadly",
+  "lead": "Insteadly helps people get medical appointment requests handled by an AI voice assistant, including when the practice speaks a different language from the person making the request.",
   "description": "About Insteadly, how AI is used and who operates the service.",
-  "reviewed": false,
-  "updated": "2026-12-18",
+  "reviewed": true,
+  "updated": "2026-12-19",
+  "actions": [
+    {
+      "label": "How it works",
+      "page": "how-it-works",
+      "variant": "primary"
+    },
+    {
+      "label": "Get help",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
   "blocks": [
     {
-      "type": "heading",
-      "level": 2,
-      "text": "About Insteadly"
+      "type": "cards",
+      "title": "What we are building",
+      "cards": [
+        {
+          "title": "A simpler way to ask",
+          "text": "Phone calls can be difficult for people who are busy, anxious, or more comfortable in another language. Insteadly gives them a clear way to request an appointment."
+        },
+        {
+          "title": "Clear AI disclosure",
+          "text": "The assistant identifies itself as an AI and works from an approved call card. It does not pretend to be a person."
+        },
+        {
+          "title": "Designed for language access",
+          "text": "A practice is called in its configured language while the person follows a translated transcript in their own language."
+        },
+        {
+          "title": "A confirmed outcome",
+          "text": "You see an appointment, a callback request or a clear failure reason. The result is never dressed up as a booking when it is not one."
+        }
+      ]
     },
     {
-      "type": "paragraph",
-      "text": "Insteadly is being built to help people get medical appointment requests handled by an AI voice assistant, including when the practice speaks a different language from the person."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "How AI is used"
-    },
-    {
-      "type": "paragraph",
-      "text": "The AI makes the phone call, follows the approved call card, discloses that it is an AI and reports a structured outcome. It does not provide medical advice."
+      "type": "cards",
+      "title": "How AI is used",
+      "cards": [
+        {
+          "title": "It follows your call card",
+          "text": "The assistant uses the facts you approved for that request and the calling rules for the market."
+        },
+        {
+          "title": "It reports a structured outcome",
+          "text": "A call ends with a recorded result that the app can show to you."
+        },
+        {
+          "title": "It does not provide medical advice",
+          "text": "Insteadly is an appointment calling assistant, not a medical service."
+        },
+        {
+          "title": "It is supervised by consent",
+          "text": "No call starts until you confirm the call card and consent to the call and its transcript."
+        }
+      ]
     },
     {
       "type": "heading",
@@ -32,11 +72,30 @@
     },
     {
       "type": "paragraph",
-      "text": "Operator: {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+      "text": "Insteadly is operated by {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
     },
     {
-      "type": "note",
-      "text": "This is a draft. The operator's legal identity and contact details must be supplied and approved before publication."
+      "type": "notice",
+      "variant": "info",
+      "text": "The operator details on this page are placeholder values while the legal documents are provisional."
+    },
+    {
+      "type": "cta",
+      "title": "See how a call works",
+      "text": "Follow the consent-first process from call card to confirmed outcome.",
+      "actions": [
+        {
+          "label": "How it works",
+          "page": "how-it-works",
+          "variant": "primary"
+        },
+        {
+          "label": "Get started",
+          "href": "/app/sign-up",
+          "variant": "secondary",
+          "cta_id": "about-signup"
+        }
+      ]
     }
   ]
 }

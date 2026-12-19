@@ -68,15 +68,9 @@ func TestFirebaseAppWiresIdentityWithoutPasswordHasher(t *testing.T) {
 	}
 }
 
-func TestProductionAppRefusesDraftLegalAndUnsupportedModes(t *testing.T) {
+func TestProductionAppRefusesUnsupportedModes(t *testing.T) {
 	stubIdentityBuilder(t)
 	cfg := firebaseAppConfig(t)
-	cfg.Environment = "production"
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "legal gate") {
-		t.Fatalf("production draft legal err = %v, want legal gate", err)
-	}
-
-	cfg = firebaseAppConfig(t)
 	cfg.Environment = "production"
 	cfg.Firebase.EmulatorHost = "127.0.0.1:9099"
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "emulator") {

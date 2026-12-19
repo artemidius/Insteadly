@@ -21,4 +21,16 @@ export const reviewedPages = [
   '/en/pricing',
   '/en/markets',
   '/en/safety',
+  '/en/help',
+  '/en/about',
 ]
+
+export const provisionalLegalPages = [
+  '/en/legal/privacy',
+  '/en/legal/terms',
+  '/en/legal/cookies',
+  '/en/legal/imprint',
+  '/en/legal/subprocessors',
+]
+
+export const publicPages = [...reviewedPages, ...provisionalLegalPages]

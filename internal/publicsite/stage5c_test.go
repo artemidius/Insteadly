@@ -50,7 +50,7 @@ func TestStage5CPrivateRoutesStayOutOfPublicSearchOutputs(t *testing.T) {
 		`"url":"https://example.test/app/support`, `"url":"https://example.test/api/`,
 		`"url":"https://example.test/dashboard`, `"url":"https://example.test/orders`,
 	}
-	for _, path := range []string{"/en/", "/en/how-it-works", "/en/pricing", "/en/markets", "/en/safety"} {
+	for _, path := range []string{"/en/", "/en/how-it-works", "/en/pricing", "/en/markets", "/en/safety", "/en/help", "/en/about"} {
 		rec := request(t, site, http.MethodGet, path, "example.test")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d", path, rec.Code)
@@ -89,7 +89,7 @@ func TestStage5CPrivateRoutesStayOutOfPublicSearchOutputs(t *testing.T) {
 		t.Errorf("sitemap index is not English-only: %s", index)
 	}
 	sitemap := bodyOf(request(t, site, http.MethodGet, "/sitemaps/en.xml", "example.test"))
-	for _, forbidden := range []string{"/app", "/api/", "/webhooks/", "/healthz", "/dashboard", "/orders", "notifications", "appointments", "/support", "export", "help", "about", "legal"} {
+	for _, forbidden := range []string{"/app", "/api/", "/webhooks/", "/healthz", "/dashboard", "/orders", "notifications", "appointments", "/support", "export", "legal"} {
 		if strings.Contains(sitemap, forbidden) {
 			t.Errorf("sitemap exposes %q", forbidden)
 		}

@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, reviewedPages, test } from './support'
+import { expect, publicPages, test } from './support'
 
-for (const path of reviewedPages) {
+for (const path of publicPages) {
   test(`axe has no serious/critical issues at ${path}`, async ({ page }) => {
     await page.goto(path)
     const results = await new AxeBuilder({ page }).analyze()
@@ -32,6 +32,8 @@ test('skip link and keyboard dialog path work', async ({ page }) => {
   await page.locator('#consent-open-footer').focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('#consent-dialog')).toBeVisible()
+  await expect(page.locator('#consent-accept')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.locator('#consent-dialog')).toBeHidden()
+  await expect(page.locator('#consent-open-footer')).toBeFocused()
 })
