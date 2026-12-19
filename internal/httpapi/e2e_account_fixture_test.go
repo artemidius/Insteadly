@@ -429,23 +429,23 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Config:         calls.Config{Tick: 100 * time.Millisecond, IgnoreCallWindows: demoMode},
 		AllowTestPhone: demoMode && cfg.Auth.TestPhoneFallback,
 	}
-	// Test-only Stage 5A composition. The non-pilot fixture keeps its original synthetic
-	// policy with email disabled. The isolated pilot fixture uses a test-only policy with
-	// both channels enabled plus an in-memory fake sender (no network) and the credit
-	// expiry sweep, so the pilot journey can verify exact in-app/email behaviour.
+	// Test-only Stage 5A composition. Both fixtures use an in-memory fake sender (no
+	// network, never config-selectable), so the notification page reports email
+	// available. The non-pilot fixture keeps the original email-off policy defaults.
+	// The isolated pilot fixture uses a test-only policy with both channels enabled and
+	// the credit expiry sweep, so the pilot journey can verify exact in-app/email
+	// behaviour.
 	notificationPolicy := notifications.Policy{Version: "synthetic-e2e-policy", Defaults: notifications.Defaults{
 		CallOutcomesEmail: false, CallOutcomesInApp: true, CreditExpiryEmail: false, CreditExpiryInApp: true,
 	}}
-	var emailSender *emailfake.Sender
-	var emailSenderPort ports.EmailSender
+	emailSender := emailfake.New()
+	emailSenderPort := ports.EmailSender(emailSender)
 	var expiryExpirer notifications.ExpiryExpirer
 	var expiryInterval time.Duration
 	if pilotMode {
 		notificationPolicy = notifications.Policy{Version: "synthetic-e2e-pilot-policy", Defaults: notifications.Defaults{
 			CallOutcomesEmail: true, CallOutcomesInApp: true, CreditExpiryEmail: true, CreditExpiryInApp: true,
 		}}
-		emailSender = emailfake.New()
-		emailSenderPort = emailSender
 		expiryExpirer = creditsService
 		expiryInterval = time.Minute
 	}

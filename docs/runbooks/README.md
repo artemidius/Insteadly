@@ -21,7 +21,7 @@ data, real credentials or a live provider.
 | [seo-measurement.md](seo-measurement.md) | Owner-run Search Console/Bing/GA4/crawler/referral measurement; no live calls |
 | [pilot-readiness.md](pilot-readiness.md) | Open gates, sign-off owners and read-only preflight (`cmd/insteadly-preflight`) |
 | [pilot-smoke.md](pilot-smoke.md) | Deterministic loopback end-to-end pilot journey and expected observations |
-| [demo-deployment.md](demo-deployment.md) | Live demo at insteadly.org: host/runtime, build/install, verification, auth-off state and owner gates |
+| [demo-deployment.md](demo-deployment.md) | Live demo at insteadly.org: host/runtime, build/install, verification, auth-off state, the Stage 6F development Resend/provisional-policy host delta and owner gates |
 
 All operator CLI mutations require `--actor` and `--reason`; audit and proof rows store
 safe codes/counts only, never content, emails, tokens or provider payloads.

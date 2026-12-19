@@ -102,7 +102,8 @@ Stage 5A adds a durable notification module for Stage 4 call requests and credit
 The legacy `internal/core/notify` Order/patient-phone/SMS path above is unchanged and is
 not used for these events. No SMS/WhatsApp, live email provider, sender domain or
 credential is added. Production notifications stay **off**; the module is stage/test
-composition only in this increment.
+composition only in this increment. (Stage 6F below adds the development Resend sender;
+production notifications remain refused.)
 
 ### Event set and exactness
 
@@ -127,12 +128,16 @@ channel rows are inserted in one store transaction.
 
 ### Policy, preferences and content
 
-`INSTEADLY_NOTIFICATIONS_POLICY_FILE` must point to an owner-reviewed JSON document when
-notifications are enabled. It supplies `version`, all four defaults
+`INSTEADLY_NOTIFICATIONS_POLICY_FILE` must point to a notification policy JSON document
+when notifications are enabled. It supplies `version`, all four defaults
 (`call_outcomes.{email,in_app}`, `credit_expiry.{email,in_app}`) and an optional
 ISO-8601 `credit_expiry_reminder_lead`. Missing/invalid/unknown shapes fail closed. **No
-policy file or legal/consent period is committed in the repository**; tests use a
-synthetic fixture clearly labelled as such.
+owner/counsel-reviewed or production policy file and no legal/consent period is committed
+in the repository.** The only committed file is the Stage 6F development fixture
+`deploy/phase6f/notifications-policy.provisional.json`, whose version
+`PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed` makes its unreviewed status explicit;
+it defaults in-app on and email off. Tests use a synthetic fixture clearly labelled as
+such.
 
 Preferences are per category/channel and store all four booleans plus a reviewed locale.
 Absence of a row uses the policy defaults. Saving email-off cancels queued email for the
@@ -149,11 +154,14 @@ bounce/suppression mapping.
 
 `INSTEADLY_NOTIFICATIONS_ENABLED` (default `false`) starts the loop only with a valid
 policy. `INSTEADLY_NOTIFICATIONS_TICK` bounds each pass.
-`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` is `off` (default) or `log` only; a `fake`
-sender exists solely in tests and is never config-selectable. Enabling email also requires
-`INSTEADLY_NOTIFICATIONS_EMAIL_FROM`, the secret
+`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` is `off` (default), `log`, or `resend` (the
+Stage 6F development transactional sender); a `fake` sender exists solely in tests and is
+never config-selectable. Enabling email also requires
+`INSTEADLY_NOTIFICATIONS_EMAIL_FROM` (bare address or display-name form; the product
+value is `Insteadly <contact@insteadly.org>`), the secret
 `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY`, and a configured
-`INSTEADLY_PUBLIC_SITE_ORIGIN` for generic links. The log sender performs no network I/O.
+`INSTEADLY_PUBLIC_SITE_ORIGIN` for generic links. The `resend` provider additionally
+requires the secret `INSTEADLY_RESEND_API_KEY`. The log sender performs no network I/O.
 `INSTEADLY_CREDIT_EXPIRY_INTERVAL` (default `0`/off) wires the existing periodic
 `ExpireDueAll` and gates **both** `credit_expired` and `credit_expiring` derivation; when
 off, neither is claimed even if a reviewed reminder lead exists. Source watermarks are
@@ -166,7 +174,8 @@ Email delivery is durable at-least-once: claim with a one-minute lease, max 5 at
 exponential backoff from one minute capped at six hours, a stable per-message idempotency
 key, and terminal `failed`/`suppressed`/`cancelled` states. Send-time re-checks cover
 account status, verified email, preference and suppression. A crash after provider
-acceptance leaves the row retryable with the same key; the fake deduplicates. Both local
+acceptance leaves the row retryable with the same key; the Resend adapter forwards that
+outbox ID as Resend's `Idempotency-Key` and the fake deduplicates. Both local
 and Postgres stores reclaim an expired `sending` row and terminalize it as `failed` once
 max attempts are exhausted (not left stuck). An internal
 `ApplyEmailFeedback(providerMessageID, bounce|complaint)` records a keyed suppression and
@@ -227,3 +236,44 @@ cardinality labels, and redacted safe logs. Live email/provider, staff credentia
 production monitoring/backup and distributed-limit gates remain open. See
 [docs/runbooks/logs-metrics-alerts.md](docs/runbooks/logs-metrics-alerts.md) and
 [docs/runbooks/abuse-response.md](docs/runbooks/abuse-response.md).
+
+## Stage 6F — Resend transactional email (development only)
+
+`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` selects
+`internal/adapters/email/resend`, which implements the existing `ports.EmailSender`; no
+second sender, retry loop or preference store is added. The adapter `POST`s the fixed
+server template to `https://api.resend.com/emails` with `Authorization: Bearer` and the
+stable outbox ID as the `Idempotency-Key`. It sends only `from` (the configured sender,
+`Insteadly <contact@insteadly.org>` for the product), one `to` recipient, `subject`, `text`
+and optional `html`. It disables redirect following, bounds request/response bodies, and
+returns Resend's message `id` on success. A 2xx response without an ID is a retryable
+`invalid_response`, never a fabricated ID.
+
+Provider failures use only the safe `ports.EmailDeliveryError` classes: 400/422
+`invalid_request` and 401/403 `auth_failed` are terminal; other 4xx (and unfollowed 3xx)
+are terminal `provider_rejected`; 408 is retryable `timeout`; 429 is retryable
+`rate_limited`; 5xx is retryable `provider_unavailable`; transport/context failures are
+retryable `network`/`timeout`; malformed JSON or a missing ID is retryable
+`invalid_response`. A 401/403 makes the queued row terminal, so rotating the key does not
+revive failed rows. The adapter never logs or returns the key, recipient, subject, body or
+provider response body. The worker's five-attempt bounded backoff remains the only retry
+policy, and context cancellation/timeout is retryable.
+
+`INSTEADLY_RESEND_API_KEY` is the only Resend credential, read from that exact environment
+name and registered with `secret: true`. Config validation fails with a key-free error
+when the provider is `resend` without a usable key, and the config summary/preflight report
+only `notifications.email_provider` and `notifications.email_key_configured` (never the
+value). Notifications remain refused in `production`, and no live bounce/complaint webhook
+is added; `ApplyEmailFeedback` remains an internal seam.
+
+The Stage 6F policy fixture is `deploy/phase6f/notifications-policy.provisional.json`
+(version above). It is a development-only, not owner/counsel reviewed fixture: in-app
+defaults on, email defaults off and requires the account's explicit preference. The
+personal notifications page reports `email_available=true` once a sender is wired; saving
+the in-app/email toggles persists through the existing API. Delivery still requires an
+active, verified account email, an opted-in preference and no suppression.
+
+Host-side deployment, the separate demo data store, secret-file presence checks and
+rollback are documented in [docs/runbooks/demo-deployment.md](runbooks/demo-deployment.md)
+and [docs/runbooks/secrets.md](runbooks/secrets.md). The live host remains
+`INSTEADLY_ENVIRONMENT=development`; this is not a production launch.

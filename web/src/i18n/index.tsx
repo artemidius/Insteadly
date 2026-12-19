@@ -286,7 +286,7 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       card_request_link: 'View request',
       card_retry: 'Reload',
       requests_title: 'Call requests',
-      requests_body: 'Track call requests and their safe status. Availability is confirmed by calling; no transcript is shown here.',
+      requests_body: 'Track call requests and their safe status. Availability is confirmed by calling; the final transcript appears below when captured.',
       requests_empty: 'No call requests yet.',
       requests_load_error: 'Call requests could not be loaded.',
       request_title: 'Call request',

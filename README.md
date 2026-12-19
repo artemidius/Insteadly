@@ -50,6 +50,16 @@ live calls, payments, email or provider credentials are used. See the
 [app screenshot](docs/evidence/live-app.png). The production/pilot deployment, legal,
 Firebase, provider, payment and search-console gates remain open.
 
+**Stage 6F (Resend transactional email, branch `phase6/email-launch`)** is implemented and
+awaiting owner deployment/live verification. It adds the config-selectable Resend sender
+(`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` plus the secret
+`INSTEADLY_RESEND_API_KEY`), the checked-in provisional (not owner/counsel reviewed)
+policy fixture `deploy/phase6f/notifications-policy.provisional.json`, and notification
+preference persistence coverage. Email still requires an enabled account, verified
+address, explicit preference, hash key and public origin; production notifications remain
+refused. The product sender is `Insteadly <contact@insteadly.org>` and the public contact
+is `contact@insteadly.org`. No host deployment or live email is claimed in this PR.
+
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
 `8bf1034`). Stage 4B (owner-only live translated transcript) is merged as
@@ -340,11 +350,12 @@ ignored.
 | `INSTEADLY_TRANSLATOR_MAX_ATTEMPTS` | `3` | bounded translation attempts before the segment becomes `failed` |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist WAV audio (requires the master gate); see [docs/recording.md](docs/recording.md) |
 | `INSTEADLY_NOTIFICATIONS_ENABLED` | `false` | Stage 5A durable notifications; requires a reviewed policy file; refused in production |
-| `INSTEADLY_NOTIFICATIONS_POLICY_FILE` | — | owner-reviewed policy JSON path; required when notifications are enabled; no policy is committed |
+| `INSTEADLY_NOTIFICATIONS_POLICY_FILE` | — | notification policy JSON path; required when notifications are enabled; the only committed artifact is the provisional/unreviewed development fixture `deploy/phase6f/notifications-policy.provisional.json` (no owner/counsel-reviewed or production policy is committed) |
 | `INSTEADLY_NOTIFICATIONS_TICK` | `30s` | notification sweep/email worker tick |
-| `INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` | `off` | `off` or `log` only; `fake` is test-only and never selectable |
-| `INSTEADLY_NOTIFICATIONS_EMAIL_FROM` | — | owner-supplied sender address; required when email is enabled |
+| `INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` | `off` | `off`, `log` or `resend`; `resend` is the development transactional sender and production notifications remain refused; `fake` is test-only and never selectable |
+| `INSTEADLY_NOTIFICATIONS_EMAIL_FROM` | — | sender address, bare or display-name form; required when email is enabled; the product value is `Insteadly <contact@insteadly.org>` |
 | `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` | — | **secret**; required for keyed bounce/suppression hashing when email is enabled |
+| `INSTEADLY_RESEND_API_KEY` | — | **secret**; required when `notifications.email_provider=resend`; registered as a secret and never logged/summarized |
 | `INSTEADLY_CREDIT_EXPIRY_INTERVAL` | `0` | `0` = off; positive wires the existing periodic `ExpireDueAll` before notification derivation |
 | `INSTEADLY_SUPPORT_ENABLED` | `false` | Stage 5A audited support read path; requires Firebase auth mode; refused in production |
 | `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling enforced always (positive, at most 24h; CLI included); not a legal period |

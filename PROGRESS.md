@@ -46,7 +46,7 @@
   `design-system.css` (SSR + SPA tokens), redesigned public header/footer/hero/cards/steps/
   FAQ/CTA, reviewed Help/About (indexable), and reviewed/versioned/effective-dated
   **provisional** legal pages with placeholder operator `Dohn Doe, Foobar GmbH`
-  (`insteadly@job-adapter.com`). Provisional legal pages stay noindex; optional analytics
+  (`contact@insteadly.org`). Provisional legal pages stay noindex; optional analytics
   stays off until they are non-provisional. No auth, Stripe, mock call data or new locale.
   `make verify` PASS; 124 Vitest tests PASS; 98 Playwright tests PASS. No deploy/live smoke
   was run in that PR.
@@ -90,6 +90,17 @@
   Playwright tests PASS; embedded `make build` PASS. No host deployment, live Stripe
   purchase/refund evidence, live tax/consumer terms, mock directory/call data or
   final-production claim is made; those remain owner/6E/6F actions.
+- **Phase 6 Stage 6F (Resend transactional email and launch evidence):** implemented on
+  `phase6/email-launch`; [PR #46](https://github.com/artemidius/Insteadly/pull/46) open;
+  owner deployment and live verification pending. Adds the
+  config-selectable Resend sender (`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` plus
+  the secret `INSTEADLY_RESEND_API_KEY`), presence-only key reporting in the preflight
+  and config summary, the checked-in provisional/not-owner-reviewed notification policy
+  `deploy/phase6f/notifications-policy.provisional.json`, and notification-preference
+  tests for `email_available=true`. Product sender `Insteadly <contact@insteadly.org>`;
+  public contact `contact@insteadly.org` (Resend domain `insteadly.org`). The live host
+  remains `environment=development`; production notifications/email remain refused; no
+  host deployment or live email was performed here.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -252,6 +263,46 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
+### 2026-12-19 — Stage 6F Resend email and launch preparation (Europe/Vienna)
+
+- Implemented the 6F code/config/test/docs portion from clean `origin/main` (`da53ad8`) on
+  branch `phase6/email-launch`; copied the approved plan to
+  `docs/plans/6f-email-launch.md`. No host deployment, production flip, live Resend call,
+  real email or real user data was performed; the owner handles deployment and live
+  verification.
+- Added `internal/adapters/email/resend` implementing `ports.EmailSender`: fixed template
+  (from/to/subject/text/optional html), bearer API key, stable outbox ID as Resend
+  `Idempotency-Key`, disabled redirects, bounded bodies, Resend message ID parsing, safe
+  error classes and no secret/recipient/subject/body/provider-body in errors or logs.
+- Added `notifications.email_provider=resend` and secret `INSTEADLY_RESEND_API_KEY`
+  (registered, trimmed/rejecting whitespace/control, required only for resend), safe
+  presence-only summary/preflight fields, sender validation supporting
+  `Insteadly <contact@insteadly.org>`, and app composition wiring with no stub fallback.
+  Production notification/support refusal and the 6E demo/6D payment_test guards are kept.
+- Added the development-only, not owner/counsel reviewed
+  `deploy/phase6f/notifications-policy.provisional.json`
+  (`PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed`, in-app on/email off) and updated
+  policy-loader comments and notification docs. Added
+  `docs/evidence/phase6f/local-verification.md` (live deployment evidence is an owner
+  action).
+- Updated legal identity/public contact to `contact@insteadly.org` and the product sender
+  to `Insteadly <contact@insteadly.org>` in operative docs; added README env/status,
+  PROGRESS/plan row, notifications docs, demo-deployment and secrets runbook updates.
+- Fixed the request-detail subtitle that contradicted the live transcript (`requests_body`
+  now says the final transcript appears below when captured) with a web test expectation.
+- Tests: focused `go test -race` (resend/config/notifications/app/httpapi/publicsite/preflight)
+  PASS; `DEVELOPER_DIR=/Library/Developer/CommandLineTools make verify` PASS (full race
+  suite, dep guard, Node-free build; golangci-lint absent); web typecheck, 151 Vitest tests
+  and Vite build PASS; full Playwright 115 tests PASS (including the fake-sender
+  `email_available=true` toggle/save/reload persistence check); final
+  `make build` PASS (embedded SPA, run after verify/e2e). No console errors or unexpected
+  failed same-origin requests in the notification check.
+- **Remaining owner actions:** deploy the 6F artifact with the documented host base
+  env/policy/secret drop-in, run preflight and live desktop/mobile verification, record
+  redacted screenshots and the owner-approved live email evidence in
+  `docs/evidence/phase6f/deployment.md`, and open PR/merge accordingly. No production
+  readiness is claimed.
+
 ### 2026-12-19 — Stage 6B shared design system and redesigned public site (Europe/Vienna)
 
 - Implemented the approved 6B plan from clean `origin/main` (`112fe14`) on branch
@@ -269,7 +320,7 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
   against reviewed page IDs or `/app/`, `/app/sign-in`, `/app/sign-up`, `/app/credits`.
 - Rewrote all marketing/Help/About content and added reviewed, versioned,
   effective-dated provisional legal pages with the exact placeholder identity
-  `Dohn Doe, Foobar GmbH` and contact `insteadly@job-adapter.com`. Legal pages are noindex
+  `Dohn Doe, Foobar GmbH` and contact `contact@insteadly.org`. Legal pages are noindex
   and footer-linked; Help/About are indexable; analytics remains off while privacy/cookies
   are provisional. Pack cards remain server-rendered from `ActivePacks`; the pack-fact guard
   still passes. No auth, Stripe, mock data or new locale was added.

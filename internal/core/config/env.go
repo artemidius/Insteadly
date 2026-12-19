@@ -290,6 +290,10 @@ var registry = map[string]setter{
 		apply:  strSetter(func(c *Config, v string) { c.Notifications.EmailHashKey = v }),
 		secret: true,
 	},
+	"INSTEADLY_RESEND_API_KEY": {
+		apply:  strSetter(func(c *Config, v string) { c.Notifications.ResendAPIKey = v }),
+		secret: true,
+	},
 	"INSTEADLY_CREDIT_EXPIRY_INTERVAL": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Notifications.CreditExpiryInterval = v }),
 	},
@@ -569,6 +573,7 @@ func load(path string, environ []string) (Config, error) {
 	c.Notifications.EmailProvider = strings.TrimSpace(c.Notifications.EmailProvider)
 	c.Notifications.EmailFrom = strings.TrimSpace(c.Notifications.EmailFrom)
 	c.Notifications.EmailHashKey = strings.TrimSpace(c.Notifications.EmailHashKey)
+	c.Notifications.ResendAPIKey = strings.TrimSpace(c.Notifications.ResendAPIKey)
 	c.Notify.Webhook.URL = strings.TrimSpace(c.Notify.Webhook.URL)
 	c.Notify.Webhook.Channel = strings.TrimSpace(c.Notify.Webhook.Channel)
 	// Config only trims the DSN; parsing/validating it belongs to the adapter, keeping

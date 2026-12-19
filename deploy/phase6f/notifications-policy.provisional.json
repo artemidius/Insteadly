@@ -1,0 +1,7 @@
+{
+  "version": "PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed",
+  "defaults": {
+    "call_outcomes": { "email": false, "in_app": true },
+    "credit_expiry": { "email": false, "in_app": true }
+  }
+}

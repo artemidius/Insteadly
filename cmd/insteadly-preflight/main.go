@@ -243,6 +243,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "notifications.policy_file_configured=%t\n", strings.TrimSpace(cfg.Notifications.PolicyFile) != "")
 	fmt.Fprintf(stdout, "notifications.policy_version=%s\n", valueOrNone(notificationPolicyVersion))
 	fmt.Fprintf(stdout, "notifications.email_provider=%s\n", cfg.Notifications.EmailProvider)
+	fmt.Fprintf(stdout, "notifications.email_key_configured=%t\n", strings.TrimSpace(cfg.Notifications.ResendAPIKey) != "")
 	fmt.Fprintf(stdout, "notifications.credit_expiry_interval=%s\n", cfg.Notifications.CreditExpiryInterval.String())
 	fmt.Fprintf(stdout, "notifications.outbox.pending=%d\n", notificationStatus.Pending)
 	for _, state := range emailStates {

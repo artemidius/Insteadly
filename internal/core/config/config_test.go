@@ -168,6 +168,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		deepSeekKey   = "sk-super-secret-deepseek"
 		notifyURL     = "https://hooks.example.test/super-secret-path"
 		giggyKey      = "giggy_super_secret_key"
+		resendKey     = "re_super_secret_resend_key"
 	)
 	cfg, err := load("", []string{
 		"INSTEADLY_TWILIO_ACCOUNT_SID=" + sid,
@@ -182,6 +183,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"INSTEADLY_NOTIFY_PROVIDER=webhook",
 		"INSTEADLY_NOTIFY_WEBHOOK_URL=" + notifyURL,
 		"INSTEADLY_GIGGY_API_KEY=" + giggyKey,
+		"INSTEADLY_RESEND_API_KEY=" + resendKey,
 	})
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -211,6 +213,9 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"openai.base_url", "openai.dialogue_model", "openai.api_key",
 		"deepseek.base_url", "deepseek.dialogue_model", "deepseek.api_key",
 		"notify.provider", "notify.webhook.channel", "notify.webhook.url",
+		"notifications.enabled", "notifications.policy_file_configured",
+		"notifications.email_provider", "notifications.email_from",
+		"notifications.email_key_configured",
 		"intake_assistant.provider", "intake_assistant.health_data_approved",
 		"intake_assistant.rate_limit_per_hour", "intake_assistant.max_concurrent",
 		"intake_assistant.timeout",
@@ -238,13 +243,18 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 	for k, v := range summary {
 		s := strings.ToLower(k)
 		str, _ := v.(string)
+		if strings.HasSuffix(s, "_configured") {
+			if _, ok := v.(bool); ok {
+				continue
+			}
+		}
 		if strings.Contains(s, "sid") || strings.Contains(s, "token") ||
 			strings.Contains(s, "key") || strings.Contains(s, "secret") {
 			if str != "<redacted>" && str != "<unset>" {
 				t.Errorf("summary key %q looks secret but is not redacted: %v", k, v)
 			}
 		}
-		for _, secret := range []string{sid, token, dsn, apiKey, stripeKey, stripeWebhook, telnyxKey, openAIKey, deepSeekKey, notifyURL, giggyKey, "super-secret-dsn-password"} {
+		for _, secret := range []string{sid, token, dsn, apiKey, stripeKey, stripeWebhook, telnyxKey, openAIKey, deepSeekKey, notifyURL, giggyKey, resendKey, "super-secret-dsn-password"} {
 			if strings.Contains(str, secret) {
 				t.Errorf("summary key %q leaks a secret value", k)
 			}
@@ -255,6 +265,9 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		if got := summary[key]; got != "<redacted>" {
 			t.Errorf("%s = %v, want <redacted>", key, got)
 		}
+	}
+	if summary["notifications.email_key_configured"] != true {
+		t.Errorf("resend key presence not reported: %v", summary["notifications.email_key_configured"])
 	}
 	// The secret flag in the registry is what documents which names are sensitive;
 	// make sure the test suite actually covers those entries.

@@ -79,8 +79,9 @@ type SourceWatermark struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// EmailSender is the provider-gated email port. Only a test fake and a no-network log
-// sender exist in Stage 5A. Errors must not include the recipient, subject or body.
+// EmailSender is the provider-gated email port. Implementations are the no-network log
+// sender, the development Resend adapter and test-only fakes. Errors must not include the
+// recipient, subject, body or provider credentials.
 type EmailSender interface {
 	Send(ctx context.Context, message EmailMessage) (providerMessageID string, err error)
 }

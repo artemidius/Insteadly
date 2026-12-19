@@ -13,18 +13,24 @@ printed. This file lists names and safe presence checks only; no values.
   `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET`
 - `INSTEADLY_FIREBASE_CREDENTIALS_FILE` (private service account file)
 - `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` (keyed HMAC for bounce/suppression hashes)
+- `INSTEADLY_RESEND_API_KEY` (Resend transactional email key; required when
+  `notifications.email_provider=resend`; never printed, committed or returned to a browser)
 - `INSTEADLY_PG_BACKUP_DSN` / `INSTEADLY_PG_RESTORE_DSN` (owner-provided backup/restore
   connection env names; scripts never echo them)
 
 Notification/support/retention/metrics credentials for production are **not** created or
-configured in this stage. Email remains `off`/`log`; support credentials/production
-allowlist and production monitoring/backup secrets remain open owner gates.
+configured in this stage. The development composition can select `notifications.email_provider=resend`
+with `INSTEADLY_RESEND_API_KEY`; the product sender is
+`Insteadly <contact@insteadly.org>`. Production notifications are still refused, and
+support credentials/production allowlist and production monitoring/backup secrets remain
+open owner gates.
 
 ## Presence checks (no values)
 
 ```bash
 [ -n "${INSTEADLY_POSTGRES_DSN:-}" ] && echo "postgres dsn: present" || echo "postgres dsn: absent"
 [ -n "${INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY:-}" ] && echo "email hash key: present" || echo "email hash key: absent"
+[ -n "${INSTEADLY_RESEND_API_KEY:-}" ] && echo "resend api key: present" || echo "resend api key: absent"
 ```
 
 Never echo, log, paste into tickets or commit a value. `.env` is ignored; use the

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '../i18n'
@@ -28,7 +28,8 @@ const item = {
   created_at: '2027-01-01T10:00:00Z',
 }
 
-function installFetch(options: { empty?: boolean; fail?: boolean } = {}) {
+function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable?: boolean } = {}) {
+  let currentPrefs = { ...prefs, email_available: options.emailAvailable ?? false }
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url.includes('/api/v1/notifications?')) {
@@ -40,9 +41,10 @@ function installFetch(options: { empty?: boolean; fail?: boolean } = {}) {
     }
     if (url.endsWith('/api/v1/account/notification-preferences')) {
       if (init?.method === 'PUT') {
-        return json({ ...prefs, ...JSON.parse(String(init.body)), call_outcomes_in_app: false })
+        currentPrefs = { ...currentPrefs, ...JSON.parse(String(init.body)) }
+        return json(currentPrefs)
       }
-      return json(prefs)
+      return json(currentPrefs)
     }
     return json({ error: { code: 'not_found', message: 'missing' } }, 404)
   })
@@ -50,7 +52,7 @@ function installFetch(options: { empty?: boolean; fail?: boolean } = {}) {
 
 function renderPage() {
   window.history.replaceState({}, '', '/app/notifications')
-  render(
+  return render(
     <RouterProvider>
       <I18nProvider serverLocales={[{ code: 'en', dir: 'ltr', reviewed: true }]}>
         <NotificationsPage />
@@ -60,6 +62,7 @@ function renderPage() {
 }
 
 afterEach(() => {
+  cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -78,6 +81,26 @@ describe('NotificationsPage', () => {
     const body = JSON.parse(String(put?.[1]?.body))
     expect(body.call_outcomes_in_app).toBe(false)
     expect(body.locale).toBe('en')
+  })
+
+  it('offers email preferences when email is available and persists them across a reload', async () => {
+    const fetchMock = installFetch({ empty: true, emailAvailable: true })
+    vi.stubGlobal('fetch', fetchMock)
+    const view = renderPage()
+    await waitFor(() => expect(screen.getByText('No notifications yet.')).toBeInTheDocument())
+    expect(screen.queryByText(/Email delivery is not enabled/)).not.toBeInTheDocument()
+    const email = screen.getAllByLabelText('Email')[0] as HTMLInputElement
+    expect(email).toBeEnabled()
+    expect(email).not.toBeChecked()
+    fireEvent.click(email)
+    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Preferences saved.'))
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(put).toBeTruthy()
+    expect(JSON.parse(String(put?.[1]?.body)).call_outcomes_email).toBe(true)
+    view.unmount()
+    renderPage()
+    await waitFor(() => expect(screen.getAllByLabelText('Email')[0]).toBeChecked())
   })
 
   it('marks a notification read and shows the safe outcome category', async () => {

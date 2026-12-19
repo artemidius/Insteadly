@@ -6,8 +6,21 @@ test.use({ baseURL: ACCOUNT })
 
 test('completed call request appears once in the notification centre and can be marked read', async ({ page, request }) => {
   const errors: string[] = []
+  const failedRequests: string[] = []
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
+  })
+  page.on('response', (response) => {
+    if (response.url().startsWith(ACCOUNT) && response.status() >= 400) {
+      failedRequests.push(`${response.status()} ${response.url()}`)
+    }
+  })
+  page.on('requestfailed', (request) => {
+    const url = request.url()
+    if (!url.startsWith(ACCOUNT)) return
+    // EventSource streams close on navigation; that is not a failed request.
+    if (url.endsWith('/events') || url.endsWith('/transcript/stream')) return
+    failedRequests.push(`failed ${url}`)
   })
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const email = `stage5a-${unique}@example.test`
@@ -48,8 +61,28 @@ test('completed call request appears once in the notification centre and can be 
   await expect(page.getByText('Unread', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Mark as read' }).click()
   await expect(page.getByText('Read', { exact: true })).toBeVisible()
-  // The owner preference form is available and email is clearly off in this fixture.
-  await expect(page.getByText(/Email delivery is not enabled/)).toBeVisible()
+  // The fixture now wires its in-memory fake sender, so email is available and the
+  // owner can persist both channels in the real preferences API.
+  await expect(page.getByText(/Email delivery is not enabled/)).toHaveCount(0)
+  const callOutcomes = page.getByRole('group', { name: 'Call outcomes' })
+  const emailToggle = callOutcomes.getByLabel('Email')
+  await expect(emailToggle).toBeEnabled()
+  await expect(emailToggle).not.toBeChecked()
+  await emailToggle.check()
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.getByText('Preferences saved.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Call outcomes' }).getByLabel('Email')).toBeChecked()
+  await expect(page.getByText(/Email delivery is not enabled/)).toHaveCount(0)
+
+  const reloaded = page.getByRole('group', { name: 'Call outcomes' }).getByLabel('Email')
+  await reloaded.uncheck()
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.getByText('Preferences saved.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Call outcomes' }).getByLabel('Email')).not.toBeChecked()
 
   const response = await request.get(`${ACCOUNT}/app/notifications`)
   expect(response.ok()).toBeTruthy()
@@ -58,4 +91,5 @@ test('completed call request appears once in the notification centre and can be 
   expect(stored).not.toContain('Synthetic Patient')
   expect(stored).not.toContain('Synthetic Practice')
   expect(errors).toEqual([])
+  expect(failedRequests).toEqual([])
 })

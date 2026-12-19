@@ -12,9 +12,11 @@ import (
 	"time"
 )
 
-// Policy is the owner-reviewed notification policy. No default value or period is
-// hard-coded in code or SQL: the reviewed file supplies every default and the optional
-// credit-expiry reminder lead.
+// Policy is the notification policy. No default value or period is hard-coded in code or
+// SQL: the file supplies every default and the optional credit-expiry reminder lead. The
+// only committed file (deploy/phase6f/notifications-policy.provisional.json) is an
+// explicitly provisional, not owner/counsel reviewed development fixture; no reviewed or
+// production policy is committed.
 type Policy struct {
 	Version      string
 	Defaults     Defaults
@@ -45,8 +47,9 @@ type rawPolicy struct {
 
 var errInvalidPolicy = errors.New("notifications: invalid policy")
 
-// LoadPolicy reads and validates the reviewed policy file. Missing/invalid/unknown
-// shapes fail closed. No policy file is committed to the repository.
+// LoadPolicy reads and validates the policy file. Missing/invalid/unknown shapes fail
+// closed. No reviewed or production policy file is committed to the repository; the
+// Stage 6F development fixture is provisional and not owner/counsel reviewed.
 func LoadPolicy(path string) (Policy, error) {
 	if strings.TrimSpace(path) == "" {
 		return Policy{}, fmt.Errorf("%w: policy file is required", errInvalidPolicy)
