@@ -457,13 +457,9 @@ func validatePage(page *Page, loc Locale, c *Content) error {
 			hasProvisionalNotice = true
 		}
 		if page.Title != "" {
-			heading := block.Text
+			heading := block.Title
 			if block.Type == "heading" {
 				heading = block.Text
-			} else if block.Title != "" {
-				heading = block.Title
-			} else {
-				heading = ""
 			}
 			if heading != "" && normalizeText(heading) == normalizeText(page.Title) {
 				return fmt.Errorf("%s: block[%d]: section heading repeats the page title", where, i)
