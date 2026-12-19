@@ -286,9 +286,10 @@ func updateFirebaseUserTx(ctx context.Context, tx pgx.Tx, existing domain.User, 
 	}
 	_, err = tx.Exec(ctx,
 		`UPDATE users SET email=$2, email_verified=$3,
-			phone_number = CASE WHEN $4::text IS NULL THEN phone_number ELSE $4::text END,
-			phone_verified_at = CASE WHEN $4::text IS NULL THEN phone_verified_at ELSE $5::timestamptz END,
-			test_phone_verified_at = CASE WHEN $4::text IS NULL THEN test_phone_verified_at ELSE NULL END,
+			phone_number = CASE WHEN $4::text IS NOT NULL THEN $4::text
+				WHEN test_phone_verified_at IS NOT NULL THEN phone_number ELSE NULL END,
+			phone_verified_at = CASE WHEN $4::text IS NOT NULL THEN $5::timestamptz ELSE NULL END,
+			test_phone_verified_at = CASE WHEN $4::text IS NOT NULL THEN NULL ELSE test_phone_verified_at END,
 			firebase_uid=$6, password_hash=NULL, auth_source='firebase', status='active', updated_at=$7
 		 WHERE id=$1`,
 		string(existing.ID), in.Email, in.EmailVerified, nullString(in.PhoneNumber), phoneAt,
@@ -301,14 +302,21 @@ func updateFirebaseUserTx(ctx context.Context, tx pgx.Tx, existing domain.User, 
 	}
 	existing.Email = in.Email
 	existing.EmailVerified = in.EmailVerified
-	// An absent provider phone preserves a recorded phone/test marker so the isolated
-	// test-only fallback survives sign-in. A real provider phone replaces both.
 	if strings.TrimSpace(in.PhoneNumber) != "" {
+		// A real provider phone replaces provider state and the test-only marker.
 		existing.PhoneNumber = in.PhoneNumber
 		existing.PhoneVerified = phoneAt != nil
 		existing.PhoneVerifiedAt = phoneAt
 		existing.PhoneTestVerified = false
 		existing.PhoneTestVerifiedAt = nil
+	} else {
+		// An absent provider phone clears the provider-authoritative verification. Only
+		// the separate test-only marker (and its phone) survives when present.
+		existing.PhoneVerified = false
+		existing.PhoneVerifiedAt = nil
+		if existing.PhoneTestVerifiedAt == nil {
+			existing.PhoneNumber = ""
+		}
 	}
 	existing.FirebaseUID = in.FirebaseUID
 	existing.PasswordHash = ""

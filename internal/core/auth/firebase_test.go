@@ -211,8 +211,8 @@ func TestSyncIdentityOwnsUIDPhoneAndOneTimeToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.PhoneNumber != "+99900000000" || !got.PhoneVerified {
-		t.Errorf("absent provider phone did not preserve state: %+v", got)
+	if got.PhoneNumber != "" || got.PhoneVerified {
+		t.Errorf("absent provider phone did not clear provider state: %+v", got)
 	}
 	legal.Docs[0].Version = "fixture-privacy-1"
 	if !UpToDate(mustDocs(t, service, ctx, user.ID), mustAccepted(t, store, ctx, user.ID)) {

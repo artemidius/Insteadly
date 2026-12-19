@@ -570,12 +570,18 @@ func (r localUser) user() domain.User {
 func applyFirebase(record localUser, in domain.FirebaseUserInput, phoneAt *time.Time, now time.Time) localUser {
 	record.Email = in.Email
 	record.EmailVerified = in.EmailVerified
-	// An absent provider phone preserves a recorded phone/test marker so the isolated
-	// test-only fallback survives sign-in. A real provider phone replaces both.
 	if strings.TrimSpace(in.PhoneNumber) != "" {
+		// A real provider phone replaces provider state and the test-only marker.
 		record.PhoneNumber = in.PhoneNumber
 		record.PhoneVerifiedAt = phoneAt
 		record.TestPhoneVerifiedAt = nil
+	} else {
+		// An absent provider phone clears the provider-authoritative verification. Only
+		// the separate test-only marker (and its phone) survives when present.
+		record.PhoneVerifiedAt = nil
+		if record.TestPhoneVerifiedAt == nil {
+			record.PhoneNumber = ""
+		}
 	}
 	record.FirebaseUID = in.FirebaseUID
 	record.PasswordHash = ""

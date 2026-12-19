@@ -101,9 +101,11 @@ Error codes include `identity_token_invalid`, `identity_incomplete`, `reauth_req
 - The same ID token cannot issue a second session. The SPA force-refreshes before requests;
   a replay is first reconciled with `/auth/me`, then retried once with a fresh token.
 - Phone is verification/linking, not a primary Stage 2 sign-in method. The server reads
-  `phone_number` from the verified token. Stage 6C changed the sync rule: an absent provider
-  phone preserves the recorded phone/test marker (so the isolated test fallback survives
-  sign-in), a real provider phone replaces it, and account deletion clears it. The SPA
+  `phone_number` from the verified token and the provider phone remains authoritative. A sync
+  with no provider phone clears `phone_verified` and `phone_verified_at`; it keeps the stored
+  `phone_number` only while the separate test-only marker exists (so the marker survives),
+  and otherwise clears it too. A real provider phone replaces provider state and clears the
+  test marker; account deletion clears both. The SPA
   sends no phone/verification boolean to Insteadly, reauthenticates Firebase in memory,
   syncs before linking, force-refreshes and syncs after the code is accepted, and shows
   verified only after the server response. A mismatched Firebase account is signed out.
@@ -137,8 +139,10 @@ customer navigation link.
   account session and strict JSON `{"phone":"+E.164"}`; it answers `404` unless the flag is
   enabled in Firebase mode. It records the phone and a separate `test_phone_verified_at`
   marker. The provider-owned `phone_verified_at` is never set; the client receives
-  `phone_test_verified`. A Firebase sync with no provider phone preserves the marker; a real
-  provider phone replaces it; deletion clears it. Turning the flag off makes the marker inert.
+  `phone_test_verified`. A Firebase sync with no provider phone clears provider state but
+  preserves the separate marker (and its phone) when present; a real provider phone replaces
+  provider state and clears the marker; deletion clears both. Turning the flag off makes the
+  marker inert.
 - `RequireVerifiedPhone` accepts real provider verification, or the marker only while the
   flag is enabled for a non-production environment. The background call runner still checks
   the real `PhoneVerified` state, so a test-verified account can complete test-mode setup

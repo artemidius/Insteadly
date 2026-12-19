@@ -190,9 +190,10 @@ non-production Firebase billing blocker:
 | `POST /api/v1/account/test-phone-verification` | account session, wrapped by the flag guard | Strict JSON `{"phone":"+E.164"}`. `404 not_found` unless `INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true` with `auth.mode=firebase` and a non-production environment. On success returns `200 {"user":{…}}` with the phone recorded and `phone_test_verified:true`; provider `phone_verified` remains false and `phone_verified_at` is never set. |
 
 The marker is persisted separately (`test_phone_verified_at`) in local JSON and Postgres
-migration `0012_test_phone_verification.sql`. A sync without a provider phone preserves the
-recorded phone/marker, a real provider phone replaces it and deletion clears it. Turning the
-flag off makes it inert. `RequireVerifiedPhone` accepts the marker only while the flag is
+migration `0012_test_phone_verification.sql`. A sync without a provider phone clears the
+provider-authoritative verification and phone number, preserving the stored phone only while
+the test marker exists; a real provider phone replaces provider state and clears the marker;
+deletion clears both. Turning the flag off makes it inert. `RequireVerifiedPhone` accepts the marker only while the flag is
 enabled outside production; the call runner still requires the real provider state, so the
 marker can never authorize a real call. The client exposes a visually separate
 "Test mode — no SMS is sent" panel only after the real SMS send reports its billing/phone

@@ -52,9 +52,9 @@ func TestIdentityRoundTripUpsertAndConflict(t *testing.T) {
 	if err != nil || isNew {
 		t.Fatalf("update upsert: new=%v err=%v", isNew, err)
 	}
-	if updated.ID != created.ID || updated.Email != "new@example.test" || updated.PhoneNumber != "+99900000000" ||
-		!updated.PhoneVerified {
-		t.Errorf("absent provider phone did not preserve the recorded phone: %+v", updated)
+	if updated.ID != created.ID || updated.Email != "new@example.test" || updated.PhoneNumber != "" ||
+		updated.PhoneVerified {
+		t.Errorf("absent provider phone did not clear provider state: %+v", updated)
 	}
 	if _, err := store.GetUserByEmail(ctx, "one@example.test"); !errors.Is(err, ports.ErrNotFound) {
 		t.Errorf("old email still resolves: %v", err)
@@ -146,32 +146,35 @@ func TestIdentityAcceptancesAndOneTimeTokenConcurrency(t *testing.T) {
 	}
 }
 
-func TestTestPhoneMarkerPersistsAndRealPhoneReplacesIt(t *testing.T) {
+func TestTestPhoneMarkerSurvivesAbsentProviderPhoneAndRealPhoneReplacesIt(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
+	user, _, err := store.UpsertFirebaseUser(ctx, pgFirebaseInput("uid-test-phone", "test-phone@example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !user.PhoneVerified {
+		t.Fatalf("provider phone not initially verified: %+v", user)
+	}
+	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	marked, err := store.SetTestPhoneVerified(ctx, user.ID, "+99900000002", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !marked.PhoneTestVerified || marked.PhoneNumber != "+99900000002" || !marked.PhoneVerified {
+		t.Fatalf("marker state = %+v", marked)
+	}
 	noPhone := pgFirebaseInput("uid-test-phone", "test-phone@example.test")
 	noPhone.PhoneNumber = ""
 	noPhone.PhoneVerified = false
 	noPhone.PhoneVerifiedAt = nil
-	user, _, err := store.UpsertFirebaseUser(ctx, noPhone)
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	verified, err := store.SetTestPhoneVerified(ctx, user.ID, "+99900000002", at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !verified.PhoneTestVerified || verified.PhoneVerified || verified.PhoneNumber != "+99900000002" ||
-		verified.PhoneVerifiedAt != nil {
-		t.Fatalf("marker wrote provider verification: %+v", verified)
-	}
 	preserved, err := store.UpdateFirebaseIdentity(ctx, user.ID, noPhone)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !preserved.PhoneTestVerified || preserved.PhoneNumber != "+99900000002" || preserved.PhoneVerified {
-		t.Fatalf("absent provider phone did not preserve marker: %+v", preserved)
+	if !preserved.PhoneTestVerified || preserved.PhoneTestVerifiedAt == nil ||
+		preserved.PhoneNumber != "+99900000002" || preserved.PhoneVerified || preserved.PhoneVerifiedAt != nil {
+		t.Fatalf("absent provider phone did not clear provider state while preserving marker: %+v", preserved)
 	}
 	real := pgFirebaseInput("uid-test-phone", "test-phone@example.test")
 	replaced, err := store.UpdateFirebaseIdentity(ctx, user.ID, real)
