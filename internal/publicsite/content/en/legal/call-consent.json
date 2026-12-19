@@ -1,0 +1,61 @@
+{
+  "id": "call-consent",
+  "slug": "legal/call-consent",
+  "locale": "en",
+  "title": "Call consent (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional consent for an AI-assisted appointment call. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with call consent",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "provisional_notice"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The AI assistant"
+    },
+    {
+      "type": "paragraph",
+      "text": "The appointment call is made by an automated AI assistant, not by a person. The assistant identifies itself as an AI at the start of the call. It works only from the call card you reviewed and confirmed and does not give medical advice."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Your authority to request the call"
+    },
+    {
+      "type": "paragraph",
+      "text": "By confirming a call card you confirm that you are authorised to request an appointment for the patient named on the card. You can choose one practice or ask Insteadly to try a suitable practice. A specific practice is never selected by the assistant; the service resolves candidates deterministically."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "How the call is handled"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly calls the selected practice, or one of the resolved candidate practices for an any-suitable request, to ask for an appointment based on the details you confirmed. Calls are attempted only after your explicit confirmation, and the outcome is shown to you in your account."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Responsibility"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+    }
+  ]
+}

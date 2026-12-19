@@ -27,7 +27,7 @@ function isActive(path: string, href: string): boolean {
 // AppShell is the single customer chrome: skip link, brand, primary navigation, account
 // menu, Help link and the one <main id="main">. Staff support is deliberately absent.
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth()
+  const { user, logout, config } = useAuth()
   const { t, locale } = useI18n()
   const { path, navigate } = useRouter()
   const [navOpen, setNavOpen] = useState(false)
@@ -192,6 +192,17 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </div>
+        {config?.demo?.mode === 'mock' && (
+          <div
+            className="ds-notice ds-notice--warning app-shell__banner"
+            role="note"
+            data-testid="demo-banner"
+          >
+            <p>
+              <strong>{t('demo_banner_title')}</strong> {t('demo_banner_body')}
+            </p>
+          </div>
+        )}
         {user && !user.email_verified && (
           <div className="ds-notice ds-notice--warning app-shell__banner" role="note">
             <p>{t('verify_email_banner')}</p>

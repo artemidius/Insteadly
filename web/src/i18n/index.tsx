@@ -20,6 +20,9 @@ export const reviewedCatalogs: Record<string, Catalog> = {
     dir: 'ltr',
     messages: {
       app_loading: 'Loading Insteadly…',
+      demo_banner_title: 'Demo data.',
+      demo_banner_body:
+        'Not real practices. Use sample details only and do not enter real patient information.',
       disabled_title: 'Sign-in is not available',
       disabled_body: 'User accounts are not configured for this deployment.',
       not_found_title: 'Page not found',
@@ -164,7 +167,9 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       search_searching: 'Searching…',
       search_empty: 'No reviewed practices matched.',
       search_error: 'Search could not be completed.',
-      search_synthetic_banner: 'Synthetic test data — not a real practice',
+      search_synthetic_banner: 'Demo data — not real practices',
+      search_synthetic_display_only:
+        'Demo phone numbers and opening hours are display-only sample data. Do not call them or rely on them.',
       search_availability: 'Availability is confirmed by calling; there is no real-time availability or booking guarantee.',
       search_use_practice: 'Use this practice',
       search_any: 'Any suitable practice',
@@ -229,6 +234,8 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       card_validation_error: 'Check the highlighted fields.',
       assistant_title: 'Assistant suggestions',
       assistant_body: 'The assistant only suggests form values. You choose what to apply and nothing is saved automatically.',
+      assistant_demo_label:
+        'Demo assistant: deterministic sample suggestions only. No external provider is contacted and nothing is submitted automatically.',
       assistant_message: 'Describe what you want in your own words',
       assistant_button: 'Get suggestions',
       assistant_loading: 'Thinking…',
@@ -267,6 +274,8 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       card_confirm_error: 'The call card could not be confirmed.',
       card_consent_required: 'Review the card and accept every consent item.',
       card_back_to_list: 'Back to call cards',
+      card_consent_demo_note:
+        'Demo mode: these call-consent documents are provisional placeholders, not final legal approval.',
       card_confirmed_title: 'Call card confirmed',
       card_confirmed_body: 'The card is immutable. Open the request to see the confirmed policy and any candidate snapshot.',
       card_edit_draft: 'Edit draft',

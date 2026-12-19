@@ -35,7 +35,14 @@ function PracticeSummary({ practice, onUse }: { practice: Practice; onUse: (prac
   return (
     <li className="result-card">
       <h2>{practice.name}</h2>
-      {practice.synthetic && <p className="notice-warning">{t('search_synthetic_banner')}</p>}
+      {practice.synthetic && (
+        <>
+          <p className="notice-warning">{t('search_synthetic_banner')}</p>
+          <p className="notice" data-testid="synthetic-display-only">
+            {t('search_synthetic_display_only')}
+          </p>
+        </>
+      )}
       <p>
         {practice.address.line1}
         {practice.address.line2 ? `, ${practice.address.line2}` : ''}, {practice.address.postal_code}{' '}

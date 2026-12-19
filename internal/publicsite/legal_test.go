@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -175,4 +176,125 @@ func mustRead(t *testing.T, fsys fs.FS, name string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
+	site := siteFor(t, embeddedFS, defaultCfg(), nil)
+	docs, err := site.RequiredCallConsentDocuments(context.Background(), "en")
+	if err != nil {
+		t.Fatalf("RequiredCallConsentDocuments: %v", err)
+	}
+	if len(docs) != 2 || docs[0].ID != "call-consent" || docs[1].ID != "call-transcript-consent" {
+		t.Fatalf("call consent docs = %+v, want call-consent and call-transcript-consent", docs)
+	}
+	for _, doc := range docs {
+		if doc.Version != "phase6-placeholder-1" || doc.EffectiveDate != "2026-12-19" ||
+			doc.Path == "" || doc.Title == "" || !strings.Contains(doc.Title, "provisional") {
+			t.Errorf("call consent metadata = %+v", doc)
+		}
+	}
+	account, err := site.RequiredLegalDocuments(context.Background(), "en")
+	if err != nil {
+		t.Fatalf("RequiredLegalDocuments: %v", err)
+	}
+	if len(account) != 2 || account[0].ID != "privacy" || account[1].ID != "terms" {
+		t.Errorf("account scope = %+v, want only privacy and terms", account)
+	}
+	for _, doc := range account {
+		if doc.ID == "call-consent" || doc.ID == "call-transcript-consent" {
+			t.Errorf("account scope absorbed the call consent document %q", doc.ID)
+		}
+	}
+	content, err := Load(embeddedFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := content.CallConsentRequired["en"]; len(got) != 2 || got[0] != "call-consent" || got[1] != "call-transcript-consent" {
+		t.Errorf("call consent manifest = %v", got)
+	}
+	if got := content.RequiredLegal["en"]; len(got) != 2 || got[0] != "privacy" || got[1] != "terms" {
+		t.Errorf("account manifest = %v, want privacy and terms only", got)
+	}
+	for _, path := range []string{"/en/legal/call-consent", "/en/legal/call-transcript-consent"} {
+		rec := request(t, site, http.MethodGet, path, "example.test")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s status = %d", path, rec.Code)
+			continue
+		}
+		body := bodyOf(rec)
+		for _, needle := range []string{
+			`<meta name="robots" content="noindex,nofollow">`, "Dohn Doe, Foobar GmbH",
+			"phase6-placeholder-1", "2026-12-19", "ds-legal-banner",
+			"This is a provisional legal document with placeholder operator details",
+			`href="` + path + `"`,
+		} {
+			if !strings.Contains(body, needle) {
+				t.Errorf("%s missing %q", path, needle)
+			}
+		}
+		if rec.Header().Get("X-Robots-Tag") != "noindex, nofollow" {
+			t.Errorf("%s X-Robots-Tag = %q", path, rec.Header().Get("X-Robots-Tag"))
+		}
+	}
+	if !strings.Contains(bodyOf(request(t, site, http.MethodGet, "/en/legal/terms", "example.test")), `href="/en/legal/call-consent"`) {
+		t.Error("legal footer does not link the call consent page")
+	}
+}
+
+func TestCallConsentScopeFailsClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		edit    func(*testing.T, fstest.MapFS, map[string]any)
+		wantErr string
+	}{
+		{"missing page", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			delete(fsys, "content/en/legal/call-consent.json")
+		}, "unknown legal page"},
+		{"draft page", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			page := readMapJSON(t, fsys, "content/en/legal/call-consent.json")
+			page["reviewed"] = false
+			writeMapJSON(t, fsys, "content/en/legal/call-consent.json", page)
+		}, "legal documents unavailable"},
+		{"unversioned page", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			page := readMapJSON(t, fsys, "content/en/legal/call-consent.json")
+			page["provisional"] = false
+			page["version"] = ""
+			writeMapJSON(t, fsys, "content/en/legal/call-consent.json", page)
+		}, "requires version and effective_date"},
+		{"non-legal page", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			fsys["content/call-consent-required.json"] = &fstest.MapFile{Data: []byte(`{"schema":1,"locales":{"en":["help"]}}`)}
+		}, "not a legal page"},
+		{"duplicate page", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			fsys["content/call-consent-required.json"] = &fstest.MapFile{Data: []byte(`{"schema":1,"locales":{"en":["call-consent","call-consent"]}}`)}
+		}, "duplicate document"},
+		{"unknown page", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			fsys["content/call-consent-required.json"] = &fstest.MapFile{Data: []byte(`{"schema":1,"locales":{"en":["call-consent","nope"]}}`)}
+		}, "unknown legal page"},
+		{"bad schema", func(t *testing.T, fsys fstest.MapFS, _ map[string]any) {
+			fsys["content/call-consent-required.json"] = &fstest.MapFile{Data: []byte(`{"schema":2,"locales":{"en":["call-consent"]}}`)}
+		}, "schema must be 1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := embeddedMap(t)
+			tc.edit(t, fsys, nil)
+			var err error
+			if _, loadErr := Load(fsys); loadErr != nil {
+				err = loadErr
+			} else {
+				site, siteErr := newSite(defaultCfg(), nil, fsys, func() time.Time { return time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC) })
+				if siteErr != nil {
+					err = siteErr
+				} else if _, callErr := site.RequiredCallConsentDocuments(context.Background(), "en"); callErr != nil {
+					err = callErr
+				}
+			}
+			if err == nil {
+				t.Fatal("invalid call consent scope accepted")
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
 }

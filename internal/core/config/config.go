@@ -44,6 +44,7 @@ type Config struct {
 	CallCards       CallCards
 	CallPacks       CallPacks
 	Catalogue       Catalogue
+	Demo            Demo
 	Calls           Calls
 	Transcript      Transcript
 	Translator      Translator
@@ -287,6 +288,14 @@ type Catalogue struct {
 	Mode string // "shipping" | "payment_test"
 }
 
+// Demo selects the dev-only mock customer-flow composition. Mode "off" is the default:
+// the shipping product is composed. "mock" is development-only, requires the 6D
+// payment_test catalogue and refuses real providers. It is never a production selector
+// and it never enables calls in Stage 6E1.
+type Demo struct {
+	Mode string // "off" | "mock"
+}
+
 // Calls configures the Stage 4A call-request scheduler. Enabled is the master feature
 // switch and defaults false; missing legal/directory/market gates still fail closed.
 type Calls struct {
@@ -400,6 +409,7 @@ var (
 	intakeAssistantProviders   = []string{"off", "openai", "deepseek"}
 	callPackModes              = []string{"disabled", "test"}
 	catalogueModes             = []string{"shipping", "payment_test"}
+	demoModes                  = []string{"off", "mock"}
 	notifyChannels             = []string{"email", "sms"}
 	translatorProviders        = []string{"off", "openai", "deepseek"}
 	notificationEmailProviders = []string{"off", "log"}
@@ -516,6 +526,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: call_cards.max_credit_spend: must be at least 1")
 	}
 	if err := c.validateCallPacks(); err != nil {
+		return err
+	}
+	if err := c.validateDemo(); err != nil {
 		return err
 	}
 	if err := c.validateCatalogue(); err != nil {
@@ -899,6 +912,56 @@ func (c Config) validateCallPacks() error {
 	}
 	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
 		return fmt.Errorf("config: call_packs mode test requires http.public_url for checkout redirect URLs")
+	}
+	return nil
+}
+
+// validateDemo enforces the dev-only mock customer-flow boundary. The mode is a single
+// selector: it requires 6D's payment_test catalogue (no second catalogue exists), refuses
+// production, refuses calls in 6E1 and refuses every real provider so a misplaced
+// credential cannot produce real egress while the UI promises mock data. Non-mock
+// configs are unchanged.
+func (c Config) validateDemo() error {
+	mode := strings.TrimSpace(c.Demo.Mode)
+	if mode == "" {
+		mode = "off"
+	}
+	if err := checkEnum("demo.mode", mode, demoModes); err != nil {
+		return err
+	}
+	if mode != "mock" {
+		return nil
+	}
+	environment := c.Environment
+	if environment == "" {
+		environment = "development"
+	}
+	if environment == "production" {
+		return fmt.Errorf("config: demo.mode=mock is refused in production")
+	}
+	if strings.TrimSpace(c.Catalogue.Mode) != "payment_test" {
+		return fmt.Errorf("config: demo.mode=mock requires catalogue.mode=payment_test (Stage 6D payment-test catalogue)")
+	}
+	if c.Calls.Enabled {
+		return fmt.Errorf("config: demo.mode=mock does not enable calls in Stage 6E1; calls.enabled must be false")
+	}
+	if c.Telephony.Provider != "stub" {
+		return fmt.Errorf("config: demo.mode=mock refuses a real telephony provider %q (use stub)", c.Telephony.Provider)
+	}
+	if c.STT.Provider != "stub" {
+		return fmt.Errorf("config: demo.mode=mock refuses a real STT provider %q (use stub)", c.STT.Provider)
+	}
+	if c.TTS.Provider != "stub" {
+		return fmt.Errorf("config: demo.mode=mock refuses a real TTS provider %q (use stub)", c.TTS.Provider)
+	}
+	if c.Dialogue.Provider != "stub" {
+		return fmt.Errorf("config: demo.mode=mock refuses a real dialogue provider %q (use stub)", c.Dialogue.Provider)
+	}
+	if c.Translator.Provider != "" && c.Translator.Provider != "off" {
+		return fmt.Errorf("config: demo.mode=mock refuses the real translator provider %q", c.Translator.Provider)
+	}
+	if c.IntakeAssistant.Provider != "" && c.IntakeAssistant.Provider != "off" {
+		return fmt.Errorf("config: demo.mode=mock refuses the external intake provider %q (the deterministic demo assistant is used)", c.IntakeAssistant.Provider)
 	}
 	return nil
 }
@@ -1372,6 +1435,7 @@ func (c Config) Summary() map[string]any {
 		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
 		"call_packs.mode":                       c.CallPacks.Mode,
 		"catalogue.mode":                        c.Catalogue.Mode,
+		"demo.mode":                             c.Demo.Mode,
 		"calls.enabled":                         c.Calls.Enabled,
 		"calls.tick":                            c.Calls.Tick.String(),
 		"calls.max_concurrent":                  c.Calls.MaxConcurrent,

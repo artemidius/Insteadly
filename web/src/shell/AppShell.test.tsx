@@ -35,11 +35,16 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function renderShell(path: string, accountUser: User = testUser, handler?: (url: string) => Response) {
+function renderShell(
+  path: string,
+  accountUser: User = testUser,
+  handler?: (url: string) => Response,
+  clientConfig: PublicClientConfig = config,
+) {
   window.history.replaceState({}, '', path)
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString()
-    if (url.endsWith('/api/v1/public/client-config')) return json(config)
+    if (url.endsWith('/api/v1/public/client-config')) return json(clientConfig)
     if (url.endsWith('/api/v1/auth/me')) return json({ user: accountUser })
     if (handler) return handler(url)
     return json({ error: { code: 'not_found', message: 'missing' } }, 404)
@@ -138,5 +143,18 @@ describe('AppShell', () => {
     renderShell('/app/', { ...testUser, email_verified: false })
     expect(await screen.findByText('Verify your email to keep notifications reliable.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Verify your email' })).toHaveAttribute('href', '/app/verify-email')
+  })
+
+  it('shows the persistent demo data notice when the client config reports mock mode', async () => {
+    renderShell('/app/search', testUser, undefined, { ...config, demo: { mode: 'mock' } })
+    expect(await screen.findByTestId('demo-banner')).toHaveTextContent(
+      'Not real practices. Use sample details only and do not enter real patient information.',
+    )
+  })
+
+  it('does not show the demo data notice in the shipping configuration', async () => {
+    renderShell('/app/search')
+    await screen.findByRole('navigation', { name: 'Primary navigation' })
+    expect(screen.queryByTestId('demo-banner')).not.toBeInTheDocument()
   })
 })

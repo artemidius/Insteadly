@@ -17,6 +17,7 @@ import (
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
+	intakedemo "github.com/artemidius/insteadly/internal/adapters/intake/demo"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
@@ -147,6 +148,10 @@ type App struct {
 // catalogue boundary and fails when a configured provider has no adapter yet: a clear
 // "not implemented" beats a half-wired binary.
 func New(cfg config.Config) (*App, error) {
+	if err := validateDemoComposition(cfg); err != nil {
+		return nil, err
+	}
+	demoMock := demoModeEnabled(cfg)
 	catalogueMode, err := validateCatalogueComposition(cfg)
 	if err != nil {
 		return nil, err
@@ -226,6 +231,11 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}
+	if demoMock {
+		if err := validateDemoCatalogue(catalogueSource, cfg); err != nil {
+			return nil, err
+		}
+	}
 	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource, publicsite.Options{
 		CheckoutEnabled: cfg.CallPacks.Mode == "test",
 		PaymentTest:     catalogueMode == "payment_test",
@@ -243,20 +253,38 @@ func New(cfg config.Config) (*App, error) {
 			}
 		}
 	}
-	directoryService := &directory.Service{Reader: directoryStore, Catalogue: catalogueSource}
-	// The shipping call-consent scope is deliberately absent in production composition;
-	// only the test-only fixture supplies fixture consent versions.
+	var directoryService *directory.Service
+	if demoMock {
+		directoryService, err = newDemoDirectory(catalogueSource)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		directoryService = &directory.Service{Reader: directoryStore, Catalogue: catalogueSource}
+	}
+	// The shipping call-consent scope is deliberately absent in the shipping composition;
+	// only demo.mode=mock wires the provisional call/transcript scope (and the test-only
+	// fixture supplies its own fixture consent versions).
+	var callConsent ports.CallConsentSource
+	if demoMock && publicSite != nil {
+		callConsent = publicSite
+	}
 	callCardService := &callcard.Service{
 		Store:           callCardStore,
 		Directory:       directoryService,
 		Catalogue:       catalogueSource,
-		Legal:           nil,
+		Legal:           callConsent,
 		MaxCreditSpend:  cfg.CallCards.MaxCreditSpend,
 		ReviewedLocales: reviewedLocales,
 	}
-	assistantPort, err := buildIntakeAssistant(cfg.IntakeAssistant, cfg.OpenAI, cfg.DeepSeek)
-	if err != nil {
-		return nil, fmt.Errorf("intake assistant: %w", err)
+	var assistantPort ports.IntakeAssistant
+	if demoMock {
+		assistantPort = intakedemo.New()
+	} else {
+		assistantPort, err = buildIntakeAssistant(cfg.IntakeAssistant, cfg.OpenAI, cfg.DeepSeek)
+		if err != nil {
+			return nil, fmt.Errorf("intake assistant: %w", err)
+		}
 	}
 	assistantService := &intake.Service{
 		Assistant:        assistantPort,
@@ -378,6 +406,7 @@ func New(cfg config.Config) (*App, error) {
 		transcriptService = &coretranscript.Service{
 			Store:      transcriptStore,
 			Translator: translatorPort,
+			Consent:    callConsent,
 			Log:        log,
 			Config: coretranscript.Config{
 				Enabled:                true,
@@ -398,7 +427,7 @@ func New(cfg config.Config) (*App, error) {
 		Credits:   creditsService,
 		Resolver:  directoryService,
 		Catalogue: catalogueSource,
-		Consent:   nil, // shipping call-consent scope is deliberately absent
+		Consent:   callConsent, // nil unless demo.mode=mock; shipping stays fail-closed
 		Users:     authStore,
 		Cards:     callCardStore,
 		Events:    calls.NewStatusHub(32),
@@ -591,7 +620,7 @@ func New(cfg config.Config) (*App, error) {
 		Directory:     directoryService,
 		CallCards:     callCardService,
 		Assistant:     assistantService,
-		CallConsent:   nil,
+		CallConsent:   callConsent,
 		Credits:       creditsService,
 		PackPayments:  packPayments,
 		PublicSite:    publicSite,

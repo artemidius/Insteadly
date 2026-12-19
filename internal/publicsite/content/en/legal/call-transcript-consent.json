@@ -1,0 +1,61 @@
+{
+  "id": "call-transcript-consent",
+  "slug": "legal/call-transcript-consent",
+  "locale": "en",
+  "title": "Call transcript consent (provisional)",
+  "eyebrow": "Legal",
+  "description": "Provisional consent for call transcript capture and owner access. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "reviewed": true,
+  "provisional": true,
+  "updated": "2026-12-19",
+  "version": "phase6-placeholder-1",
+  "effective_date": "2026-12-19",
+  "actions": [
+    {
+      "label": "Get help with transcript consent",
+      "page": "help",
+      "variant": "secondary"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "provisional_notice"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Transcript capture"
+    },
+    {
+      "type": "paragraph",
+      "text": "An appointment call may be transcribed so you can read what the assistant and the practice said. The transcript shows the assistant's utterances and the practice's speech. Call audio is not recorded or stored by this consent scope."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Who can read the transcript"
+    },
+    {
+      "type": "paragraph",
+      "text": "Only the account owner who confirmed the call card can read the transcript in the application. The transcript is never placed in a public page, a URL or analytics, and it is shown only for a consented, verified request."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Retention"
+    },
+    {
+      "type": "paragraph",
+      "text": "Transcripts are kept for the retention period configured for the service and are then deleted. You can ask about access, correction, export or deletion using the contact address below."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Responsibility"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+    }
+  ]
+}

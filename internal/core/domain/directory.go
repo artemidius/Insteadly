@@ -10,7 +10,7 @@ import (
 
 // VerificationStatus describes how a directory record was obtained. Only reviewed,
 // verified records are visible to production search; the synthetic fixture status is
-// visible only to the test-only composition (AllowSynthetic).
+// visible only to the demo/test composition (AllowSynthetic), never in the shipping product.
 type VerificationStatus string
 
 const (

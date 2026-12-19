@@ -35,6 +35,7 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
   const { navigate } = useRouter()
   const { user, config } = useAuth()
   const phoneReady = phoneRequirementMet(user, config)
+  const demoMode = config?.demo?.mode === 'mock'
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [specialties, setSpecialties] = useState<DirectorySpecialty[]>([])
   const [directorySynthetic, setDirectorySynthetic] = useState(false)
@@ -664,6 +665,11 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
       <section className="assistant-panel" aria-labelledby="assistant-heading">
         <h2 id="assistant-heading">{t('assistant_title')}</h2>
         <p>{t('assistant_body')}</p>
+        {demoMode && (
+          <p className="notice-warning" data-testid="assistant-demo-label">
+            {t('assistant_demo_label')}
+          </p>
+        )}
         <div className="field">
           <label htmlFor="assistant-message">{t('assistant_message')}</label>
           <textarea

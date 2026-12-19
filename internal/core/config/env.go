@@ -344,6 +344,9 @@ var registry = map[string]setter{
 	"INSTEADLY_CATALOGUE_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.Catalogue.Mode = v }),
 	},
+	"INSTEADLY_DEMO_MODE": {
+		apply: strSetter(func(c *Config, v string) { c.Demo.Mode = v }),
+	},
 	"INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET": {
 		apply:  strSetter(func(c *Config, v string) { c.CallPacks.StripeCreditsWebhookSecret = v }),
 		secret: true,
@@ -447,6 +450,7 @@ func defaults() Config {
 		CallCards: CallCards{MaxCreditSpend: 1},
 		CallPacks: CallPacks{Mode: "disabled"},
 		Catalogue: Catalogue{Mode: "shipping"},
+		Demo:      Demo{Mode: "off"},
 		Calls: Calls{
 			Enabled:                       false,
 			Tick:                          5 * time.Second,
@@ -559,6 +563,7 @@ func load(path string, environ []string) (Config, error) {
 	c.CallPacks.Mode = strings.TrimSpace(c.CallPacks.Mode)
 	c.CallPacks.StripeCreditsWebhookSecret = strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret)
 	c.Catalogue.Mode = strings.TrimSpace(c.Catalogue.Mode)
+	c.Demo.Mode = strings.TrimSpace(c.Demo.Mode)
 	c.Notify.Provider = strings.TrimSpace(c.Notify.Provider)
 	c.Notifications.PolicyFile = strings.TrimSpace(c.Notifications.PolicyFile)
 	c.Notifications.EmailProvider = strings.TrimSpace(c.Notifications.EmailProvider)

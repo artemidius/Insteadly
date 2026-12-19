@@ -128,9 +128,14 @@ export interface PublicAuthConfig {
   test_phone_fallback?: boolean
 }
 
+export interface ClientDemoConfig {
+  mode: 'off' | 'mock'
+}
+
 export interface PublicClientConfig {
   locales: ClientLocale[]
   default_locale: string
+  demo?: ClientDemoConfig
   auth: PublicAuthConfig
   legal: {
     ready: boolean

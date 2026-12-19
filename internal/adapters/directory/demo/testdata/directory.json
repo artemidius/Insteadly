@@ -1,0 +1,785 @@
+{
+  "specialties": [
+    {
+      "market_id": "at-vienna",
+      "code": "general_medicine",
+      "label": "General medicine",
+      "version": "demo-dataset-2026-12-19",
+      "active": true
+    },
+    {
+      "market_id": "at-vienna",
+      "code": "pediatrics",
+      "label": "Pediatrics",
+      "version": "demo-dataset-2026-12-19",
+      "active": true
+    },
+    {
+      "market_id": "at-vienna",
+      "code": "dermatology",
+      "label": "Dermatology",
+      "version": "demo-dataset-2026-12-19",
+      "active": true
+    }
+  ],
+  "practices": [
+    {
+      "id": "d0000000000000000000000000000001",
+      "market_id": "at-vienna",
+      "name": "Demo General Medicine Practice One",
+      "phone_e164": "+99900000101",
+      "address": {
+        "line1": "Demo Street 1",
+        "postal_code": "1010",
+        "city": "Vienna",
+        "district": "Demo District 1",
+        "country_code": "AT"
+      },
+      "languages": [
+        "de",
+        "en"
+      ],
+      "specialty_codes": [
+        "general_medicine"
+      ],
+      "opening_hours": {
+        "timezone": "Europe/Vienna",
+        "days": [
+          {
+            "day": 1,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              },
+              {
+                "open": "13:00",
+                "close": "17:00"
+              }
+            ]
+          },
+          {
+            "day": 2,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              },
+              {
+                "open": "13:00",
+                "close": "17:00"
+              }
+            ]
+          },
+          {
+            "day": 3,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              },
+              {
+                "open": "13:00",
+                "close": "17:00"
+              }
+            ]
+          },
+          {
+            "day": 4,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 5,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              }
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-P-001",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-19T09:00:00Z",
+      "updated_at": "2026-12-19T09:00:00Z"
+    },
+    {
+      "id": "d0000000000000000000000000000002",
+      "market_id": "at-vienna",
+      "name": "Demo General Medicine Practice Two",
+      "phone_e164": "+99900000102",
+      "address": {
+        "line1": "Demo Street 2",
+        "postal_code": "1020",
+        "city": "Vienna",
+        "district": "Demo District 2",
+        "country_code": "AT"
+      },
+      "languages": [
+        "de",
+        "en"
+      ],
+      "specialty_codes": [
+        "general_medicine"
+      ],
+      "opening_hours": {
+        "timezone": "Europe/Vienna",
+        "days": [
+          {
+            "day": 1,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "16:00"
+              }
+            ]
+          },
+          {
+            "day": 2,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "16:00"
+              }
+            ]
+          },
+          {
+            "day": 3,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "16:00"
+              }
+            ]
+          },
+          {
+            "day": 4,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "16:00"
+              }
+            ]
+          },
+          {
+            "day": 5,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "13:00"
+              }
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-P-002",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-19T09:00:00Z",
+      "updated_at": "2026-12-19T09:00:00Z"
+    },
+    {
+      "id": "d0000000000000000000000000000003",
+      "market_id": "at-vienna",
+      "name": "Demo Pediatrics Practice One",
+      "phone_e164": "+99900000103",
+      "address": {
+        "line1": "Demo Street 3",
+        "postal_code": "1030",
+        "city": "Vienna",
+        "district": "Demo District 3",
+        "country_code": "AT"
+      },
+      "languages": [
+        "de",
+        "en"
+      ],
+      "specialty_codes": [
+        "pediatrics"
+      ],
+      "opening_hours": {
+        "timezone": "Europe/Vienna",
+        "days": [
+          {
+            "day": 1,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 2,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 3,
+            "ranges": [
+              {
+                "open": "13:00",
+                "close": "18:00"
+              }
+            ]
+          },
+          {
+            "day": 4,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 5,
+            "ranges": [
+              {
+                "open": "08:00",
+                "close": "12:00"
+              }
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-P-003",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-19T09:00:00Z",
+      "updated_at": "2026-12-19T09:00:00Z"
+    },
+    {
+      "id": "d0000000000000000000000000000004",
+      "market_id": "at-vienna",
+      "name": "Demo Pediatrics Practice Two",
+      "phone_e164": "+99900000104",
+      "address": {
+        "line1": "Demo Street 4",
+        "postal_code": "1040",
+        "city": "Vienna",
+        "district": "Demo District 4",
+        "country_code": "AT"
+      },
+      "languages": [
+        "de",
+        "en"
+      ],
+      "specialty_codes": [
+        "pediatrics"
+      ],
+      "opening_hours": {
+        "timezone": "Europe/Vienna",
+        "days": [
+          {
+            "day": 1,
+            "ranges": [
+              {
+                "open": "08:30",
+                "close": "12:30"
+              }
+            ]
+          },
+          {
+            "day": 2,
+            "ranges": [
+              {
+                "open": "08:30",
+                "close": "12:30"
+              }
+            ]
+          },
+          {
+            "day": 3,
+            "ranges": [
+              {
+                "open": "08:30",
+                "close": "12:30"
+              }
+            ]
+          },
+          {
+            "day": 4,
+            "ranges": [
+              {
+                "open": "08:30",
+                "close": "12:30"
+              }
+            ]
+          },
+          {
+            "day": 5,
+            "ranges": [
+              {
+                "open": "08:30",
+                "close": "12:30"
+              }
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-P-004",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-19T09:00:00Z",
+      "updated_at": "2026-12-19T09:00:00Z"
+    },
+    {
+      "id": "d0000000000000000000000000000005",
+      "market_id": "at-vienna",
+      "name": "Demo Dermatology Practice One",
+      "phone_e164": "+99900000105",
+      "address": {
+        "line1": "Demo Street 5",
+        "postal_code": "1050",
+        "city": "Vienna",
+        "district": "Demo District 5",
+        "country_code": "AT"
+      },
+      "languages": [
+        "de",
+        "en"
+      ],
+      "specialty_codes": [
+        "dermatology"
+      ],
+      "opening_hours": {
+        "timezone": "Europe/Vienna",
+        "days": [
+          {
+            "day": 1,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "17:00"
+              }
+            ]
+          },
+          {
+            "day": 2,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 3,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "17:00"
+              }
+            ]
+          },
+          {
+            "day": 4,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 5,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "13:00"
+              }
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-P-005",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-19T09:00:00Z",
+      "updated_at": "2026-12-19T09:00:00Z"
+    },
+    {
+      "id": "d0000000000000000000000000000006",
+      "market_id": "at-vienna",
+      "name": "Demo Dermatology Practice Two",
+      "phone_e164": "+99900000106",
+      "address": {
+        "line1": "Demo Street 6",
+        "postal_code": "1060",
+        "city": "Vienna",
+        "district": "Demo District 6",
+        "country_code": "AT"
+      },
+      "languages": [
+        "de",
+        "en"
+      ],
+      "specialty_codes": [
+        "dermatology"
+      ],
+      "opening_hours": {
+        "timezone": "Europe/Vienna",
+        "days": [
+          {
+            "day": 1,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 2,
+            "ranges": [
+              {
+                "open": "13:00",
+                "close": "18:00"
+              }
+            ]
+          },
+          {
+            "day": 3,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "12:00"
+              }
+            ]
+          },
+          {
+            "day": 4,
+            "ranges": [
+              {
+                "open": "13:00",
+                "close": "18:00"
+              }
+            ]
+          },
+          {
+            "day": 5,
+            "ranges": [
+              {
+                "open": "09:00",
+                "close": "12:00"
+              }
+            ]
+          }
+        ]
+      },
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-P-006",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true,
+      "version": 1,
+      "created_at": "2026-12-19T09:00:00Z",
+      "updated_at": "2026-12-19T09:00:00Z"
+    }
+  ],
+  "doctors": [
+    {
+      "id": "e0000000000000000000000000000001",
+      "practice_id": "d0000000000000000000000000000001",
+      "display_name": "Demo Doctor One",
+      "specialty_codes": [
+        "general_medicine"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-001",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000002",
+      "practice_id": "d0000000000000000000000000000001",
+      "display_name": "Demo Doctor Two",
+      "specialty_codes": [
+        "general_medicine"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-002",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000003",
+      "practice_id": "d0000000000000000000000000000002",
+      "display_name": "Demo Doctor Three",
+      "specialty_codes": [
+        "general_medicine"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-003",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000004",
+      "practice_id": "d0000000000000000000000000000002",
+      "display_name": "Demo Doctor Four",
+      "specialty_codes": [
+        "general_medicine"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-004",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000005",
+      "practice_id": "d0000000000000000000000000000003",
+      "display_name": "Demo Doctor Five",
+      "specialty_codes": [
+        "pediatrics"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-005",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000006",
+      "practice_id": "d0000000000000000000000000000003",
+      "display_name": "Demo Doctor Six",
+      "specialty_codes": [
+        "pediatrics"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-006",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000007",
+      "practice_id": "d0000000000000000000000000000004",
+      "display_name": "Demo Doctor Seven",
+      "specialty_codes": [
+        "pediatrics"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-007",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000008",
+      "practice_id": "d0000000000000000000000000000004",
+      "display_name": "Demo Doctor Eight",
+      "specialty_codes": [
+        "pediatrics"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-008",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e0000000000000000000000000000009",
+      "practice_id": "d0000000000000000000000000000005",
+      "display_name": "Demo Doctor Nine",
+      "specialty_codes": [
+        "dermatology"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-009",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e00000000000000000000000000000010",
+      "practice_id": "d0000000000000000000000000000005",
+      "display_name": "Demo Doctor Ten",
+      "specialty_codes": [
+        "dermatology"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-010",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e00000000000000000000000000000011",
+      "practice_id": "d0000000000000000000000000000006",
+      "display_name": "Demo Doctor Eleven",
+      "specialty_codes": [
+        "dermatology"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-011",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    },
+    {
+      "id": "e00000000000000000000000000000012",
+      "practice_id": "d0000000000000000000000000000006",
+      "display_name": "Demo Doctor Twelve",
+      "specialty_codes": [
+        "dermatology"
+      ],
+      "languages": [
+        "de",
+        "en"
+      ],
+      "provenance": {
+        "source_name": "Insteadly demo dataset",
+        "source_url": "https://insteadly.invalid/demo-directory",
+        "source_license": "Demo data only — not a real directory",
+        "source_record_id": "DEMO-D-012",
+        "last_verified_at": "2026-12-19T09:00:00Z"
+      },
+      "verification_status": "synthetic_fixture",
+      "synthetic": true
+    }
+  ]
+}
