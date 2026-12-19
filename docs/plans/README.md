@@ -118,7 +118,7 @@ and legal gates are recorded.
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
 | 1 | 7A — final legal identity/pages, consent/version design, withdrawal review, DPIA/ROPA/DPA/TIA and owner decisions | `phase7/legal-decisions` | `docs/plans/7a-legal-decisions.md` | ✅ merged [PR #48](https://github.com/artemidius/Insteadly/pull/48) (`fdc4fc6`); **engineering complete, publication blocked** on registration fields + counsel/DPIA/DPA/TIA and withdrawal advice |
-| 2 | 7B — Firebase production auth, real phone/SMS, Apple, production Admin/OAuth, Postgres sessions, remove test phone and demo accounts | `phase7/firebase-auth` | `docs/plans/7b-firebase-auth.md` | ⏳ planned |
+| 2 | 7B — Firebase production auth, real phone/SMS, Apple, production Admin/OAuth, Postgres sessions, remove test phone and demo accounts | `phase7/firebase-auth` | `docs/plans/7b-firebase-auth.md` | 🔄 PR1 merged [PR #49](https://github.com/artemidius/Insteadly/pull/49) (`d8b96a2`); PR2 production/auth/session gates in progress; **real SMS/Apple/Postgres production blocked** |
 | 3 | 7C — Stripe live mode, live Prices/tax, Checkout/webhook/receipts, refunds/withdrawal, reconciliation | `phase7/stripe-live` | `docs/plans/7c-stripe-live.md` | ⏳ planned |
 | 4 | 7D — real sourced directory, market gates, production telephony/calls, clinic consent/AI disclosure, live transcript/outcome/appointment | `phase7/directory-calls` | `docs/plans/7d-directory-calls.md` | ⏳ planned |
 | 5 | 7E — production notifications, support, retention/export/deletion, Postgres/secrets/backups/monitoring/rate limits | `phase7/account-ops` | `docs/plans/7e-account-ops.md` | ⏳ planned |

@@ -33,7 +33,7 @@ is nil and `/api/v1/auth/{register,login}` answer `404 not_found`.
 
 | Env | Default | Contract |
 |---|---|---|
-| `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires firebase auth. |
+| `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires firebase auth, Postgres storage and an `https://` public origin. |
 | `INSTEADLY_AUTH_MODE` | `off` | `off`, legacy `cookie`, or `firebase`. |
 | `INSTEADLY_AUTH_METHODS` | `password` | Comma list of `password,phone,google,apple`; deduplicated; non-empty in firebase mode. Omit `apple` while its Firebase configuration is incomplete. |
 | `INSTEADLY_FIREBASE_PROJECT_ID` | empty | Required Admin SDK project/audience in firebase mode. |
@@ -49,9 +49,42 @@ source of runtime configuration. No service-account JSON, API secret, `.env` or 
 is in the repository.
 
 Production startup fails if required legal versions are unavailable, if Firebase config or
-methods are missing, if the emulator host is set, or if legacy password hashes remain. The
-shipped privacy/terms pages remain drafts, so production firebase startup is intentionally
-refused until the legal gate is closed.
+methods are missing, if the emulator host is set, if storage is not Postgres, if
+`http.public_url` is missing/not an `https://` origin, if a configured Firebase Admin
+credentials file is unreadable, or if legacy password hashes remain. Admin initialization
+is mandatory and aborts startup on failure; an empty credentials path deliberately selects
+ADC. The shipped privacy/terms pages remain drafts, so production firebase startup is
+intentionally refused until the legal gate is closed.
+
+## Stage 7B PR 2 — production session, cookie and Admin gates
+
+Stage 7B PR 2 adds the production startup gates for durable sessions and secure cookies
+without enabling production auth or changing session names/TTLs. Production requires
+`INSTEADLY_STORAGE_PROVIDER=postgres` with a DSN and an `https://`
+`INSTEADLY_HTTP_PUBLIC_URL`; both are enforced by config validation and by the composition
+root, and the existing Postgres `AuthStore` is used for users and sessions (no parallel
+session-store selector). The exchange/register/logout cookies keep `HttpOnly`,
+`SameSite=Lax` and become `Secure` from the HTTPS public origin; logout and revocation
+still clear them.
+
+The Firebase Admin path stays mandatory. `FIREBASE_AUTH_EMULATOR_HOST` is refused in
+production; a configured `INSTEADLY_FIREBASE_CREDENTIALS_FILE` must be readable; empty
+means ADC; Admin SDK initialization failure aborts startup. The startup log keeps the
+redacted `firebase.credentials_configured` summary and never logs the file path,
+contents, email or key. Authorized domains remain provider-console state and are not
+proven by these checks.
+
+Postgres session durability is covered by the tagged tests
+`TestFirebaseSessionSurvivesStoreReopen` and
+`TestPostgresSessionSurvivesHandlerRestart` (close/reopen the store and handler, the same
+session authenticates, logout stays revoked), plus the local process-restart recipe in
+[runbooks/session-restart-drill.md](runbooks/session-restart-drill.md). Owner readiness,
+exact owner actions and the cleanup procedure are in
+[runbooks/auth-production-readiness.md](runbooks/auth-production-readiness.md) and
+[runbooks/demo-test-account-cleanup.md](runbooks/demo-test-account-cleanup.md). Real SMS
+(Firebase billing), Apple configuration, the production Postgres DSN/backup, authorized
+domains and the test-account cleanup remain blocked owner actions; production auth was not
+enabled and no production migration/restart drill was claimed.
 
 ## HTTP contract
 

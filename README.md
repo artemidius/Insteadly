@@ -285,7 +285,7 @@ ignored.
 | Variable | Default | Values / notes |
 |---|---|---|
 | `INSTEADLY_HTTP_ADDR` | `127.0.0.1:8080` | `host:port` |
-| `INSTEADLY_HTTP_PUBLIC_URL` | — | public **https** origin Twilio reaches (tunnel URL); required when telephony is twilio in `voice-api` mode |
+| `INSTEADLY_HTTP_PUBLIC_URL` | — | public **https** origin Twilio reaches (tunnel URL); required when telephony is twilio in `voice-api` mode; production requires it for secure cookies |
 | `INSTEADLY_PUBLIC_SITE_ORIGIN` | — | canonical public site origin (absolute URL, https; loopback http allowed for local/test). Empty = fail-closed noindex + no sitemap. Separate from `HTTP_PUBLIC_URL`. |
 | `INSTEADLY_GOOGLE_SITE_VERIFICATION` | — | owner-supplied Search Console meta token; omitted when empty |
 | `INSTEADLY_BING_SITE_VERIFICATION` | — | owner-supplied Bing meta token; omitted when empty |
@@ -313,9 +313,9 @@ ignored.
 | `INSTEADLY_DEEPSEEK_API_KEY` | — | **secret**; required only when `dialogue.provider=deepseek` |
 | `INSTEADLY_DEEPSEEK_API_BASE_URL` | `https://api.deepseek.com` | absolute **https** origin (no path) |
 | `INSTEADLY_DEEPSEEK_DIALOGUE_MODEL` | `deepseek-flash` | `deepseek-flash`, `deepseek-v4-pro` |
-| `INSTEADLY_STORAGE_PROVIDER` | `local` | `local`, `postgres` |
+| `INSTEADLY_STORAGE_PROVIDER` | `local` | `local`, `postgres`; production requires `postgres` (durable sessions) |
 | `INSTEADLY_STORAGE_LOCAL_DIR` | `./data` | storage root; also hosts blobs in postgres mode |
-| `INSTEADLY_POSTGRES_DSN` | — | **secret**; full libpq/URL DSN, required when provider is `postgres` |
+| `INSTEADLY_POSTGRES_DSN` | — | **secret**; full libpq/URL DSN, required when provider is `postgres` and in production |
 | `INSTEADLY_SCHEDULER_ENABLED` | `true` | run the in-process scheduler |
 | `INSTEADLY_SCHEDULER_TICK` | `5s` | eligibility scan interval |
 | `INSTEADLY_SCHEDULER_MAX_ATTEMPTS` | `3` | total dial attempts including the first |
@@ -327,7 +327,7 @@ ignored.
 | `INSTEADLY_SCHEDULER_WINDOWS` | Mon–Fri 08:00–18:00 Europe/Vienna | JSON opening windows `[{"dow":"mon","start":"08:00","end":"18:00"},…]` |
 | `INSTEADLY_API_KEY` | — | **secret**; Bearer key for `POST /call`; empty disables auth (dev only) |
 | `INSTEADLY_API_IDEMPOTENCY_TTL` | `10m` | in-process idempotency-key lifetime |
-| `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires `auth.mode=firebase` |
+| `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires `auth.mode=firebase`, `storage.provider=postgres` and an `https://` `http.public_url` |
 | `INSTEADLY_AUTH_MODE` | `off` | `off` (C5 unauthenticated API), legacy dev/test `cookie`, or `firebase` |
 | `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode; omit `apple` while its provider configuration is incomplete |
 | `INSTEADLY_AUTH_SESSION_TTL` | `24h` | session lifetime; also the cookie `Max-Age` |
@@ -391,9 +391,11 @@ Stripe mode additionally requires `INSTEADLY_HTTP_PUBLIC_URL` (Checkout success/
 are absolute) and is the only configuration that mounts the signed webhook route. The stub
 payments provider and `auth.mode=off` remain the zero-configuration defaults. Firebase mode, its credential/
 reviewed-legal requirements and all open external gates are documented in
-[docs/identity.md](docs/identity.md); no Firebase project, provider, Apple Service ID,
-authorized domain, reCAPTCHA/phone quota, Admin credential or reviewed legal version is
-committed or claimed.
+[docs/identity.md](docs/identity.md); Stage 7B's production Postgres/HTTPS/Admin startup
+gates and blocked owner actions are in
+[docs/runbooks/auth-production-readiness.md](docs/runbooks/auth-production-readiness.md).
+No Firebase project, provider, Apple Service ID, authorized domain, reCAPTCHA/phone quota,
+Admin credential or reviewed legal version is committed or claimed.
 
 Secrets are never logged; startup logs and `/healthz` use a sanitized summary. `.env`
 is git-ignored and must never be committed. Only `INSTEADLY_*` names are read: the

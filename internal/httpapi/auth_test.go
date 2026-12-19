@@ -281,8 +281,21 @@ func TestSecureCookieWhenPublicURLIsHTTPS(t *testing.T) {
 	resp := doWithCookie(t, ts, http.MethodPost, "/api/v1/auth/register",
 		`{"email":"secure@example.test","password":"password123"}`, nil)
 	cookie := findCookie(t, resp, "insteadly_session")
-	if cookie == nil || !cookie.Secure {
-		t.Fatalf("cookie = %+v, want Secure over https", cookie)
+	if cookie == nil || !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("cookie = %+v, want Secure HttpOnly SameSite=Lax over https", cookie)
+	}
+	logout := doWithCookie(t, ts, http.MethodPost, "/api/v1/auth/logout", "", cookie)
+	if logout.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout status = %d, want 204", logout.StatusCode)
+	}
+	cleared := findCookie(t, logout, "insteadly_session")
+	if cleared == nil || cleared.MaxAge >= 0 || cleared.Value != "" ||
+		!cleared.Secure || !cleared.HttpOnly || cleared.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("logout cookie = %+v, want Secure HttpOnly SameSite=Lax cleared", cleared)
+	}
+	me := doWithCookie(t, ts, http.MethodGet, "/api/v1/auth/me", "", cookie)
+	if me.StatusCode != http.StatusUnauthorized {
+		t.Errorf("me after logout status = %d, want 401", me.StatusCode)
 	}
 }
 

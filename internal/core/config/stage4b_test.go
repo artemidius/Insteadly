@@ -63,11 +63,11 @@ func TestStage4BTranscriptAndTranslatorGates(t *testing.T) {
 	if _, err := load("", []string{"INSTEADLY_TRANSLATOR_PROVIDER=openai"}); err == nil {
 		t.Fatal("translator provider without approval was accepted")
 	}
-	if _, err := load("", append(firebaseEnv(), "INSTEADLY_ENVIRONMENT=production", "INSTEADLY_CALLS_ENABLED=true")); err == nil ||
+	if _, err := load("", append(productionFirebaseEnv(), "INSTEADLY_CALLS_ENABLED=true")); err == nil ||
 		!strings.Contains(err.Error(), "production calls require call transcript") {
 		t.Fatalf("production calls without transcript err = %v", err)
 	}
-	if _, err := load("", append(firebaseEnv(), "INSTEADLY_ENVIRONMENT=production",
+	if _, err := load("", append(productionFirebaseEnv(),
 		"INSTEADLY_CALLS_ENABLED=true", "INSTEADLY_CALL_TRANSCRIPT_ENABLED=true",
 		"INSTEADLY_CALL_TRANSCRIPT_RETENTION=24h")); err != nil {
 		t.Fatalf("production calls with transcript: %v", err)

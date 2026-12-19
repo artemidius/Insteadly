@@ -201,9 +201,13 @@ Deployment checks and constraints:
 - Verify startup logs show `auth.mode=firebase`, `environment=development` and
   `firebase.credentials_configured=true`. `/healthz` exposes only the sanitized summary.
 - Do not flip `INSTEADLY_ENVIRONMENT=production` yet: production currently refuses test-mode
-  call packs and Stage 5 notifications/support. Coordinate the label change with 6D/6F.
-  The production startup gate (legal readiness, zero legacy password users, no emulator)
-  is exercised by Go tests rather than by this deployment. The old
+  call packs and Stage 5 notifications/support. Stage 7B also requires Postgres sessions
+  (`INSTEADLY_STORAGE_PROVIDER=postgres` + a DSN) and an `https://`
+  `INSTEADLY_HTTP_PUBLIC_URL`; neither the local demo store nor this development host is
+  production composition. Coordinate the label change with 6D/6F and read
+  [auth-production-readiness.md](auth-production-readiness.md). The production startup gate
+  (legal readiness, zero legacy password users, no emulator, Postgres/HTTPS and Admin
+  credentials) is exercised by Go tests rather than by this deployment. The old
   `INSTEADLY_AUTH_TEST_PHONE_FALLBACK` setting was removed in Stage 7B PR 1; a stale value
   now fails configuration loading as an unknown variable, so remove it from the host
   environment before deploying.

@@ -186,6 +186,9 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("notifications: email requires sender address, hash key and public site origin")
 		}
 	}
+	if err := cfg.ValidateProductionGates(); err != nil {
+		return nil, err
+	}
 	log := newLogger(cfg.Log)
 	var metricsRegistry *metrics.Registry
 	if cfg.Metrics.Enabled {
@@ -892,6 +895,11 @@ func validateFirebaseStartupWithLegal(cfg config.Config, legal ports.LegalDocume
 	}
 	if cfg.Environment == "production" && strings.TrimSpace(cfg.Firebase.EmulatorHost) != "" {
 		return fmt.Errorf("firebase auth emulator is refused in production")
+	}
+	if cfg.Environment == "production" {
+		if err := validateFirebaseAdminCredentials(cfg.Firebase); err != nil {
+			return err
+		}
 	}
 	if cfg.Environment != "production" {
 		return nil

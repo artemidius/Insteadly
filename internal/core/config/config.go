@@ -551,7 +551,33 @@ func (c Config) Validate() error {
 	if err := c.validateStage5B(); err != nil {
 		return err
 	}
+	if err := c.ValidateProductionGates(); err != nil {
+		return err
+	}
 	return c.validateGiggy()
+}
+
+// ValidateProductionGates enforces the Stage 7B production session and cookie
+// prerequisites. Production sessions live in Postgres and secure cookies require an
+// https public origin. It is separate from Validate so the composition root can call
+// it when tests or embedding code build a Config without the environment loader.
+func (c Config) ValidateProductionGates() error {
+	if c.Environment != "production" {
+		return nil
+	}
+	if c.Storage.Provider != "postgres" {
+		return fmt.Errorf("config: production requires storage.provider=postgres (durable sessions)")
+	}
+	if strings.TrimSpace(c.Storage.Postgres.DSN) == "" {
+		return fmt.Errorf("config: postgres.dsn: required when storage.provider is postgres")
+	}
+	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
+		return fmt.Errorf("config: production requires http.public_url with an https origin (secure cookies)")
+	}
+	if err := validatePublicURL(c.HTTP.PublicURL); err != nil {
+		return err
+	}
+	return nil
 }
 
 // validateNotifications fails closed. Enabling requires the reviewed policy file and

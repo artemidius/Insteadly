@@ -901,6 +901,42 @@ func TestFirebaseEnvironmentAndMethods(t *testing.T) {
 	}
 }
 
+// productionFirebaseEnv is the minimal valid production environment for the Stage 7B
+// session/cookie gates. It uses synthetic values only; no database connection is made.
+func productionFirebaseEnv() []string {
+	env := append([]string{}, firebaseEnv()...)
+	env = replaceEnv(env, "INSTEADLY_ENVIRONMENT=production")
+	env = replaceEnv(env, "INSTEADLY_STORAGE_PROVIDER=postgres")
+	env = replaceEnv(env, "INSTEADLY_POSTGRES_DSN=postgres://insteadly:test@127.0.0.1:5432/insteadly?sslmode=disable")
+	env = replaceEnv(env, "INSTEADLY_HTTP_PUBLIC_URL=https://insteadly.example.test")
+	return env
+}
+
+func TestProductionRequiresPostgresSessionsAndHTTPSOrigin(t *testing.T) {
+	if _, err := load("", productionFirebaseEnv()); err != nil {
+		t.Fatalf("valid production gate config: %v", err)
+	}
+	_, err := load("", replaceEnv(productionFirebaseEnv(), "INSTEADLY_STORAGE_PROVIDER=local"))
+	if err == nil || !strings.Contains(err.Error(), "production requires storage.provider=postgres") {
+		t.Fatalf("production local storage err = %v", err)
+	}
+	t.Logf("production local-storage startup refused: %v", err)
+
+	_, err = load("", removeEnv(productionFirebaseEnv(), "INSTEADLY_POSTGRES_DSN"))
+	if err == nil || !strings.Contains(err.Error(), "postgres.dsn") {
+		t.Fatalf("production missing DSN err = %v", err)
+	}
+	_, err = load("", removeEnv(productionFirebaseEnv(), "INSTEADLY_HTTP_PUBLIC_URL"))
+	if err == nil || !strings.Contains(err.Error(), "production requires http.public_url") {
+		t.Fatalf("production missing HTTPS origin err = %v", err)
+	}
+	t.Logf("production missing HTTPS startup refused: %v", err)
+	if _, err := load("", replaceEnv(productionFirebaseEnv(), "INSTEADLY_HTTP_PUBLIC_URL=http://insteadly.example.test")); err == nil ||
+		!strings.Contains(err.Error(), "https origin") {
+		t.Fatalf("production non-HTTPS origin err = %v", err)
+	}
+}
+
 func TestProductionRequiresFirebaseAndRejectsEmulator(t *testing.T) {
 	for _, mode := range []string{"off", "cookie"} {
 		_, err := load("", []string{"INSTEADLY_ENVIRONMENT=production", "INSTEADLY_AUTH_MODE=" + mode})
