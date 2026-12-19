@@ -26,10 +26,13 @@
   stays absent). **Stage 5B retention/export/delete/operations merged as
   [PR #35](https://github.com/artemidius/Insteadly/pull/35) (`f7a248c`)** (migration
   `0011_retention_deletion.sql`; applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays
-  absent); 5C SEO/LLM + pilot is in review/open as
-  [PR #36](https://github.com/artemidius/Insteadly/pull/36) on `feat/mvp-phase5c` (no migration).
-  Real-phone, G3a/b/c, legal/provider,
-  live-translation and consumer/tax/credit-term/retention/support gates remain open.
+  absent). **Stage 5C SEO/LLM launch measurement + pilot readiness merged as
+  [PR #36](https://github.com/artemidius/Insteadly/pull/36) (`bee5612`)** (no migration).
+  **All MVP implementation increments (Stages 1–5) are merged; Stage 5 is code complete.**
+  No pilot or production launch is claimed: real-phone, G3a/b/c, legal/provider/policy,
+  live email, staff credentials, live payment/tax/dispute, production
+  deployment/backup/monitoring, Search Console/Bing/GA4/content review and pilot
+  sign-offs remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -135,36 +138,28 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 4 Stage 5C — SEO/LLM launch measurement and pilot
-  readiness on `feat/mvp-phase5c` is **in review/open** as
-  [PR #36](https://github.com/artemidius/Insteadly/pull/36) (no migration). Stage 5A/5B
-  merged; Stage 4 complete. It adds private-noindex/reviewed-locale boundary tests,
-  owner SEO/LLM measurement + prompt-baseline templates, the read-only
-  `insteadly-preflight` command, the isolated deterministic local pilot smoke and the
-  pilot sign-off checklist. Stage 5C does not change product behavior or indexability
-  and closes no live gate. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage
-  4B capture/translator default off; the real translator requires explicit health-data
+- **Current chunk:** none. **All MVP implementation stages are merged and Stage 5 is code
+  complete.** Remaining work is owner-gate exercise and sign-off, not additional MVP code:
+  live/legal/provider/payment/phone/email/staff/retention/backup/monitoring/Search Console
+  and pilot gates. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
+  capture/translator default off; the real translator requires explicit health-data
   approval. Notifications/email/support and retention/export/deletion/metrics/rate limits
   default off; notifications/support and retention/deletion are refused in production.
-- **First action of the next session:** review 5C against its PR evidence, keep Stage 5
-  live/legal/provider/payment/phone/retention/backup/support gates open, and run the
-  owner sign-off checklist only after the live gates are exercised. Do not claim a pilot
-  or production launch from 5C tests or preflight.
+- **First action of the next session:** run the pilot checklist only after the live gates
+  are exercised and signed off by the named owners; do not claim a pilot or production
+  launch from code/tests/preflight. Use `docs/runbooks/pilot-readiness.md` and
+  `docs/runbooks/pilot-smoke.md`; keep all open gates explicit.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
   owned Twilio caller ID (the `.env` `TWILIO_PHONE_NUMBER` is stale), and (for M1) a
-  controlled IVR/hold destination. C6
-  deployment blockers (not code-complete blockers): no real Stripe charge/test-mode run
-  (the stub provider and a fake httptest Stripe server are the C6 evidence); local-storage
-  sessions are in memory; Q5 (deployment target) is still open. C7 is deliberately
-  account-free: no live Telnyx call, no real OpenAI request, no Telnyx/OpenAI key was read
-  or configured — the evidence is the in-repo fake-server suites. The C7 hardening still
-  deferred: CSRF tokens, password reset, email verification, rate limiting, a durable
-  notification outbox/retry + webhook signing, a Postgres/S3 blob store, and River. C5
-  blockers carry over: no real-phone evidence was produced or re-run (the historical
-  real-Mistral no-phone gates passed before retirement), the scheduler is still
-  single-process, and multi-instance runner draining is untested.
+  controlled IVR/hold destination. All MVP implementation stages are code complete; the
+  current open gates are listed in the status above. Historical C5/C6/C7 constraints were
+  superseded by later stages: the Stage 3B call-pack test-mode purchase and full refund
+  are verified (dispute unrun); the legacy C6 Order path still uses stub/fake Stripe; the
+  Stage 5 notification outbox/retry, rate limits, metrics, retention/deletion, support/
+  audit and export are implemented. Local-storage sessions are in memory; production
+  distributed limits/deployment and the multi-instance runner draining remain open.
   Operational: `golangci-lint` absent locally (optional; CI installs v2.15.0; the /tmp
   v2.15.0 binary was run with 0 issues); `/usr/bin/make` broken by the Xcode 16.2/macOS 26
   issue — use `/Library/Developer/CommandLineTools/usr/bin/make`. Build/test commands may
@@ -201,9 +196,10 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 5C SEO/LLM launch measurement + pilot readiness in review/open ([PR #36](https://github.com/artemidius/Insteadly/pull/36), Europe/Vienna)
+### 2026-12-19 — MVP Stage 5C merged; Stage 5 code complete ([PR #36](https://github.com/artemidius/Insteadly/pull/36), Europe/Vienna)
 
-- Implemented 5C only on `feat/mvp-phase5c` from merged 5B (`f7a248c`), with **no
+- Merged [PR #36](https://github.com/artemidius/Insteadly/pull/36) (`bee5612`) after
+  independent approval and green CI. Implemented 5C only on `feat/mvp-phase5c` from merged 5B (`f7a248c`), with **no
   migration** (version 3 still absent), no product/payment/call/credit/transcript/
   notification/support/retention behavior change and no indexability or public-content
   change. Only the reviewed English Stage 1 pages remain indexable.
