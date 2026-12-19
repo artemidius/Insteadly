@@ -178,9 +178,10 @@ only; never run a command that prints the environment values.
 **Deployment note (2026-12-19):** the earlier 6B–6E binaries do not know the
 `INSTEADLY_RESEND_API_KEY` variable and the strict env loader rejects unknown variables, so
 that line is temporarily commented out in `/etc/insteadly/secrets.env` (the value is
-preserved in the comment). Uncomment it when installing the 6F binary, before restarting
-the service. The Resend inbox `contact@insteadly.org` exists for the product contact
-email and the product sender. The host base env is kept `root:insteadly 0640` (not 0644);
+preserved in the comment). The §7.3 secret step below uncomments it for the 6F install,
+before the §7.4 restart. The Resend inbox `contact@insteadly.org` exists for the product
+contact email and the product sender. The host base env is kept `root:insteadly 0640` (not
+0644);
 only the service reads it via systemd. The Phase 6 live demo also uses a separate local
 demo store at `/var/lib/insteadly/phase6-demo` (6C sets
 `INSTEADLY_STORAGE_LOCAL_DIR`); `/var/lib/insteadly/data` is left untouched. Document this
@@ -313,13 +314,17 @@ install -o root -g insteadly -m 0640 /tmp/notifications-policy.provisional.json 
 EOF
 ```
 
-Verify the key is already staged and generate the hash key only if absent, printing only
+The pre-6F binary requires `INSTEADLY_RESEND_API_KEY` to stay commented out. Activate the
+staged key now, after the old binary is backed up and before the §7.4 install/restart,
+then verify presence and generate the hash key only if absent, printing only
 presence/status:
 
 ```bash
 ssh root@insteadly.org 'bash -s' <<'EOF'
 set -euo pipefail
 f=/etc/insteadly/secrets.env
+# Uncomment the staged value (no restart happens until §7.4, after the 6F install).
+sed -i -E 's/^#[[:space:]]*(INSTEADLY_RESEND_API_KEY=)/\1/' "$f"
 grep -Eq '^INSTEADLY_RESEND_API_KEY=.+' "$f"
 if ! grep -Eq '^INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=.+' "$f"; then
   umask 077
@@ -445,9 +450,11 @@ launch.
 
 Stop the service, restore the backed-up binary **and the backed-up base env** (the old
 binary rejects the new `resend` enum if the new env is left in place), then start it and
-check `/healthz`. The policy file may remain. Never restore an old secrets copy; the
-staged Resend key and generated hash key can stay. Log the rollback reason and current
-config state in the deployment record.
+check `/healthz`. The policy file may remain. Never restore an old secrets copy. Before
+starting an older (pre-6F) binary, re-comment the `INSTEADLY_RESEND_API_KEY` line while
+preserving its value: the old strict env loader rejects the unknown variable. The
+generated hash key can stay. Log the rollback reason and current config state in the
+deployment record.
 
 ## 8. Likely files
 

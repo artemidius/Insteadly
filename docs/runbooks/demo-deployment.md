@@ -389,11 +389,14 @@ values). The two notification secrets are:
 - `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` — generate once on the host if absent, without
   printing it; otherwise reuse the existing value so old suppression hashes stay valid.
 
-Presence-only check (do not echo values):
+Presence-only check (do not echo values; the staged key may be deliberately commented
+out while a pre-6F binary is running):
 
 ```bash
-ssh root@insteadly.org 'grep -Eq "^INSTEADLY_RESEND_API_KEY=.+" /etc/insteadly/secrets.env &&
-  echo "resend key: present" || echo "resend key: absent"'
+ssh root@insteadly.org 'f=/etc/insteadly/secrets.env
+if grep -Eq "^INSTEADLY_RESEND_API_KEY=.+" "$f"; then echo "resend key: active";
+elif grep -Eq "^#[[:space:]]*INSTEADLY_RESEND_API_KEY=.+" "$f"; then echo "resend key: staged-commented";
+else echo "resend key: absent"; fi'
 ```
 
 The Phase 6 live demo uses its own local store at `/var/lib/insteadly/phase6-demo` (set
@@ -407,8 +410,10 @@ env loader rejects it. Back up the binary and the base env (never copy `secrets.
 second location), install the webembed artifact, restart and check `/healthz` and the
 read-only `insteadly-preflight` report. Rollback must restore **both** the backed-up binary
 and the backed-up base env: the old binary rejects the new `resend` enum while the new env
-is in place, and never restore an old secrets copy. The staged Resend key and generated
-hash key may stay. After rollback, confirm `/healthz` and record the reason/config state.
+is in place, and never restore an old secrets copy. Before starting an older (pre-6F)
+binary, re-comment the `INSTEADLY_RESEND_API_KEY` line while preserving its value; the
+old strict env loader rejects the unknown variable. The generated hash key may stay. After
+rollback, confirm `/healthz` and record the reason/config state.
 
 The live host remains `environment=development`. `resend` is a development sender only:
 notifications/email are still refused in production, no live bounce/complaint webhook is

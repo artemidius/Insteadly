@@ -43,10 +43,12 @@ other part of this plan conflicts with this section, this section wins for this 
   documents to unlock auth/consent, and keep the content cleanly replaceable/versioned. Real
   legal identity and reviewed documents will be provided later. Do not describe the
   placeholder as final compliance.
-- **Email:** use the configured **Resend MCP/account** with sender
-  **insteadly@job-adapter.com**. The `job-adapter.com` domain is verified in Resend with
-  sending enabled. Email production/legal setup is later; implement and test the integration
-  now where possible.
+- **Email:** use the configured **Resend account** with product sender
+  **Insteadly <contact@insteadly.org>** and public contact **contact@insteadly.org**
+  (owner update, 2026-12-19: the `insteadly.org` domain is verified in Resend with sending
+  and receiving enabled and the `contact@insteadly.org` inbox exists; the earlier kickoff
+  sender is superseded). Email production/legal setup is later; implement and test the
+  integration now where possible.
 - **Mock data is allowed.** Use realistic mock directory, practices, call cards, calls,
   transcripts/outcomes and appointments so the whole product can be clicked through and
   reviewed. Keep mock fixtures clearly separate from real data; never place real calls to
@@ -206,7 +208,7 @@ real launch-kit items below are for the following pass.
 | Directory | Licensed/approved source for real practice/doctor data for the initial market; at least one useful specialty and verified phones/hours; provenance; approval to call those practices | **This pass: mock data allowed**; real source later |
 | Telephony | Twilio or Telnyx live account, local caller ID, verified production webhook/WSS path, SMS/verify settings if relevant; provider DPA/health-data position | **This pass: mock/test calls**; real provider later |
 | AI/speech | Valid Giggy/DeepSeek/OpenAI credentials; health-data/DPA approval; translator provider and approval; intake-assistant approval | **This pass: mock/test data allowed**; real provider/approvals later |
-| Email | Transactional email provider, sending domain, SPF/DKIM/DMARC, credentials; notification policy/consents | **This pass: Resend MCP + sender `insteadly@job-adapter.com`; domain verified** |
+| Email | Transactional email provider, sending domain, SPF/DKIM/DMARC, credentials; notification policy/consents | **This pass: Resend with product sender `Insteadly <contact@insteadly.org>` and public contact `contact@insteadly.org`; `insteadly.org` domain verified** |
 | Launch locale | Confirm launch locale set. At minimum English; if the initial market's language is required, provide reviewed translations/legal review. The full 21-locale program must not be silently launched. | Owner decision |
 | Live verification | A controlled test phone destination and, for the booking path, a consenting test practice/partner; owner approval for one live payment and one live call; use no real patient data | **This pass: test/mock; live verification later** |
 | Search/analytics | Search Console/Bing verification tokens, GA4 property (if used), consent/privacy review | Owner accounts |

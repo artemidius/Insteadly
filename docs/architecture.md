@@ -769,8 +769,9 @@ derives events only by sweeping committed call-request and credit-ledger state; 
 credit finalization code is unchanged. The source adapters expose read-only facts; the
 store adapters own event/channel atomic inserts, preferences, in-app reads, outbox
 claim/lease state, keyed suppressions and source watermarks (`migrations/0009`). Email
-senders are `internal/adapters/email/log` (no network) and a test-only `fake`. No real
-provider adapter exists.
+senders are `internal/adapters/email/log` (no network), the Stage 6F development
+`internal/adapters/email/resend` adapter, and a test-only `fake`; production notifications
+and any email sender remain refused.
 
 `internal/core/support` owns staff authorization, grant rules (different actor, scope,
 TTL ceiling), least-privilege projections and the audit-before-return rule over
@@ -780,9 +781,10 @@ append-only JSONL file. The operator CLIs construct the core services directly w
 same storage adapters; no support write surface is mounted in `internal/httpapi`.
 
 Composition (`app.New`) only builds the notification service when
-`notifications.enabled` plus a valid owner-reviewed policy are present, and only builds
-support when `support.enabled` is true with Firebase auth mode. Both and any email sender
-are refused in production in this increment. `App.Start` starts the notification loop
+`notifications.enabled` plus a valid policy are present (the only committed one is the
+provisional/unreviewed Stage 6F development fixture), and only builds support when
+`support.enabled` is true with Firebase auth mode. Notifications/support and any email
+sender are refused in production. `App.Start` starts the notification loop
 (idempotent sweeps + email worker) and `App.Close` stops it. The legacy
 `internal/core/notify` worker, SMS/patient-phone fallback and Order semantics are
 untouched. After 5A the applied set was `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent.
@@ -813,3 +815,25 @@ remain open. See [runbooks/pilot-readiness.md](runbooks/pilot-readiness.md),
 [runbooks/pilot-smoke.md](runbooks/pilot-smoke.md),
 [runbooks/seo-measurement.md](runbooks/seo-measurement.md) and
 [seo/prompt-baseline.md](seo/prompt-baseline.md).
+
+## Stage 6F development transactional email
+
+Stage 6F adds `internal/adapters/email/resend`, implementing the existing
+`ports.EmailSender` without a new port or retry loop. `notifications.email_provider=resend`
+requires the registered secret `INSTEADLY_RESEND_API_KEY` plus the existing sender, hash
+key and public origin. The adapter posts the fixed server template to Resend, forwards the
+stable outbox ID as `Idempotency-Key`, disables redirects, bounds request/response bodies,
+maps provider failures to the safe `ports.EmailDeliveryError` classes and never logs or
+returns the key, recipient, subject, body or provider response body. Config summary and
+preflight report provider and key-presence status only, never the secret value; a missing
+key fails configuration with a key-free error.
+
+The only committed notification policy is
+`deploy/phase6f/notifications-policy.provisional.json`
+(`PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed`), a development-only, not
+owner/counsel-reviewed fixture (in-app default on, email default off). The product sender
+is `Insteadly <contact@insteadly.org>` and the public contact is
+`contact@insteadly.org`. Notifications/email remain refused in production, no live
+bounce/complaint webhook is added, and the live host remains `environment=development`.
+The existing preference/outbox/suppression machinery is reused; the notification page
+reports `email_available=true` when a sender is wired.
