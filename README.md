@@ -47,16 +47,31 @@ consumer/tax/credit-term and retention/support gates remain open. Transcript cap
 translator are off by default; no retention deletion/export job, notifications, support
 console or live provider call was added in 4B.
 
-**MVP Stage 5A (notifications and audited support) is in review/open as
-[PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a`.** It adds migrations `0009_notifications.sql` and
+**MVP Stage 5A (notifications and audited support) merged as
+[PR #34](https://github.com/artemidius/Insteadly/pull/34) (`c257b03`).** It adds migrations `0009_notifications.sql` and
 `0010_support_audit.sql` (applied set `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent),
 durable notification events/outbox/in-app/preferences, exact call-outcome and credit-expiry
 sweeps, a log/test-fake-only email worker, the notification centre/preferences and
 appointments views, the staff allowlist + just-in-time grant + append-only audit support
 read path, and the `insteadly-support`/`insteadly-notify` operator CLIs. Notifications,
 email and support default off and are refused in production; no live email/Firebase staff
-account/provider is used. Retention/export/delete/operations (5B) and SEO/pilot (5C) are
-not implemented. See [docs/notifications.md](docs/notifications.md) and
+account/provider is used. Retention/export/delete/operations (5B) are in review/open; the
+SEO/pilot (5C) increment is not implemented. See [docs/notifications.md](docs/notifications.md)
+and [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
+
+**MVP Stage 5B (retention/export/delete + operations) is in review/open as
+[PR #35](https://github.com/artemidius/Insteadly/pull/35) on `feat/mvp-phase5b`.** It adds migration `0011_retention_deletion.sql` (applied set
+`{1,2,4,5,6,7,8,9,10,11}`; version 3 stays absent): fail-closed owner/counsel retention
+policy and legal holds, bounded leased retention/account-deletion jobs with content-free
+proof, the Stage 2 deletion extension (provider-first unchanged, active calls cancelled/
+waited, financial rows retained with request references detached), the synchronous owner
+export (fresh reauth + explicit confirm, allowlisted versioned JSON attachment, no stored
+copy), audited reversible call/checkout restrictions, default-off in-process HTTP rate
+limits, an optional loopback metrics listener, backup/restore scripts with a local
+restore drill (`make test-backup-restore`) and operations runbooks. Retention/export/
+deletion/metrics/rate limits default off; production retention/deletion remain refused.
+No 5C/SEO/pilot work, live provider/backup/monitoring/payment call or production claim.
+See [docs/runbooks/README.md](docs/runbooks/README.md) and
 [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
 C4's conversation engine is proven credential-free against loopback fake Giggy speech and
@@ -297,6 +312,15 @@ ignored.
 | `INSTEADLY_CREDIT_EXPIRY_INTERVAL` | `0` | `0` = off; positive wires the existing periodic `ExpireDueAll` before notification derivation |
 | `INSTEADLY_SUPPORT_ENABLED` | `false` | Stage 5A audited support read path; requires Firebase auth mode; refused in production |
 | `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling enforced always (positive, at most 24h; CLI included); not a legal period |
+| `INSTEADLY_RETENTION_ENABLED` | `false` | Stage 5B retention/account-deletion workers; requires a reviewed policy file; refused in production |
+| `INSTEADLY_RETENTION_POLICY_FILE` | — | owner/counsel retention+export policy JSON path; required when retention is enabled; no policy/period is committed |
+| `INSTEADLY_RETENTION_TICK` | `30s` | scheduled retention tick |
+| `INSTEADLY_RETENTION_BATCH` | `100` | bounded retention batch size (1..1000) |
+| `INSTEADLY_ACCOUNT_DELETION_TICK` | `30s` | account-deletion data worker tick |
+| `INSTEADLY_METRICS_ENABLED` | `false` | separate loopback-only Prometheus-text listener; no alert provider is shipped |
+| `INSTEADLY_METRICS_ADDR` | `127.0.0.1:9090` | loopback-only metrics listener address |
+| `INSTEADLY_RATE_LIMITS_ENABLED` | `false` | in-process HTTP rate limits (not a security boundary; existing durable caps remain) |
+| `INSTEADLY_RATE_LIMITS_JSON` | — | per-class rate-limit overrides; unknown classes fail startup |
 
 Stage 4B uses the `INSTEADLY_CALL_TRANSCRIPT_*` prefix for its new gate so enabling the
 call-request transcript cannot silently activate the legacy C7 post-call recording

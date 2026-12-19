@@ -128,3 +128,47 @@ func TestSupportCLIRequiresActorAndReason(t *testing.T) {
 		t.Fatal("missing actor/reason was accepted")
 	}
 }
+
+func TestSupportCLIRestrictionsAndAudit(t *testing.T) {
+	store, _, admin, agent := setupSupportCLI(t)
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"operator", "add", "-user", string(admin), "-role", "privacy_admin",
+		"-actor", string(admin), "-reason", "synthetic bootstrap", "-bootstrap"}, &out, &errBuf); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	// Non-admin and free-text reason codes are refused.
+	if err := run([]string{"restrict", "-user", string(agent), "-scope", "calls", "-reason-code", "abuse",
+		"-ticket", "ticket-1", "-actor", "not-an-operator", "-reason", "synthetic"}, &out, &errBuf); err == nil {
+		t.Fatal("non-operator restriction succeeded")
+	}
+	if err := run([]string{"restrict", "-user", string(agent), "-scope", "calls", "-reason-code", "free text",
+		"-ticket", "ticket-1", "-actor", string(admin), "-reason", "synthetic"}, &out, &errBuf); err == nil {
+		t.Fatal("unsafe reason code accepted")
+	}
+	out.Reset()
+	if err := run([]string{"restrict", "-user", string(agent), "-scope", "calls", "-reason-code", "abuse",
+		"-ticket", "ticket-1", "-actor", string(admin), "-reason", "synthetic containment"}, &out, &errBuf); err != nil {
+		t.Fatalf("restrict: %v", err)
+	}
+	if !strings.Contains(out.String(), "scope=calls") || strings.Contains(out.String(), "synthetic containment") {
+		t.Fatalf("restrict output = %q", out.String())
+	}
+	restriction, ok, err := store.FindActiveAccountRestriction(context.Background(), agent, "calls", time.Now().UTC())
+	if err != nil || !ok || restriction.ReasonCode != "abuse" {
+		t.Fatalf("restriction = %+v, %v, %v", restriction, ok, err)
+	}
+	out.Reset()
+	if err := run([]string{"release", "-user", string(agent), "-scope", "calls", "-actor", string(admin), "-reason", "resolved"}, &out, &errBuf); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if _, ok, _ := store.FindActiveAccountRestriction(context.Background(), agent, "calls", time.Now().UTC()); ok {
+		t.Fatal("restriction still active after release")
+	}
+	out.Reset()
+	if err := run([]string{"audit", "list", "-actor", string(admin), "-limit", "50"}, &out, &errBuf); err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	if !strings.Contains(out.String(), "action=account.restrict") || strings.Contains(out.String(), "synthetic containment") {
+		t.Fatalf("audit list output = %q", out.String())
+	}
+}

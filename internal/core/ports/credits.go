@@ -35,6 +35,8 @@ type CreditStore interface {
 	GetPurchaseByPaymentIntentID(ctx context.Context, paymentIntentID string) (domain.Purchase, error)
 	ListPurchases(ctx context.Context, userID domain.UserID) ([]domain.Purchase, error)
 	ListAllPurchases(ctx context.Context) ([]domain.Purchase, error)
+	ListAllLots(ctx context.Context) ([]domain.CreditLot, error)
+	ListAllLedger(ctx context.Context) ([]domain.CreditLedgerEntry, error)
 	GetReservation(ctx context.Context, userID domain.UserID, id domain.CreditReservationID) (domain.CreditReservation, error)
 	GetStripeEvent(ctx context.Context, eventID string) (domain.ProcessedStripeEvent, bool, error)
 	ListUserIDsWithDueLots(ctx context.Context, now time.Time) ([]domain.UserID, error)

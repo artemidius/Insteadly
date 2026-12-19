@@ -124,6 +124,12 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       account_reauth_provider: 'Confirm with Google',
       account_reauth_apple: 'Confirm with Apple',
       account_delete_reauth: 'Confirm your identity before deleting the account.',
+      account_export_title: 'Download my data',
+      account_export_body:
+        'Download a copy of your account data as a JSON file. Some financial records may be retained where the reviewed policy requires it.',
+      account_export_confirm: 'I understand the download contains my personal data.',
+      account_export_button: 'Download my data',
+      account_export_reauth: 'Confirm your identity before downloading your data.',
       account_loading: 'Loading account…',
       account_not_firebase: 'The account area is only available for Firebase sessions.',
       locale_english: 'English',

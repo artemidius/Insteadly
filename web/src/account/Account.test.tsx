@@ -230,7 +230,47 @@ describe('Account', () => {
     expect(deletionAttempts).toBe(2)
   })
 
-  it('verifies phone only after a server-confirmed sync and fires phone_verified once', async () => {
+  it('downloads a confirmed reauthenticated export without storing it', async () => {
+    const createObjectURL = vi.fn(() => 'blob:export')
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const fetchMock = renderAccount(user({ phone_verified: true, phone_number: '+99900000000' }), (url, init) => {
+      if (url.endsWith('/api/v1/account/exports') && init?.method === 'POST') {
+        return new Response('{"format_version":"1"}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+    })
+    await screen.findByRole('heading', { name: 'Download my data' })
+    const exportButton = screen.getByRole('button', { name: 'Download my data' })
+    expect(exportButton).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /I understand the download contains my personal data/ }))
+    expect(exportButton).toBeEnabled()
+    fireEvent.click(exportButton)
+    expect(await screen.findByRole('heading', { name: 'Confirm your identity' })).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/v1/account/exports'))).toBe(false)
+
+    mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm identity' }))
+
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalled())
+    const exportCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/v1/account/exports'))
+    expect(JSON.parse(String((exportCall?.[1] as RequestInit).body))).toEqual({
+      confirm: true,
+      id_token: 'fresh-id-token',
+    })
+    expect(click).toHaveBeenCalled()
+    expect(revokeObjectURL).toHaveBeenCalled()
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+    expect(window.location.href).not.toContain('fresh-id-token')
+    expect(mocks.trackConsentEvent).not.toHaveBeenCalled()
+    click.mockRestore()
+  })
+
+  it('asks for reauthentication after a 401 reauth_required and retries deletion', async () => {
     let syncCalls = 0
     const unverified = user({ phone_verified: false })
     const verified = user({ phone_number: '+99900000000', phone_verified: true })

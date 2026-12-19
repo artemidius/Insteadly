@@ -273,8 +273,8 @@ func TestMigrateIdempotent(t *testing.T) {
 	// 0001_orders, 0002_users, Stage 2's 0004_firebase_identity, Stage 3A's
 	// 0005_directory_call_cards and Stage 3B's 0006_purchases_credits (version 3 is
 	// reserved and absent). Assert the exact applied set, not a count.
-	if !reflect.DeepEqual(migrations, []int{1, 2, 4, 5, 6, 7, 8, 9, 10}) {
-		t.Errorf("schema_migrations = %v, want [1 2 4 5 6 7 8 9 10]", migrations)
+	if !reflect.DeepEqual(migrations, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11}) {
+		t.Errorf("schema_migrations = %v, want [1 2 4 5 6 7 8 9 10 11]", migrations)
 	}
 }
 

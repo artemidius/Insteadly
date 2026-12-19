@@ -162,6 +162,30 @@ export const api = {
     })
   },
 
+  // Synchronous owner data export. The response body is returned as a blob and never
+  // stored by the app (no localStorage/analytics).
+  async exportAccountData(idToken: string): Promise<Blob> {
+    const response = await fetch('/api/v1/account/exports', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true, id_token: idToken }),
+    })
+    if (!response.ok) {
+      let code = 'http_error'
+      let message = `request failed with status ${response.status}`
+      try {
+        const body = (await response.json()) as Partial<ApiErrorBody>
+        code = body?.error?.code ?? code
+        message = body?.error?.message ?? message
+      } catch {
+        // keep the safe fallback message
+      }
+      throw new ApiError(response.status, code, message)
+    }
+    return response.blob()
+  },
+
   listOrders(): Promise<Order[]> {
     return request<Order[]>('/api/v1/orders')
   },

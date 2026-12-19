@@ -309,6 +309,39 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 
 // AppendOperatorAudit appends exactly one JSON line to an append-only file. The local
 // store exposes no update/delete operation for audit rows.
+// ListOperatorAuditForUser returns append-only audit rows whose subject is owned by
+// the user. Used by the owner data export; no content is added or removed here.
+func (s *Store) ListOperatorAuditForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.OperatorAuditEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	events, _, err := s.ListOperatorAudit(ctx, 100000, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.OperatorAuditEvent, 0)
+	for _, event := range events {
+		if event.SubjectType == "" || event.SubjectID == "" {
+			continue
+		}
+		owner, err := s.ResolveSupportSubjectOwner(ctx, event.SubjectType, event.SubjectID)
+		if err != nil {
+			continue
+		}
+		if owner != userID {
+			continue
+		}
+		out = append(out, event)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/validity"
 )
@@ -817,5 +819,54 @@ func TestStage4AReserveEligibilityCallLinkOutstandingAndMaxSpend(t *testing.T) {
 	reserved, consumed, err := f.svc.RequestCreditUsage(ctx, f.user, req)
 	if err != nil || reserved != 0 || consumed != 1 {
 		t.Fatalf("usage after consume = %d/%d err=%v", reserved, consumed, err)
+	}
+}
+
+func TestMetricsEmitPaymentEventsAndNeedsReviewGauge(t *testing.T) {
+	ctx := context.Background()
+	// Granted event.
+	f := newFixture(t, "at-vienna")
+	registry := metrics.NewRegistry()
+	f.svc.Metrics = registry
+	purchase := f.checkout(t, "metrics-grant")
+	if err := f.svc.ApplyPaymentEvent(ctx, paidEvent(purchase)); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		`insteadly_payment_events_total{type="checkout.session.completed",result="granted"} 1`,
+		"insteadly_purchases_needs_review 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
+	}
+	// Needs-review event sets the gauge and carries fixed labels only.
+	f2 := newFixture(t, "at-vienna")
+	registry2 := metrics.NewRegistry()
+	f2.svc.Metrics = registry2
+	p2 := f2.checkout(t, "metrics-review")
+	ev := paidEvent(p2)
+	ev.Currency = "USD"
+	if err := f2.svc.ApplyPaymentEvent(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	registry2.Render(&buf)
+	out = buf.String()
+	for _, want := range []string{
+		`insteadly_payment_events_total{type="checkout.session.completed",result="needs_review"} 1`,
+		"insteadly_purchases_needs_review 1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"metrics-grant", "metrics-review", "USD", "pi_test_"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("metrics leaked %q: %s", forbidden, out)
+		}
 	}
 }

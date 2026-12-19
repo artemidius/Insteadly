@@ -785,6 +785,16 @@ support when `support.enabled` is true with Firebase auth mode. Both and any ema
 are refused in production in this increment. `App.Start` starts the notification loop
 (idempotent sweeps + email worker) and `App.Close` stops it. The legacy
 `internal/core/notify` worker, SMS/patient-phone fallback and Order semantics are
-untouched. Migrations are additive and the applied set is
-`{1,2,4,5,6,7,8,9,10}`; version 3 stays absent. No retention/deletion/export/operations/
-SEO work (5B/5C) is included.
+untouched. After 5A the applied set was `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent.
+
+Stage 5B adds `internal/core/dataprivacy` and migration `0011_retention_deletion.sql`
+(applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 absent). `app.New` builds the privacy
+service only when a valid owner/counsel policy file is configured (export then exists);
+retention and account-deletion workers additionally require `retention.enabled` and are
+refused in production. `App.Start` runs the leased retention/deletion loops and the
+optional loopback metrics listener; `App.Close` stops them. The Stage 2 provider-first
+deletion boundary is unchanged and the data worker never calls the provider. Financial
+rows stay with `request_id` detached; support audit/proof are content-free. HTTP rate
+limits are default-off in-process middleware, and audited restrictions are enforced by the
+existing call scheduler/checkout service without weakening existing caps. Backup/restore
+scripts and runbooks are local/test-only; no 5C/SEO/pilot work is included.

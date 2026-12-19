@@ -103,3 +103,24 @@ func TestCLIRequiresAuditFlags(t *testing.T) {
 	}
 	_ = filepath.Join
 }
+
+func TestCLIReportIsReadOnlyAndPIIFree(t *testing.T) {
+	cliEnv(t)
+	user := "22222222222222222222222222222222"
+	expiry := time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)
+	runCLI(t, "grant",
+		"-user", user, "-credits", "4", "-market", "at-vienna", "-timezone", "Europe/Vienna",
+		"-expires-at", expiry, "-actor", "synthetic-operator", "-reason", "synthetic reason",
+		"-idempotency-key", "report-grant-1")
+	out := runCLI(t, "report", "-horizon", "24h")
+	for _, want := range []string{"lots_total=1", "lots_approaching_expiry=1", "ledger_grant_count=1 credits=4", "reconciliation_mismatches=0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report missing %q: %s", want, out)
+		}
+	}
+	for _, secret := range []string{user, "synthetic-operator", "synthetic reason"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("report leaked %q: %s", secret, out)
+		}
+	}
+}

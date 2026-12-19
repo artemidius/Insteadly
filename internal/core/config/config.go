@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/artemidius/insteadly/internal/core/ratelimit"
 )
 
 // Config is the complete, validated configuration of the binary.
@@ -46,6 +48,9 @@ type Config struct {
 	Translator      Translator
 	Notifications   Notifications
 	Support         Support
+	Retention       Retention
+	Metrics         Metrics
+	RateLimits      RateLimits
 	Log             Log
 }
 
@@ -336,6 +341,31 @@ type Support struct {
 	MaxGrantTTL time.Duration
 }
 
+// Retention configures the Stage 5B fail-closed retention/account-deletion workers.
+// Enabled defaults false and requires an owner/counsel policy file; no period is built
+// in. Production stays refused while the deployment/legal gates remain open.
+type Retention struct {
+	Enabled             bool
+	PolicyFile          string
+	Tick                time.Duration
+	Batch               int
+	AccountDeletionTick time.Duration
+}
+
+// Metrics configures the separate loopback-only metrics listener. It defaults off and
+// accepts loopback addresses only.
+type Metrics struct {
+	Enabled bool
+	Addr    string
+}
+
+// RateLimits configures the in-process HTTP rate-limit middleware. It defaults off so
+// existing behavior/tests are unchanged. JSON holds per-class overrides.
+type RateLimits struct {
+	Enabled bool
+	JSON    string
+}
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -487,6 +517,9 @@ func (c Config) Validate() error {
 	if err := c.validateSupport(); err != nil {
 		return err
 	}
+	if err := c.validateStage5B(); err != nil {
+		return err
+	}
 	return c.validateGiggy()
 }
 
@@ -540,6 +573,62 @@ func (c Config) validateSupport() error {
 	}
 	if c.Support.Enabled && c.Auth.Mode != "firebase" {
 		return fmt.Errorf("config: support.enabled requires auth.mode=firebase")
+	}
+	return nil
+}
+
+// validateStage5B fails closed. Retention/deletion require the reviewed policy file
+// and explicit enablement; metrics is loopback-only; rate-limit overrides must name
+// known classes. Production retention/deletion remain refused while the deployment,
+// legal and production-operations gates are open.
+func (c Config) validateStage5B() error {
+	if c.Environment == "production" && c.Retention.Enabled {
+		return fmt.Errorf("config: retention/account-deletion workers are refused in production (owner deployment/legal gates remain open)")
+	}
+	if c.Retention.Enabled {
+		if strings.TrimSpace(c.Retention.PolicyFile) == "" {
+			return fmt.Errorf("config: retention.policy_file: required when retention is enabled")
+		}
+		if c.Retention.Tick <= 0 {
+			return fmt.Errorf("config: retention.tick: must be positive")
+		}
+		if c.Retention.AccountDeletionTick <= 0 {
+			return fmt.Errorf("config: retention.account_deletion_tick: must be positive")
+		}
+		if c.Retention.Batch <= 0 || c.Retention.Batch > 1000 {
+			return fmt.Errorf("config: retention.batch: must be between 1 and 1000")
+		}
+	}
+	if c.Metrics.Enabled {
+		if strings.TrimSpace(c.Metrics.Addr) == "" {
+			return fmt.Errorf("config: metrics.addr: required when metrics is enabled")
+		}
+	}
+	if strings.TrimSpace(c.Metrics.Addr) != "" {
+		if err := validateLoopbackAddr(c.Metrics.Addr); err != nil {
+			return fmt.Errorf("config: metrics.addr: %w", err)
+		}
+	}
+	if _, err := ratelimit.ParseOverrides(c.RateLimits.JSON); err != nil {
+		return fmt.Errorf("config: rate_limits.json: %w", err)
+	}
+	return nil
+}
+
+func validateLoopbackAddr(addr string) error {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return fmt.Errorf("must be host:port")
+	}
+	if port == "" {
+		return fmt.Errorf("port is required")
+	}
+	if host == "localhost" {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("must be a loopback address")
 	}
 	return nil
 }
@@ -1228,5 +1317,14 @@ func (c Config) Summary() map[string]any {
 		"translator.timeout":                    c.Translator.Timeout.String(),
 		"translator.max_attempts":               c.Translator.MaxAttempts,
 		"stripe.credits_webhook_secret":         redacted(c.CallPacks.StripeCreditsWebhookSecret),
+		"retention.enabled":                     c.Retention.Enabled,
+		"retention.policy_file_configured":      strings.TrimSpace(c.Retention.PolicyFile) != "",
+		"retention.tick":                        c.Retention.Tick.String(),
+		"retention.batch":                       c.Retention.Batch,
+		"retention.account_deletion_tick":       c.Retention.AccountDeletionTick.String(),
+		"metrics.enabled":                       c.Metrics.Enabled,
+		"metrics.addr":                          c.Metrics.Addr,
+		"rate_limits.enabled":                   c.RateLimits.Enabled,
+		"rate_limits.overrides_configured":      strings.TrimSpace(c.RateLimits.JSON) != "",
 	}
 }

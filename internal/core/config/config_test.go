@@ -219,6 +219,10 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"call_transcript.enabled", "call_transcript.retention",
 		"translator.provider", "translator.health_data_approved",
 		"translator.timeout", "translator.max_attempts",
+		"retention.enabled", "retention.policy_file_configured", "retention.tick",
+		"retention.batch", "retention.account_deletion_tick",
+		"metrics.enabled", "metrics.addr",
+		"rate_limits.enabled", "rate_limits.overrides_configured",
 	}
 	for _, k := range wantKeys {
 		if _, ok := summary[k]; !ok {
@@ -944,5 +948,47 @@ func TestFirebaseSummaryRedactsClientSecretAndCredentialPath(t *testing.T) {
 	}
 	if summary["firebase.project_id"] != "demo-insteadly" || summary["firebase.credentials_configured"] != true {
 		t.Errorf("summary non-secret firebase fields = %v", summary)
+	}
+}
+
+func TestStage5BConfigDefaultsAndFailClosed(t *testing.T) {
+	cfg, err := load("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Retention.Enabled || cfg.Metrics.Enabled || cfg.RateLimits.Enabled {
+		t.Fatalf("5B features must default off: %+v %+v %+v", cfg.Retention, cfg.Metrics, cfg.RateLimits)
+	}
+	if cfg.Metrics.Addr != "127.0.0.1:9090" || cfg.Retention.Batch != 100 || cfg.Retention.Tick <= 0 {
+		t.Fatalf("5B defaults = %+v %+v", cfg.Retention, cfg.Metrics)
+	}
+	if _, err := load("", []string{"INSTEADLY_RETENTION_ENABLED=true"}); err == nil {
+		t.Fatal("retention enabled without a policy file was accepted")
+	}
+	if _, err := load("", []string{"INSTEADLY_METRICS_ADDR=0.0.0.0:9090", "INSTEADLY_METRICS_ENABLED=true"}); err == nil {
+		t.Fatal("non-loopback metrics address was accepted")
+	}
+	if _, err := load("", []string{`INSTEADLY_RATE_LIMITS_JSON={"unknown":{"requests":1,"window_seconds":60}}`}); err == nil {
+		t.Fatal("unknown rate-limit class was accepted")
+	}
+	if _, err := load("", []string{`INSTEADLY_RATE_LIMITS_JSON={"auth":{"requests":0,"window_seconds":60}}`}); err == nil {
+		t.Fatal("non-positive rate limit was accepted")
+	}
+	cfg, err = load("", []string{
+		"INSTEADLY_RETENTION_ENABLED=true",
+		"INSTEADLY_RETENTION_POLICY_FILE=/synthetic/policy.json",
+		"INSTEADLY_METRICS_ENABLED=true",
+		"INSTEADLY_RATE_LIMITS_ENABLED=true",
+		`INSTEADLY_RATE_LIMITS_JSON={"export":{"requests":2,"window_seconds":3600}}`,
+	})
+	if err != nil {
+		t.Fatalf("valid 5B env: %v", err)
+	}
+	if !cfg.Retention.Enabled || !cfg.Metrics.Enabled || !cfg.RateLimits.Enabled {
+		t.Fatalf("5B enabled flags not applied: %+v", cfg)
+	}
+	cfg.Environment = "production"
+	if err := cfg.validateStage5B(); err == nil {
+		t.Fatal("production retention was accepted by validation")
 	}
 }

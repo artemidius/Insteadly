@@ -55,7 +55,8 @@ func (s *Service) ApplyPaymentEvent(ctx context.Context, ev domain.PackPaymentEv
 		return nil
 	}
 	now := s.now()
-	return s.Store.WithUserLock(ctx, purchase.UserID, func(tx ports.CreditTx) error {
+	applied := ""
+	err = s.Store.WithUserLock(ctx, purchase.UserID, func(tx ports.CreditTx) error {
 		current, err := tx.GetPurchase(purchase.ID)
 		if errors.Is(err, ports.ErrNotFound) {
 			return nil
@@ -76,11 +77,33 @@ func (s *Service) ApplyPaymentEvent(ctx context.Context, ev domain.PackPaymentEv
 		if err := tx.UpdatePurchase(current); err != nil {
 			return err
 		}
-		return tx.InsertStripeEvent(domain.ProcessedStripeEvent{
+		if err := tx.InsertStripeEvent(domain.ProcessedStripeEvent{
 			EventID: ev.EventID, Type: ev.Type, PurchaseID: &current.ID,
 			Outcome: outcome, ProcessedAt: now,
-		})
+		}); err != nil {
+			return err
+		}
+		applied = outcome
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if applied != "" && s.Metrics != nil {
+		s.Metrics.Inc("insteadly_payment_events_total", map[string]string{"type": ev.Type, "result": applied})
+		// The needs-review gauge is refreshed after every applied event so it reflects
+		// the current purchase state without a high-cardinality label.
+		if purchases, err := s.Store.ListAllPurchases(ctx); err == nil {
+			review := 0
+			for _, p := range purchases {
+				if p.Status == domain.PurchaseNeedsReview {
+					review++
+				}
+			}
+			s.Metrics.Set("insteadly_purchases_needs_review", nil, float64(review))
+		}
+	}
+	return nil
 }
 
 func (s *Service) lookupPurchaseForEvent(ctx context.Context, ev domain.PackPaymentEvent) (domain.Purchase, bool, error) {

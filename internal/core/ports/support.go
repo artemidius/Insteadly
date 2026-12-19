@@ -26,6 +26,10 @@ type SupportStore interface {
 
 	AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error
 	ListOperatorAudit(ctx context.Context, limit int, cursor string) ([]domain.OperatorAuditEvent, string, error)
+	// ListOperatorAuditForUser returns content-free audit summaries whose subject is
+	// owned by userID. Used by the owner data export; actor identifiers are reduced by
+	// the export projection, not by this read.
+	ListOperatorAuditForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.OperatorAuditEvent, error)
 }
 
 // SupportStoreFactory is implemented by storage adapters that own support/audit state.

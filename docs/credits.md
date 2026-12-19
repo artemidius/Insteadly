@@ -272,3 +272,22 @@ The existing reservation/consume/release/expiry rules are unchanged. When
 the resulting ledger facts and currently available lots. The default is off; when off, no
 expiry or reminder is claimed. No new expiry rule or legal period is added. See
 [notifications](notifications.md).
+
+## Stage 5B financial retention and operator report
+
+Financial records remain retained in 5B; financial purge is code-disabled and the policy
+loader refuses `financial_records.purge=true`. Migration `0011_retention_deletion.sql`
+detaches only the call-request reference from `credit_reservations` and
+`credit_ledger_entries` (`ON DELETE SET NULL`), so a health call request can be deleted
+while purchases, lots, reservations, ledger rows and processed Stripe-event fences stay
+for reconciliation and idempotency. Credit reserve/consume/release/expiry semantics are
+unchanged. Account data deletion keeps financial rows and the tombstoned user row; the
+owner export includes an owner projection of purchases, lots/balance, ledger and
+reservations without internal actor/reason/idempotency fields or other users' data.
+
+`insteadly-credits report` is a read-only PII-free operator summary (purchases by status/
+tax/refund/dispute, needs-review, ledger grant/reserve/consume/release/expire/refund/
+adjustment counts and credits, lots and lots approaching an owner-supplied `--horizon`,
+and a simple paid-purchase-without-lot reconciliation mismatch count). It calls no payment
+provider. Existing reconcile behavior and the open tax/dispute/refund/credit-term gates
+are unchanged. See [docs/runbooks/retention-deletion.md](docs/runbooks/retention-deletion.md).

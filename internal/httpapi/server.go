@@ -19,6 +19,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/catalogue"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/events"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/web"
 )
@@ -49,6 +50,10 @@ type API struct {
 	catalogue *catalogue.Service
 	// now is the injectable clock for effective-dated catalogue windows.
 	now func() time.Time
+	// limiter is the in-process rate limiter (default off).
+	limiter *rateLimiter
+	// metrics is the optional in-repo registry (nil unless metrics is enabled).
+	metrics *metrics.Registry
 }
 
 // New builds the HTTP server, including middleware. The listener address comes from
@@ -70,78 +75,79 @@ func (a *API) routes() *http.ServeMux {
 
 	// Stage 2 public bootstrap and Firebase exchange. Auth/account responses are no-store.
 	mux.HandleFunc("GET /api/v1/public/client-config", noStore(a.clientConfig))
-	mux.HandleFunc("POST /api/v1/auth/firebase/exchange", noStore(a.firebaseExchange))
+	mux.HandleFunc("POST /api/v1/auth/firebase/exchange", noStore(a.rateLimited("auth", a.firebaseExchange)))
 
 	// C6 auth surface. sessionAuth is a passthrough in auth.mode=off, where the handlers
 	// themselves answer 501 so the C5 no-env API is unchanged. Legacy password routes
 	// answer 404 in firebase mode and never dereference a password service.
-	mux.HandleFunc("POST /api/v1/auth/register", noStore(a.register))
-	mux.HandleFunc("POST /api/v1/auth/login", noStore(a.login))
-	mux.HandleFunc("POST /api/v1/auth/logout", noStore(a.sessionAuth(a.logout)))
-	mux.HandleFunc("GET /api/v1/auth/me", noStore(a.sessionAuth(a.me)))
+	mux.HandleFunc("POST /api/v1/auth/register", noStore(a.rateLimited("auth", a.register)))
+	mux.HandleFunc("POST /api/v1/auth/login", noStore(a.rateLimited("auth", a.login)))
+	mux.HandleFunc("POST /api/v1/auth/logout", noStore(a.sessionAuth(a.rateLimited("auth", a.logout))))
+	mux.HandleFunc("GET /api/v1/auth/me", noStore(a.sessionAuth(a.rateLimited("general", a.me))))
 
 	// Stage 3A directory routes: authenticated account only (phone not required). Search
 	// text is in the POST body, never in the URL or logs; no public directory route exists.
-	mux.HandleFunc("POST /api/v1/directory/search", noStore(a.requireAccountSession(a.directorySearch)))
-	mux.HandleFunc("GET /api/v1/directory/practices/{id}", noStore(a.requireAccountSession(a.directoryPractice)))
+	mux.HandleFunc("POST /api/v1/directory/search", noStore(a.requireAccountSession(a.rateLimited("general", a.directorySearch))))
+	mux.HandleFunc("GET /api/v1/directory/practices/{id}", noStore(a.requireAccountSession(a.rateLimited("general", a.directoryPractice))))
 
 	// Stage 3A call-card/request/assistant routes require a Firebase account session AND
 	// the server-verified phone. They fail closed in off/cookie modes via the account
 	// middleware and never accept a client phone flag.
-	mux.HandleFunc("GET /api/v1/call-cards/requirements", noStore(a.accountWithVerifiedPhone(a.callCardRequirements)))
-	mux.HandleFunc("POST /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.createCallCard)))
-	mux.HandleFunc("GET /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.listCallCards)))
-	mux.HandleFunc("GET /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.getCallCard)))
-	mux.HandleFunc("PUT /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.updateCallCard)))
-	mux.HandleFunc("POST /api/v1/call-cards/{id}/confirm", noStore(a.accountWithVerifiedPhone(a.confirmCallCard)))
-	mux.HandleFunc("POST /api/v1/intake/assistant/drafts", noStore(a.accountWithVerifiedPhone(a.assistantDraft)))
-	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.listCallRequests)))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.getCallRequest)))
-	mux.HandleFunc("POST /api/v1/call-requests/{id}/cancel", noStore(a.accountWithVerifiedPhone(a.cancelCallRequest)))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", noStore(a.accountWithVerifiedPhone(a.callRequestEvents)))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript", noStore(a.accountWithVerifiedPhone(a.getCallRequestTranscript)))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript/stream", noStore(a.accountWithVerifiedPhone(a.callRequestTranscriptEvents)))
-	mux.HandleFunc("GET /api/v1/appointments", noStore(a.accountWithVerifiedPhone(a.listAppointments)))
-	mux.HandleFunc("GET /api/v1/appointments/{id}", noStore(a.accountWithVerifiedPhone(a.getAppointment)))
+	mux.HandleFunc("GET /api/v1/call-cards/requirements", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.callCardRequirements))))
+	mux.HandleFunc("POST /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.createCallCard))))
+	mux.HandleFunc("GET /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.listCallCards))))
+	mux.HandleFunc("GET /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.getCallCard))))
+	mux.HandleFunc("PUT /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.updateCallCard))))
+	mux.HandleFunc("POST /api/v1/call-cards/{id}/confirm", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.confirmCallCard))))
+	mux.HandleFunc("POST /api/v1/intake/assistant/drafts", noStore(a.requireAccountSession(a.requireVerifiedPhone(a.rateLimited("intake", a.assistantDraft)))))
+	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.listCallRequests))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.getCallRequest))))
+	mux.HandleFunc("POST /api/v1/call-requests/{id}/cancel", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.cancelCallRequest))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.callRequestEvents))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript", noStore(a.accountWithVerifiedPhone(a.rateLimited("transcript", a.getCallRequestTranscript))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript/stream", noStore(a.accountWithVerifiedPhone(a.rateLimited("transcript", a.callRequestTranscriptEvents))))
+	mux.HandleFunc("GET /api/v1/appointments", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.listAppointments))))
+	mux.HandleFunc("GET /api/v1/appointments/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.getAppointment))))
 
 	// Stage 5A notification centre/preferences: owner account session, safe fields only.
-	mux.HandleFunc("GET /api/v1/notifications", noStore(a.requireAccountSession(a.listNotifications)))
-	mux.HandleFunc("POST /api/v1/notifications/{id}/read", noStore(a.requireAccountSession(a.markNotificationRead)))
-	mux.HandleFunc("GET /api/v1/account/notification-preferences", noStore(a.requireAccountSession(a.getNotificationPreferences)))
-	mux.HandleFunc("PUT /api/v1/account/notification-preferences", noStore(a.requireAccountSession(a.updateNotificationPreferences)))
+	mux.HandleFunc("GET /api/v1/notifications", noStore(a.requireAccountSession(a.rateLimited("account", a.listNotifications))))
+	mux.HandleFunc("POST /api/v1/notifications/{id}/read", noStore(a.requireAccountSession(a.rateLimited("account", a.markNotificationRead))))
+	mux.HandleFunc("GET /api/v1/account/notification-preferences", noStore(a.requireAccountSession(a.rateLimited("account", a.getNotificationPreferences))))
+	mux.HandleFunc("PUT /api/v1/account/notification-preferences", noStore(a.requireAccountSession(a.rateLimited("account", a.updateNotificationPreferences))))
 
 	// Stage 5A audited support read path: staff Firebase session + DB allowlist + JIT
 	// grant. GET-only, no-store/nosniff, fail closed when support is disabled.
-	mux.HandleFunc("GET /api/v1/support/me", noSniffNoStore(a.requireAccountSession(a.supportMe)))
-	mux.HandleFunc("GET /api/v1/support/grants", noSniffNoStore(a.requireAccountSession(a.supportGrants)))
-	mux.HandleFunc("GET /api/v1/support/call-requests/{id}", noSniffNoStore(a.requireAccountSession(a.supportCallRequest)))
-	mux.HandleFunc("GET /api/v1/support/call-requests/{id}/transcript", noSniffNoStore(a.requireAccountSession(a.supportCallRequestTranscript)))
-	mux.HandleFunc("GET /api/v1/support/purchases/{id}", noSniffNoStore(a.requireAccountSession(a.supportPurchase)))
-	mux.HandleFunc("GET /api/v1/support/credit-lots/{id}", noSniffNoStore(a.requireAccountSession(a.supportCreditLot)))
-	mux.HandleFunc("GET /api/v1/support/audit", noSniffNoStore(a.requireAccountSession(a.supportAudit)))
+	mux.HandleFunc("GET /api/v1/support/me", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportMe))))
+	mux.HandleFunc("GET /api/v1/support/grants", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportGrants))))
+	mux.HandleFunc("GET /api/v1/support/call-requests/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCallRequest))))
+	mux.HandleFunc("GET /api/v1/support/call-requests/{id}/transcript", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCallRequestTranscript))))
+	mux.HandleFunc("GET /api/v1/support/purchases/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportPurchase))))
+	mux.HandleFunc("GET /api/v1/support/credit-lots/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCreditLot))))
+	mux.HandleFunc("GET /api/v1/support/audit", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportAudit))))
 
 	// Stage 3B credit routes: owner account session; checkout also requires verified
 	// phone. Pack facts and prices come from the server catalogue; no Stripe IDs leak.
-	mux.HandleFunc("GET /api/v1/credits/packs", noStore(a.requireAccountSession(a.creditsPacks)))
-	mux.HandleFunc("POST /api/v1/credits/checkout", noStore(a.accountWithVerifiedPhone(a.creditsCheckout)))
-	mux.HandleFunc("GET /api/v1/credits/balance", noStore(a.requireAccountSession(a.creditsBalance)))
-	mux.HandleFunc("GET /api/v1/credits/ledger", noStore(a.requireAccountSession(a.creditsLedger)))
-	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.creditsPurchases)))
-	mux.HandleFunc("GET /api/v1/credits/purchases/{id}", noStore(a.requireAccountSession(a.creditsPurchase)))
+	mux.HandleFunc("GET /api/v1/credits/packs", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPacks))))
+	mux.HandleFunc("POST /api/v1/credits/checkout", noStore(a.requireAccountSession(a.requireVerifiedPhone(a.rateLimited("checkout", a.creditsCheckout)))))
+	mux.HandleFunc("GET /api/v1/credits/balance", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsBalance))))
+	mux.HandleFunc("GET /api/v1/credits/ledger", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsLedger))))
+	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchases))))
+	mux.HandleFunc("GET /api/v1/credits/purchases/{id}", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchase))))
 
 	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
-	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.identitySync)))
-	mux.HandleFunc("GET /api/v1/account/consents", noStore(a.requireAccountSession(a.accountConsents)))
-	mux.HandleFunc("POST /api/v1/account/legal-acceptances", noStore(a.requireAccountSession(a.accountLegalAcceptances)))
-	mux.HandleFunc("POST /api/v1/account/deletion-requests", noStore(a.requireAccountSession(a.accountDeletionRequest)))
+	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.rateLimited("account", a.identitySync))))
+	mux.HandleFunc("GET /api/v1/account/consents", noStore(a.requireAccountSession(a.rateLimited("account", a.accountConsents))))
+	mux.HandleFunc("POST /api/v1/account/legal-acceptances", noStore(a.requireAccountSession(a.rateLimited("account", a.accountLegalAcceptances))))
+	mux.HandleFunc("POST /api/v1/account/deletion-requests", noStore(a.requireAccountSession(a.rateLimited("account", a.accountDeletionRequest))))
+	mux.HandleFunc("POST /api/v1/account/exports", noStore(a.requireAccountSession(a.rateLimited("export", a.accountExport))))
 
 	// Order routes are scoped to the session user in cookie mode.
-	mux.HandleFunc("GET /api/v1/orders", a.sessionAuth(a.listOrders))
-	mux.HandleFunc("POST /api/v1/orders", a.sessionAuth(a.createOrder))
-	mux.HandleFunc("GET /api/v1/orders/{id}", a.sessionAuth(a.getOrder))
-	mux.HandleFunc("GET /api/v1/orders/{id}/events", a.sessionAuth(a.orderEvents))
-	mux.HandleFunc("POST /api/v1/orders/{id}/checkout", a.sessionAuth(a.checkout))
-	mux.HandleFunc("GET /api/v1/orders/{id}/checkout/simulate", a.sessionAuth(a.simulateCheckout))
+	mux.HandleFunc("GET /api/v1/orders", a.sessionAuth(a.rateLimited("general", a.listOrders)))
+	mux.HandleFunc("POST /api/v1/orders", a.sessionAuth(a.rateLimited("general", a.createOrder)))
+	mux.HandleFunc("GET /api/v1/orders/{id}", a.sessionAuth(a.rateLimited("general", a.getOrder)))
+	mux.HandleFunc("GET /api/v1/orders/{id}/events", a.sessionAuth(a.rateLimited("general", a.orderEvents)))
+	mux.HandleFunc("POST /api/v1/orders/{id}/checkout", a.sessionAuth(a.rateLimited("checkout", a.checkout)))
+	mux.HandleFunc("GET /api/v1/orders/{id}/checkout/simulate", a.sessionAuth(a.rateLimited("general", a.simulateCheckout)))
 
 	// C5 orchestration surface. Place-call is an eligibility endpoint, never a direct
 	// dial: the scheduler picks the order up on its next tick. It stays API-key-gated and
@@ -227,6 +233,46 @@ func publicNotFound() http.Handler {
 	})
 }
 
+// httpClassForPath maps a request path to the fixed low-cardinality rate-limit/metrics
+// class. It is only a label; authorization is always enforced separately.
+func httpClassForPath(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/api/v1/auth/"):
+		return "auth"
+	case strings.HasPrefix(path, "/api/v1/account/exports"):
+		return "export"
+	case strings.HasPrefix(path, "/api/v1/account/") && strings.Contains(path, "deletion"):
+		return "account"
+	case strings.HasPrefix(path, "/api/v1/intake/"):
+		return "intake"
+	case strings.HasPrefix(path, "/api/v1/credits/checkout"):
+		return "checkout"
+	case strings.HasPrefix(path, "/api/v1/support/"):
+		return "support"
+	case strings.HasPrefix(path, "/api/v1/call-requests/") && strings.Contains(path, "/transcript"):
+		return "transcript"
+	case strings.HasPrefix(path, "/api/v1/account/"):
+		return "account"
+	default:
+		return "general"
+	}
+}
+
+func statusClass(status int) string {
+	switch {
+	case status >= 500:
+		return "5xx"
+	case status >= 400:
+		return "4xx"
+	case status >= 300:
+		return "3xx"
+	case status >= 200:
+		return "2xx"
+	default:
+		return "1xx"
+	}
+}
+
 // withMiddleware wraps h with the shared middleware chain. Outermost first: recoverer ->
 // requestID -> logger. A panic is still logged with its request id, and the access log
 // line records the final status.
@@ -249,6 +295,10 @@ func newAPI(cfg config.Config, a *app.App, version string) *API {
 		idem:      newIdempotencyCache(cfg.API.IdempotencyTTL),
 		heartbeat: sseHeartbeat,
 		now:       time.Now,
+		limiter:   newRateLimiter(cfg.RateLimits),
+	}
+	if a != nil {
+		api.metrics = a.Metrics
 	}
 	var source ports.CatalogueSource
 	if a != nil {
@@ -390,6 +440,11 @@ func (a *API) logRequests(next http.Handler) http.Handler {
 			"duration_ms", time.Since(start).Milliseconds(),
 			"request_id", requestIDFrom(r.Context()),
 		)
+		if a.metrics != nil {
+			a.metrics.Inc("insteadly_http_requests_total", map[string]string{
+				"class": httpClassForPath(r.URL.Path), "status_class": statusClass(rec.status),
+			})
+		}
 	})
 }
 

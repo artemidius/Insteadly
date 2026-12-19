@@ -16,6 +16,7 @@ import (
 
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -54,14 +55,16 @@ type Runner interface {
 // Service is the calls use-case layer, shared by the scheduler, the owner-cancel API
 // and the owner reads.
 type Service struct {
-	Store     ports.CallStore
-	Credits   CreditAPI
-	Resolver  ports.CandidateResolver
-	Catalogue ports.CatalogueSource
-	Consent   ports.CallConsentSource
-	Users     ports.AuthStore
-	Cards     ports.CallCardStore
-	Runner    Runner
+	Store        ports.CallStore
+	Credits      CreditAPI
+	Resolver     ports.CandidateResolver
+	Catalogue    ports.CatalogueSource
+	Consent      ports.CallConsentSource
+	Users        ports.AuthStore
+	Cards        ports.CallCardStore
+	Runner       Runner
+	Restrictions ports.AccountRestrictionReader
+	Metrics      *metrics.Registry
 
 	Events   *StatusHub
 	Registry *ActiveRegistry
@@ -316,7 +319,9 @@ func (s *Service) cancelActiveAttempt(ctx context.Context, userID domain.UserID,
 		if a.Status == domain.AttemptPreparing || a.Status == domain.AttemptScheduled ||
 			a.Status == domain.AttemptDialing || a.Status == domain.AttemptRinging ||
 			a.Status == domain.AttemptInCall {
-			s.Registry.Cancel(a.ID, cause)
+			if s.Registry != nil {
+				s.Registry.Cancel(a.ID, cause)
+			}
 			return
 		}
 	}
@@ -544,6 +549,15 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 	if err != nil {
 		return err
 	}
+	if s.Metrics != nil {
+		if plan.RequestStatus == domain.RequestCompleted && plan.RequestOutcome != nil {
+			s.Metrics.Inc("insteadly_call_requests_completed_total",
+				map[string]string{"outcome": string(plan.RequestOutcome.Kind)})
+		}
+		if final, err := s.Store.GetAttempt(ctx, attempt.ID); err == nil {
+			s.Metrics.Inc("insteadly_call_attempts_total", map[string]string{"status": string(final.Status)})
+		}
+	}
 	s.publish(updated)
 	return nil
 }
@@ -712,4 +726,59 @@ func (s *Service) nextAttempt(outcome *domain.Outcome, attempts int, now time.Ti
 		attempts = 1
 	}
 	return now.Add(base * time.Duration(attempts))
+}
+
+// CancelForDeletion cancels every non-terminal call request for a user through the
+// existing owner-cancel/mark-cancel-requested semantics. It never places a call and
+// does not add new engine rules.
+func (s *Service) CancelForDeletion(ctx context.Context, userID domain.UserID) (int, error) {
+	if s == nil || s.Store == nil {
+		return 0, nil
+	}
+	requests, err := s.Store.ListCallRequests(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	cancelled := 0
+	for _, req := range requests {
+		if req.Status == domain.RequestCompleted || req.Status == domain.RequestCancelled {
+			continue
+		}
+		_, outcome, err := s.Cancel(ctx, userID, req.ID)
+		if err != nil {
+			if errors.Is(err, ErrAlreadyCompleted) || errors.Is(err, ports.ErrNotEligible) ||
+				errors.Is(err, ports.ErrNotFound) {
+				continue
+			}
+			return cancelled, err
+		}
+		if outcome != CancelAlready {
+			cancelled++
+		}
+	}
+	return cancelled, nil
+}
+
+// ActiveAttempts counts attempts for a user that are still preparing/scheduled/dialing/
+// ringing/in_call. The account-deletion worker waits until this reaches zero.
+func (s *Service) ActiveAttempts(ctx context.Context, userID domain.UserID) (int, error) {
+	if s == nil || s.Store == nil {
+		return 0, nil
+	}
+	attempts, err := s.Store.ListActiveAttempts(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, a := range attempts {
+		if a.UserID != userID {
+			continue
+		}
+		switch a.Status {
+		case domain.AttemptPreparing, domain.AttemptScheduled, domain.AttemptDialing,
+			domain.AttemptRinging, domain.AttemptInCall:
+			count++
+		}
+	}
+	return count, nil
 }

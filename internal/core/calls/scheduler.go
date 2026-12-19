@@ -374,6 +374,15 @@ func (s *Service) selectCandidate(ctx context.Context, req domain.CallRequest, c
 // dialingGate checks the server-side hard gates and the durable switch. A transient
 // result means "retry later, never dial"; a non-transient failure is terminal.
 func (s *Service) dialingGate(ctx context.Context, req domain.CallRequest, card domain.CallCard) (Profile, string, bool) {
+	if s.Restrictions != nil {
+		active, found, err := s.Restrictions.FindActiveAccountRestriction(ctx, req.UserID, "calls", s.now())
+		if err != nil {
+			return Profile{}, "restriction_check_failed", true
+		}
+		if found && active.Active(s.now()) {
+			return Profile{}, "account_restricted", true
+		}
+	}
 	if s.Users == nil || s.Cards == nil || s.Consent == nil || s.Catalogue == nil || s.Resolver == nil {
 		return Profile{}, "call_service_unavailable", false
 	}

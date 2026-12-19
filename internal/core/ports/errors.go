@@ -31,6 +31,7 @@ var (
 	ErrReauthRequired              = errors.New("reauthentication required")
 	ErrAccountDeletionPending      = errors.New("account deletion pending")
 	ErrPhoneVerificationRequired   = errors.New("phone verification required")
+	ErrAccountRestricted           = errors.New("account restricted")
 )
 
 // Stage 3A directory, call-card, intake and assistant sentinels. Adapters wrap them so

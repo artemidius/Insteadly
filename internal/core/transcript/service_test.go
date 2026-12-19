@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -818,4 +819,39 @@ func TestLogsAndErrorsNeverContainTranscriptText(t *testing.T) {
 	if err != nil || len(snapshot.Segments) != 1 || snapshot.Segments[0].TranslationState != domain.TranslationFailed {
 		t.Fatalf("degraded read = %+v, %v", snapshot, err)
 	}
+}
+
+func TestMetricsEmitTranslationPendingAge(t *testing.T) {
+	now := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	clock := newTestClock(now)
+	owner := domain.UserID("owner")
+	ctx := context.Background()
+	req := consentedRequest("request-metrics", owner, "en", "de")
+	req.Consents = append([]domain.LegalAcceptance(nil), req.Consents...)
+	call := callFor("call-metrics", req, 1)
+	store := newMemStore([]domain.CallRequest{req}, []domain.CallAttempt{call})
+	tr := &funcTranslator{fn: func(ports.TranslateInput) (ports.TranslateResult, error) {
+		return ports.TranslateResult{Text: "Hello."}, nil
+	}}
+	svc := newService(store, clock, tr)
+	registry := metrics.NewRegistry()
+	svc.Metrics = registry
+	svc.Start(ctx)
+	svc.EmitTranscript(ports.TranscriptUtterance{CallID: call.ID, Speaker: domain.SpeakerAssistant, Text: "Guten Tag."})
+	waitFor(t, "pending segment", func() bool { return store.segmentCount() == 1 })
+	now = now.Add(5 * time.Minute)
+	clock.Set(now)
+	if n, err := svc.RunTranslationOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("RunTranslationOnce = %d, %v", n, err)
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	if !strings.Contains(out, "insteadly_translation_pending_age_seconds 300") {
+		t.Fatalf("metrics missing pending age: %s", out)
+	}
+	if strings.Contains(out, "Guten Tag") || strings.Contains(out, "request-metrics") {
+		t.Fatalf("metrics leaked transcript content: %s", out)
+	}
+	_ = svc.Close(ctx)
 }

@@ -174,7 +174,8 @@ func scanLedger(row creditRowScanner) (domain.CreditLedgerEntry, error) {
 func scanReservation(row creditRowScanner) (domain.CreditReservation, error) {
 	var (
 		r                          domain.CreditReservation
-		id, uid, lotID, requestID  string
+		id, uid, lotID             string
+		requestID                  sql.NullString
 		callID                     sql.NullString
 		state, idem, releaseReason string
 		consumedAt, releasedAt     sql.NullTime
@@ -186,7 +187,9 @@ func scanReservation(row creditRowScanner) (domain.CreditReservation, error) {
 	r.ID = domain.CreditReservationID(id)
 	r.UserID = domain.UserID(uid)
 	r.LotID = domain.CreditLotID(lotID)
-	r.RequestID = domain.CallRequestID(requestID)
+	if requestID.Valid {
+		r.RequestID = domain.CallRequestID(requestID.String)
+	}
 	if callID.Valid {
 		v := domain.CallID(callID.String)
 		r.CallID = &v
@@ -317,6 +320,42 @@ func (s *Store) ListAllPurchases(ctx context.Context) ([]domain.Purchase, error)
 			return nil, err
 		}
 		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ListAllLots returns every credit lot for the read-only operator report.
+func (s *Store) ListAllLots(ctx context.Context) ([]domain.CreditLot, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+lotColumns+` FROM credit_lots ORDER BY expires_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list all lots: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.CreditLot
+	for rows.Next() {
+		lot, err := scanLot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, lot)
+	}
+	return out, rows.Err()
+}
+
+// ListAllLedger returns every ledger entry for the read-only operator report.
+func (s *Store) ListAllLedger(ctx context.Context) ([]domain.CreditLedgerEntry, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+ledgerColumns+` FROM credit_ledger_entries ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list all ledger: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.CreditLedgerEntry
+	for rows.Next() {
+		entry, err := scanLedger(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
 	}
 	return out, rows.Err()
 }

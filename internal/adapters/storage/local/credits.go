@@ -243,6 +243,43 @@ func (s *Store) ListAllPurchases(ctx context.Context) ([]domain.Purchase, error)
 	return out, nil
 }
 
+// ListAllLots returns every credit lot for the read-only operator report. It is not
+// an owner projection and is never exposed over HTTP.
+func (s *Store) ListAllLots(ctx context.Context) ([]domain.CreditLot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.creditsMu.Lock()
+	defer s.creditsMu.Unlock()
+	state, err := s.loadCreditState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.CreditLot, 0, len(state.Lots))
+	for _, lot := range state.Lots {
+		out = append(out, lot)
+	}
+	return out, nil
+}
+
+// ListAllLedger returns every ledger entry for the read-only operator report.
+func (s *Store) ListAllLedger(ctx context.Context) ([]domain.CreditLedgerEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.creditsMu.Lock()
+	defer s.creditsMu.Unlock()
+	state, err := s.loadCreditState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.CreditLedgerEntry, 0, len(state.Ledger))
+	for _, entry := range state.Ledger {
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
 func (s *Store) GetReservation(ctx context.Context, userID domain.UserID, id domain.CreditReservationID) (domain.CreditReservation, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.CreditReservation{}, err

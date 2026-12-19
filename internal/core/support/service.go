@@ -9,11 +9,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -30,14 +32,16 @@ var (
 
 // Service implements the staff authorization, grant and audited read workflow.
 type Service struct {
-	Store       ports.SupportStore
-	Users       ports.AuthStore
-	Calls       ports.CallStore
-	Credits     *credits.Service
-	Transcript  ports.TranscriptStore
-	Now         func() time.Time
-	MaxGrantTTL time.Duration
-	Log         *slog.Logger
+	Store        ports.SupportStore
+	Users        ports.AuthStore
+	Calls        ports.CallStore
+	Credits      *credits.Service
+	Transcript   ports.TranscriptStore
+	Now          func() time.Time
+	MaxGrantTTL  time.Duration
+	Restrictions ports.AccountRestrictionStore
+	Metrics      *metrics.Registry
+	Log          *slog.Logger
 }
 
 func (s *Service) now() time.Time {
@@ -643,7 +647,14 @@ func (s *Service) appendAudit(ctx context.Context, in auditEvent) error {
 		RequestID: in.RequestID, Outcome: in.Outcome, ReasonCode: in.ReasonCode,
 		Metadata: safeMetadata(in.Metadata),
 	}
-	return s.Store.AppendOperatorAudit(ctx, event)
+	if err := s.Store.AppendOperatorAudit(ctx, event); err != nil {
+		return err
+	}
+	if s.Metrics != nil && strings.HasPrefix(event.Action, "support.") &&
+		(event.Outcome == "allowed" || event.Outcome == "denied") {
+		s.Metrics.Inc("insteadly_support_access_total", map[string]string{"result": event.Outcome})
+	}
+	return nil
 }
 
 // Allowed metadata keys are fixed, scalar/count-only and content-free. Anything else
@@ -970,6 +981,15 @@ func (s *Service) ListGrants(ctx context.Context, actorID domain.UserID) ([]doma
 	return s.Store.ListSupportGrants(ctx)
 }
 
+// AuthorizePrivacyAdmin is the shared allowlist gate used by other operator CLIs
+// (for example retention hold management). It requires an active privacy_admin row.
+func (s *Service) AuthorizePrivacyAdmin(ctx context.Context, actorID domain.UserID) error {
+	if s == nil || s.Store == nil {
+		return ErrUnavailable
+	}
+	return s.requirePrivacyAdmin(ctx, actorID)
+}
+
 func (s *Service) requirePrivacyAdmin(ctx context.Context, actorID domain.UserID) error {
 	if actorID == "" {
 		return ErrDenied
@@ -985,4 +1005,81 @@ func (s *Service) requirePrivacyAdmin(ctx context.Context, actorID domain.UserID
 		return ErrDenied
 	}
 	return nil
+}
+
+var restrictionReasonPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+
+// RestrictionInput is the operator abuse-containment request.
+type RestrictionInput struct {
+	ActorID    domain.UserID
+	TargetID   domain.UserID
+	Scope      string
+	ReasonCode string
+	TicketRef  string
+	Actor      string
+	Reason     string
+	ExpiresAt  *time.Time
+}
+
+func validRestrictionScope(scope string) bool {
+	return scope == "calls" || scope == "checkout"
+}
+
+// Restrict creates or replaces an audited, reversible per-user restriction. Only an
+// active privacy admin may call it; no HTTP write path exists.
+func (s *Service) Restrict(ctx context.Context, in RestrictionInput) (domain.AccountRestriction, error) {
+	if s == nil || s.Restrictions == nil {
+		return domain.AccountRestriction{}, ErrUnavailable
+	}
+	if err := s.requirePrivacyAdmin(ctx, in.ActorID); err != nil {
+		return domain.AccountRestriction{}, err
+	}
+	if in.TargetID == "" || in.TargetID == in.ActorID || !validRestrictionScope(in.Scope) ||
+		!restrictionReasonPattern.MatchString(in.ReasonCode) || strings.TrimSpace(in.TicketRef) == "" ||
+		strings.TrimSpace(in.Actor) == "" || strings.TrimSpace(in.Reason) == "" {
+		return domain.AccountRestriction{}, ports.ErrInvalidInput
+	}
+	if _, err := s.Users.GetUser(ctx, in.TargetID); err != nil {
+		return domain.AccountRestriction{}, err
+	}
+	now := s.now()
+	if in.ExpiresAt != nil && !in.ExpiresAt.After(now) {
+		return domain.AccountRestriction{}, ports.ErrInvalidInput
+	}
+	restriction := domain.AccountRestriction{
+		UserID: in.TargetID, Scope: in.Scope, ReasonCode: in.ReasonCode,
+		TicketRef: strings.TrimSpace(in.TicketRef), Actor: strings.TrimSpace(in.Actor),
+		CreatedAt: now, ExpiresAt: in.ExpiresAt,
+	}
+	if err := s.Restrictions.UpsertAccountRestriction(ctx, restriction); err != nil {
+		return domain.AccountRestriction{}, err
+	}
+	if err := s.appendAudit(ctx, auditEvent{
+		ActorID: in.ActorID, Action: "account.restrict", SubjectType: "user", SubjectID: string(in.TargetID),
+		Outcome: "allowed", ReasonCode: in.ReasonCode,
+	}); err != nil {
+		return domain.AccountRestriction{}, err
+	}
+	return restriction, nil
+}
+
+// ReleaseRestriction releases a restriction and audits the action.
+func (s *Service) ReleaseRestriction(ctx context.Context, actorID, targetID domain.UserID, scope, actor, reason string) error {
+	if s == nil || s.Restrictions == nil {
+		return ErrUnavailable
+	}
+	if err := s.requirePrivacyAdmin(ctx, actorID); err != nil {
+		return err
+	}
+	if targetID == "" || !validRestrictionScope(scope) ||
+		strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
+		return ports.ErrInvalidInput
+	}
+	if err := s.Restrictions.ReleaseAccountRestriction(ctx, targetID, scope, strings.TrimSpace(actor), s.now()); err != nil {
+		return err
+	}
+	return s.appendAudit(ctx, auditEvent{
+		ActorID: actorID, Action: "account.restriction_release", SubjectType: "user",
+		SubjectID: string(targetID), Outcome: "allowed", ReasonCode: "operator_release",
+	})
 }

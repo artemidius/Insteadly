@@ -22,6 +22,10 @@ export function Account() {
   const [needsReauth, setNeedsReauth] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [confirmExport, setConfirmExport] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportNeedsReauth, setExportNeedsReauth] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -118,6 +122,45 @@ export function Account() {
   async function handleReauthenticated() {
     setNeedsReauth(false)
     await attemptDelete()
+  }
+
+  async function attemptExport() {
+    setExporting(true)
+    setExportError(null)
+    try {
+      const firebaseUser = currentFirebaseUser()
+      if (!firebaseUser) {
+        setExportNeedsReauth(true)
+        return
+      }
+      const token = await freshFirebaseIDToken(firebaseUser)
+      const blob = await api.exportAccountData(token)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `insteadly-export-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+      anchor.rel = 'noopener'
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'reauth_required') {
+        setExportNeedsReauth(true)
+        setExportError(t('account_export_reauth'))
+      } else if (err instanceof ApiError && err.code === 'identity_mismatch') {
+        await signOutFirebase().catch(() => undefined)
+        setExportNeedsReauth(true)
+        setExportError(t('auth_identity_mismatch'))
+      } else {
+        setExportError(flowErrorMessage(err, t))
+      }
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function handleExportReauthenticated() {
+    setExportNeedsReauth(false)
+    await attemptExport()
   }
 
   async function handleLogout() {
@@ -221,6 +264,41 @@ export function Account() {
               )}
             </>
           ) : null}
+        </section>
+
+        <section aria-labelledby="export-heading">
+          <h2 id="export-heading">{t('account_export_title')}</h2>
+          <p>{t('account_export_body')}</p>
+          <label className="check-label" htmlFor="export-confirm">
+            <input
+              id="export-confirm"
+              type="checkbox"
+              checked={confirmExport}
+              onChange={(event) => setConfirmExport(event.target.checked)}
+              disabled={exporting}
+            />
+            {t('account_export_confirm')}
+          </label>
+          <button
+            type="button"
+            disabled={!confirmExport || exporting}
+            onClick={() => void attemptExport()}
+          >
+            {exporting ? t('account_loading') : t('account_export_button')}
+          </button>
+          {exportNeedsReauth && (
+            <ReauthPanel
+              email={user.email}
+              methods={config.auth.methods}
+              idPrefix="export-reauth"
+              onAuthenticated={handleExportReauthenticated}
+            />
+          )}
+          {exportError && (
+            <p className="error" role="alert">
+              {exportError}
+            </p>
+          )}
         </section>
 
         <section aria-labelledby="delete-heading">

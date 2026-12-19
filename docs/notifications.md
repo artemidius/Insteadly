@@ -203,3 +203,27 @@ account deletion. Audit retention is an open policy gate; no period is invented.
 admin while no `support_operators` row exists, never after any operator/admin state exists,
 and never bypasses the privacy-admin requirement for revoke. Output contains no raw health
 data.
+
+## Stage 5B — retention/account deletion and operations affecting notifications
+
+Notification events, in-app rows, preferences and queued email are part of the reviewed
+retention policy; `INSTEADLY_RETENTION_*` (default off) drives scheduled cleanup and the
+account-deletion worker. Account deletion cancels the user's pending email, deletes
+notification/preference/outbox state and prevents further sends for the tombstoned
+account; email suppressions remain keyed hashes only and are retained on account deletion
+(recorded as a retained proof step, not blocked by a per-user suppression hold), while
+scheduled retention still applies their reviewed policy period. Support audit is retained
+and append-only.
+
+`POST /api/v1/account/exports` includes the owner's notification preferences/events/in-app
+rows (no recipient address/body; the export is owner-only with fresh reauth + confirm).
+The support-audit summary inclusion is an explicit reviewed export-policy flag; staff
+identifiers are reduced to role when included. Operations added in 5B: default-off
+in-process HTTP rate limits (including `support`, `auth`, `account`, `intake`, `checkout`,
+`export`, `transcript`, `general` classes; `429` + `Retry-After`, IP never logged),
+audited reversible user `calls`/`checkout` restrictions enforced by the existing call
+scheduler/checkout service, an optional loopback metrics listener with fixed low-
+cardinality labels, and redacted safe logs. Live email/provider, staff credentials,
+production monitoring/backup and distributed-limit gates remain open. See
+[docs/runbooks/logs-metrics-alerts.md](docs/runbooks/logs-metrics-alerts.md) and
+[docs/runbooks/abuse-response.md](docs/runbooks/abuse-response.md).
