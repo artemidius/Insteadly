@@ -36,8 +36,8 @@ and protocol doc were removed and remain in git history.
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
-`8bf1034`). Stage 4B (owner-only live translated transcript) is in review/open as
-[PR #33](https://github.com/artemidius/Insteadly/pull/33) on `feat/mvp-phase4b`.** It adds migration
+`8bf1034`). Stage 4B (owner-only live translated transcript) is merged as
+[PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`).** It adds migration
 `0008_transcript_segments.sql` (applied set `{1,2,4,5,6,7,8}`; version 3 stays absent),
 owner-scoped transcript storage, playback-confirmed assistant/final-STT practice capture, a
 provider-gated translation port with a deterministic test fake, an async translation worker,
@@ -45,7 +45,19 @@ and owner transcript JSON + snapshot-first SSE with a noindex SPA panel. Normal 
 fake/loopback-only; the real-phone, G3a/b/c, legal/provider, live-translation,
 consumer/tax/credit-term and retention/support gates remain open. Transcript capture and the
 translator are off by default; no retention deletion/export job, notifications, support
-console or live provider call is added (Stage 5/4B boundaries).
+console or live provider call was added in 4B.
+
+**MVP Stage 5A (notifications and audited support) is in review/open on
+`feat/mvp-phase5a`.** It adds migrations `0009_notifications.sql` and
+`0010_support_audit.sql` (applied set `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent),
+durable notification events/outbox/in-app/preferences, exact call-outcome and credit-expiry
+sweeps, a log/test-fake-only email worker, the notification centre/preferences and
+appointments views, the staff allowlist + just-in-time grant + append-only audit support
+read path, and the `insteadly-support`/`insteadly-notify` operator CLIs. Notifications,
+email and support default off and are refused in production; no live email/Firebase staff
+account/provider is used. Retention/export/delete/operations (5B) and SEO/pilot (5C) are
+not implemented. See [docs/notifications.md](docs/notifications.md) and
+[docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
 C4's conversation engine is proven credential-free against loopback fake Giggy speech and
 DeepSeek chat servers plus scripted fake telephony, and the full C4 unit/race suite is green,
@@ -276,6 +288,15 @@ ignored.
 | `INSTEADLY_TRANSLATOR_TIMEOUT` | `20s` | one translation provider request bound; translation never blocks the call |
 | `INSTEADLY_TRANSLATOR_MAX_ATTEMPTS` | `3` | bounded translation attempts before the segment becomes `failed` |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist WAV audio (requires the master gate); see [docs/recording.md](docs/recording.md) |
+| `INSTEADLY_NOTIFICATIONS_ENABLED` | `false` | Stage 5A durable notifications; requires a reviewed policy file; refused in production |
+| `INSTEADLY_NOTIFICATIONS_POLICY_FILE` | — | owner-reviewed policy JSON path; required when notifications are enabled; no policy is committed |
+| `INSTEADLY_NOTIFICATIONS_TICK` | `30s` | notification sweep/email worker tick |
+| `INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` | `off` | `off` or `log` only; `fake` is test-only and never selectable |
+| `INSTEADLY_NOTIFICATIONS_EMAIL_FROM` | — | owner-supplied sender address; required when email is enabled |
+| `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` | — | **secret**; required for keyed bounce/suppression hashing when email is enabled |
+| `INSTEADLY_CREDIT_EXPIRY_INTERVAL` | `0` | `0` = off; positive wires the existing periodic `ExpireDueAll` before notification derivation |
+| `INSTEADLY_SUPPORT_ENABLED` | `false` | Stage 5A audited support read path; requires Firebase auth mode; refused in production |
+| `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling (positive, at most 24h); not a legal period |
 
 Stage 4B uses the `INSTEADLY_CALL_TRANSCRIPT_*` prefix for its new gate so enabling the
 call-request transcript cannot silently activate the legacy C7 post-call recording

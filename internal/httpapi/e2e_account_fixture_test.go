@@ -33,6 +33,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/intake"
+	"github.com/artemidius/insteadly/internal/core/notifications"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/transcript"
 	"github.com/artemidius/insteadly/internal/httpapi"
@@ -314,22 +315,34 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Events: calls.NewStatusHub(32), Registry: calls.NewActiveRegistry(),
 		Clock: func() time.Time { return callsNow }, Profiles: calls.DefaultProfiles(),
 	}
+	// Test-only Stage 5A composition: synthetic policy defaults, no email sender (off), no
+	// network. The browser test drives the idempotent sweep explicitly after a call.
+	notificationService := &notifications.Service{
+		Store: store, Source: store, Auth: store,
+		Policy: notifications.Policy{Version: "synthetic-e2e-policy", Defaults: notifications.Defaults{
+			CallOutcomesEmail: false, CallOutcomesInApp: true, CreditExpiryEmail: false, CreditExpiryInApp: true,
+		}},
+		ReviewedLocales: []string{"en"}, DefaultLocale: "en", Tick: time.Second,
+		Now: func() time.Time { return callsNow }, WorkerID: "e2e-notify",
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
 	application := &app.App{
-		Config:       cfg,
-		Storage:      store,
-		Identity:     identity,
-		Legal:        legal,
-		PublicSite:   site,
-		Catalogue:    testCatalogue,
-		Directory:    directoryService,
-		CallCards:    callCardService,
-		Assistant:    assistantService,
-		CallConsent:  legal,
-		Credits:      creditsService,
-		Calls:        callsService,
-		Transcript:   transcriptService,
-		PackPayments: packAdapter,
-		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config:        cfg,
+		Storage:       store,
+		Identity:      identity,
+		Legal:         legal,
+		PublicSite:    site,
+		Catalogue:     testCatalogue,
+		Directory:     directoryService,
+		CallCards:     callCardService,
+		Assistant:     assistantService,
+		CallConsent:   legal,
+		Credits:       creditsService,
+		Calls:         callsService,
+		Transcript:    transcriptService,
+		Notifications: notificationService,
+		PackPayments:  packAdapter,
+		Log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	apiServer := httpapi.New(cfg, application, "e2e")
 
@@ -337,6 +350,13 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	// Test-only switches for the browser journeys: the call-consent shipping scope is
 	// absent by default in production, so the fixture can simulate it becoming
 	// unavailable, and the assistant can be switched off. No production route exists.
+	mux.HandleFunc("/__e2e/notifications/run", func(w http.ResponseWriter, r *http.Request) {
+		if err := notificationService.RunOnce(r.Context()); err != nil {
+			http.Error(w, "fixture notification sweep failed", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/__e2e/call-consent", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("mode") {
 		case "unavailable":

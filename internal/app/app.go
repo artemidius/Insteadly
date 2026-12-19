@@ -24,10 +24,12 @@ import (
 	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/events"
 	"github.com/artemidius/insteadly/internal/core/intake"
+	"github.com/artemidius/insteadly/internal/core/notifications"
 	corenotify "github.com/artemidius/insteadly/internal/core/notify"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/runner"
 	"github.com/artemidius/insteadly/internal/core/scheduler"
+	"github.com/artemidius/insteadly/internal/core/support"
 	coretranscript "github.com/artemidius/insteadly/internal/core/transcript"
 	"github.com/artemidius/insteadly/internal/publicsite"
 )
@@ -63,6 +65,14 @@ type App struct {
 	// transcript.enabled is true with a reviewed retention value; the shipping
 	// composition leaves it off.
 	Transcript *coretranscript.Service
+
+	// Notifications is the Stage 5A durable notification service. It is nil unless
+	// notifications.enabled is true with a valid owner-reviewed policy (default off).
+	Notifications *notifications.Service
+
+	// Support is the Stage 5A audited read path. It is nil unless support.enabled is true
+	// (default off). Production staff/credentials remain an owner gate.
+	Support *support.Service
 
 	// Scheduler drives due orders through Runner.Run and owns retries/requeues.
 	// App.Start starts it; App.Close stops it before the runner.
@@ -119,12 +129,33 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Environment == "production" && cfg.Calls.Enabled && (!cfg.Transcript.Enabled || cfg.Transcript.Retention <= 0) {
 		return nil, fmt.Errorf("calls: production call execution requires transcript capture with a reviewed retention policy")
 	}
+	if cfg.Environment == "production" && (cfg.Notifications.Enabled || cfg.Support.Enabled) {
+		return nil, fmt.Errorf("stage 5A notifications/support are refused in production; owner gates remain open")
+	}
+	if cfg.Support.Enabled && cfg.Auth.Mode != "firebase" {
+		return nil, fmt.Errorf("support: auth.mode=firebase is required")
+	}
+	if cfg.Notifications.Enabled && cfg.Notifications.EmailProvider != "" && cfg.Notifications.EmailProvider != "off" {
+		if cfg.Notifications.EmailFrom == "" || cfg.Notifications.EmailHashKey == "" || cfg.PublicSite.Origin == "" {
+			return nil, fmt.Errorf("notifications: email requires sender address, hash key and public site origin")
+		}
+	}
 	log := newLogger(cfg.Log)
 	hub := events.NewHub(events.DefaultBuffer)
 
 	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, callFactory, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
+	}
+	var notificationStore ports.NotificationStore
+	var notificationSource ports.NotificationSource
+	if factory, ok := callFactory.(ports.NotificationStoreFactory); ok {
+		notificationStore = factory.NotificationStore()
+		notificationSource = factory.NotificationSource()
+	}
+	var supportStore ports.SupportStore
+	if factory, ok := callFactory.(ports.SupportStoreFactory); ok {
+		supportStore = factory.SupportStore()
 	}
 	telephony, webhooks, err := buildTelephony(cfg.Telephony, cfg.HTTP.PublicURL, log)
 	if err != nil {
@@ -394,6 +425,46 @@ func New(cfg config.Config) (*App, error) {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
 
+	var notificationsService *notifications.Service
+	if cfg.Notifications.Enabled {
+		policy, err := notifications.LoadPolicy(cfg.Notifications.PolicyFile)
+		if err != nil {
+			return nil, fmt.Errorf("notifications: %w", err)
+		}
+		if notificationStore == nil || notificationSource == nil {
+			return nil, fmt.Errorf("notifications: storage has no notification store")
+		}
+		sender, err := buildEmailSender(cfg.Notifications, log)
+		if err != nil {
+			return nil, fmt.Errorf("notifications email: %w", err)
+		}
+		defaultLocale := "en"
+		if publicSite != nil {
+			defaultLocale = publicSite.DefaultLocaleCode()
+		}
+		notificationsService = &notifications.Service{
+			Store: notificationStore, Source: notificationSource, Auth: authStore, Sender: sender,
+			Policy: policy, EmailFrom: cfg.Notifications.EmailFrom, HashKey: cfg.Notifications.EmailHashKey,
+			PublicOrigin: cfg.PublicSite.Origin, ReviewedLocales: reviewedLocales, DefaultLocale: defaultLocale,
+			Expiry: creditsService, ExpiryInterval: cfg.Notifications.CreditExpiryInterval,
+			Tick: cfg.Notifications.Tick, Log: log,
+		}
+	}
+	var supportService *support.Service
+	if cfg.Support.Enabled {
+		if supportStore == nil {
+			return nil, fmt.Errorf("support: storage has no support store")
+		}
+		var transcriptStore ports.TranscriptStore
+		if transcriptService != nil {
+			transcriptStore = transcriptService.Store
+		}
+		supportService = &support.Service{
+			Store: supportStore, Users: authStore, Calls: callsService.Store,
+			Credits: creditsService, Transcript: transcriptStore,
+			MaxGrantTTL: cfg.Support.MaxGrantTTL, Log: log,
+		}
+	}
 	return &App{
 		Config:        cfg,
 		Storage:       storage,
@@ -414,6 +485,8 @@ func New(cfg config.Config) (*App, error) {
 		CallsAgent:    callsAgent,
 		CallsRunner:   callsRunner,
 		Transcript:    transcriptService,
+		Notifications: notificationsService,
+		Support:       supportService,
 		Events:        hub,
 		Webhooks:      webhooks,
 		Catalogue:     catalogueSource,
@@ -451,6 +524,9 @@ func (a *App) Start(ctx context.Context) {
 		if a.Transcript != nil {
 			a.Transcript.Start(ctx)
 		}
+		if a.Notifications != nil {
+			a.Notifications.Start(ctx)
+		}
 		if a.Calls != nil && a.Config.Calls.Enabled {
 			a.Calls.Start(ctx)
 		}
@@ -482,6 +558,11 @@ func (a *App) Close(ctx context.Context) error {
 	if a.Transcript != nil {
 		if err := a.Transcript.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("transcript: %w", err))
+		}
+	}
+	if a.Notifications != nil {
+		if err := a.Notifications.Close(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("notifications: %w", err))
 		}
 	}
 	if a.Scheduler != nil {

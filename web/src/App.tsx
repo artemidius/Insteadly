@@ -12,7 +12,10 @@ import { CallCardDetailPage } from './callcards/CallCardDetailPage'
 import { CallCardListPage } from './callcards/CallCardListPage'
 import { CallCardNewPage } from './callcards/CallCardNewPage'
 import { CreditsPage } from './credits/CreditsPage'
+import { AppointmentsPage } from './appointments/AppointmentsPage'
 import { Dashboard } from './dashboard/Dashboard'
+import { NotificationsPage } from './notifications/NotificationsPage'
+import { SupportPage } from './support/SupportPage'
 import { SearchPage } from './directory/SearchPage'
 import { RequestDetailPage } from './requests/RequestDetailPage'
 import { RequestsPage } from './requests/RequestsPage'
@@ -196,6 +199,27 @@ function Routes() {
     return (
       <FirebaseRequired>
         <CreditsPage />
+      </FirebaseRequired>
+    )
+  }
+  if (path === '/app/notifications' || path === '/app/notifications/') {
+    return (
+      <FirebaseRequired>
+        <NotificationsPage />
+      </FirebaseRequired>
+    )
+  }
+  if (path === '/app/appointments' || path === '/app/appointments/') {
+    return (
+      <FirebaseRequired>
+        <AppointmentsPage />
+      </FirebaseRequired>
+    )
+  }
+  if (path === '/app/support' || path === '/app/support/') {
+    return (
+      <FirebaseRequired>
+        <SupportPage />
       </FirebaseRequired>
     )
   }

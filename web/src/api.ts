@@ -25,6 +25,15 @@ import type {
   PublicClientConfig,
   PublicMarket,
   User,
+  NotificationPage,
+  NotificationPreferences,
+  NotificationPreferenceUpdate,
+  SupportAuditEvent,
+  SupportCallRequest,
+  SupportLot,
+  SupportMe,
+  SupportPurchase,
+  SupportSegment,
 } from './types'
 
 // ApiError carries the stable error-envelope code so the UI can branch on it without
@@ -276,6 +285,63 @@ export const api = {
 
   appointment(id: string): Promise<Appointment> {
     return request<Appointment>(`/api/v1/appointments/${encodeURIComponent(id)}`)
+  },
+
+  async notifications(limit = 50, cursor = ''): Promise<NotificationPage> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return request<NotificationPage>(`/api/v1/notifications?${params.toString()}`)
+  },
+
+  markNotificationRead(id: string): Promise<void> {
+    return request<void>(`/api/v1/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' })
+  },
+
+  notificationPreferences(): Promise<NotificationPreferences> {
+    return request<NotificationPreferences>('/api/v1/account/notification-preferences')
+  },
+
+  updateNotificationPreferences(input: NotificationPreferenceUpdate): Promise<NotificationPreferences> {
+    return request<NotificationPreferences>('/api/v1/account/notification-preferences', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    })
+  },
+
+  supportMe(): Promise<SupportMe> {
+    return request<SupportMe>('/api/v1/support/me')
+  },
+
+  async supportGrants(): Promise<SupportMe['grants']> {
+    const body = await request<{ grants: SupportMe['grants'] }>('/api/v1/support/grants')
+    return body.grants
+  },
+
+  supportCallRequest(id: string): Promise<SupportCallRequest> {
+    return request<SupportCallRequest>(`/api/v1/support/call-requests/${encodeURIComponent(id)}`)
+  },
+
+  async supportCallRequestTranscript(id: string): Promise<SupportSegment[]> {
+    const body = await request<{ segments: SupportSegment[] }>(
+      `/api/v1/support/call-requests/${encodeURIComponent(id)}/transcript`,
+    )
+    return body.segments
+  },
+
+  supportPurchase(id: string): Promise<SupportPurchase> {
+    return request<SupportPurchase>(`/api/v1/support/purchases/${encodeURIComponent(id)}`)
+  },
+
+  async supportCreditLot(id: string): Promise<{ lot: SupportLot; ledger: SupportPurchase['ledger'] }> {
+    return request<{ lot: SupportLot; ledger: SupportPurchase['ledger'] }>(
+      `/api/v1/support/credit-lots/${encodeURIComponent(id)}`,
+    )
+  },
+
+  async supportAudit(cursor = '', limit = 50): Promise<{ events: SupportAuditEvent[]; next_cursor?: string }> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return request<{ events: SupportAuditEvent[]; next_cursor?: string }>(`/api/v1/support/audit?${params.toString()}`)
   },
 
   // --- Stage 3B ---

@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/artemidius/insteadly/internal/adapters/storage/local"
+	"github.com/artemidius/insteadly/internal/core/domain"
+)
+
+func setupSupportCLI(t *testing.T) (*local.Store, string, domain.UserID, domain.UserID) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("INSTEADLY_STORAGE_LOCAL_DIR", dir)
+	store, err := local.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, _, err := store.UpsertFirebaseUser(context.Background(), domain.FirebaseUserInput{
+		FirebaseUID: "cli-admin", Email: "cli-admin@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := store.UpsertFirebaseUser(context.Background(), domain.FirebaseUserInput{
+		FirebaseUID: "cli-agent", Email: "cli-agent@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, dir, admin.ID, agent.ID
+}
+
+func TestSupportCLIBootstrapGrantNoSelfTTLCeilingAndAudit(t *testing.T) {
+	store, _, admin, agent := setupSupportCLI(t)
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"operator", "add", "-user", string(admin), "-role", "privacy_admin",
+		"-actor", string(admin), "-reason", "synthetic bootstrap", "-bootstrap"}, &out, &errBuf); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	if !strings.Contains(out.String(), "role=privacy_admin") {
+		t.Fatalf("bootstrap output = %q", out.String())
+	}
+	out.Reset()
+	if err := run([]string{"operator", "add", "-user", string(agent), "-role", "support_agent",
+		"-actor", string(admin), "-reason", "synthetic staff"}, &out, &errBuf); err != nil {
+		t.Fatalf("add agent: %v", err)
+	}
+	// Self-grant is denied.
+	if err := run([]string{"grant", "create", "-operator", string(admin), "-subject-type", "call_request",
+		"-subject", "request-1", "-scope", "metadata", "-ticket", "ticket-1", "-reason", "synthetic",
+		"-expires-at", time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339), "-actor", string(admin)}, &out, &errBuf); err == nil {
+		t.Fatal("self-grant succeeded")
+	}
+	// TTL above the 1h default ceiling is rejected.
+	if err := run([]string{"grant", "create", "-operator", string(agent), "-subject-type", "call_request",
+		"-subject", "request-1", "-scope", "metadata", "-ticket", "ticket-1", "-reason", "synthetic",
+		"-expires-at", time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339), "-actor", string(admin)}, &out, &errBuf); err == nil {
+		t.Fatal("grant above TTL ceiling succeeded")
+	}
+	// A valid scoped grant prints only safe identifiers.
+	out.Reset()
+	if err := run([]string{"grant", "create", "-operator", string(agent), "-subject-type", "call_request",
+		"-subject", "request-1", "-scope", "metadata", "-ticket", "ticket-1", "-reason", "synthetic reason",
+		"-expires-at", time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339), "-actor", string(admin)}, &out, &errBuf); err != nil {
+		t.Fatalf("grant create: %v", err)
+	}
+	if !strings.Contains(out.String(), "subject=request-1") || strings.Contains(out.String(), "synthetic reason") {
+		t.Fatalf("grant create output = %q", out.String())
+	}
+	grants, err := store.ListSupportGrants(context.Background())
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("grants = %+v, %v", grants, err)
+	}
+	out.Reset()
+	if err := run([]string{"grant", "list", "-actor", string(admin)}, &out, &errBuf); err != nil {
+		t.Fatalf("grant list: %v", err)
+	}
+	if !strings.Contains(out.String(), "status=active") || strings.Contains(out.String(), "synthetic reason") {
+		t.Fatalf("grant list output = %q", out.String())
+	}
+	if err := run([]string{"grant", "revoke", "-grant", grants[0].ID, "-actor", string(admin), "-reason", "synthetic revoke"}, &out, &errBuf); err != nil {
+		t.Fatalf("grant revoke: %v", err)
+	}
+	revoked, _ := store.GetSupportGrant(context.Background(), grants[0].ID)
+	if revoked.RevokedAt == nil {
+		t.Fatal("grant was not revoked")
+	}
+	// All writes appended content-free audit rows.
+	events, _, err := store.ListOperatorAudit(context.Background(), 100, "")
+	if err != nil || len(events) < 4 {
+		t.Fatalf("audit events = %d, %v", len(events), err)
+	}
+	for _, event := range events {
+		if strings.Contains(event.ReasonCode, "synthetic") {
+			t.Errorf("free-text reason stored in audit: %+v", event)
+		}
+	}
+}
+
+func TestSupportCLIRequiresActorAndReason(t *testing.T) {
+	_, _, admin, _ := setupSupportCLI(t)
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"operator", "add", "-user", string(admin), "-role", "privacy_admin", "-bootstrap"}, &out, &errBuf); err == nil {
+		t.Fatal("missing actor/reason was accepted")
+	}
+}

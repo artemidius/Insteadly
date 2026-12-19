@@ -44,6 +44,8 @@ type Config struct {
 	Calls           Calls
 	Transcript      Transcript
 	Translator      Translator
+	Notifications   Notifications
+	Support         Support
 	Log             Log
 }
 
@@ -312,6 +314,28 @@ type Translator struct {
 	MaxAttempts        int
 }
 
+// Notifications configures the Stage 5A durable notification dispatcher/email worker.
+// Enabled defaults false and requires an owner-reviewed policy file. Email provider "off"
+// is the default; only "off" and the no-network "log" sender exist in this stage, and a
+// test-only fake sender is never config-selectable. Production stays off.
+type Notifications struct {
+	Enabled              bool
+	PolicyFile           string // owner-reviewed policy JSON; required when enabled
+	Tick                 time.Duration
+	EmailProvider        string        // "off" | "log"
+	EmailFrom            string        // owner-supplied sender address; required for email
+	EmailHashKey         string        // secret; required for bounce/suppression hashing
+	CreditExpiryInterval time.Duration // 0 = off; positive wires ExpireDueAll
+}
+
+// Support configures the Stage 5A audited read path. Enabled defaults false and requires
+// Firebase auth mode; staff allowlist/grant state is DB state created by the operator
+// CLI. MaxGrantTTL is a hard grant ceiling, not a legal retention period.
+type Support struct {
+	Enabled     bool
+	MaxGrantTTL time.Duration
+}
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -325,22 +349,23 @@ var (
 	ttsProviders       = []string{"stub", "giggy"}
 	// dialogueProviders is deliberately separate from aiProviders: alternative dialogue
 	// providers stay on the Dialogue port only.
-	dialogueProviders        = []string{"stub", "openai", "deepseek"}
-	giggyTTSModes            = []string{"fast", "streaming"}
-	storageProviders         = []string{"local", "postgres"}
-	authModes                = []string{"off", "cookie", "firebase"}
-	paymentProviders         = []string{"stub", "stripe"}
-	notifyProviders          = []string{"off", "log", "webhook"}
-	intakeAssistantProviders = []string{"off", "openai", "deepseek"}
-	callPackModes            = []string{"disabled", "test"}
-	notifyChannels           = []string{"email", "sms"}
-	translatorProviders      = []string{"off", "openai", "deepseek"}
-	logLevels                = []string{"debug", "info", "warn", "error"}
-	logFormats               = []string{"text", "json"}
-	publicAnalyticsProviders = []string{"off", "ga4"}
-	ga4MeasurementIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	environments             = []string{"development", "production"}
-	authMethods              = []string{"password", "phone", "google", "apple"}
+	dialogueProviders          = []string{"stub", "openai", "deepseek"}
+	giggyTTSModes              = []string{"fast", "streaming"}
+	storageProviders           = []string{"local", "postgres"}
+	authModes                  = []string{"off", "cookie", "firebase"}
+	paymentProviders           = []string{"stub", "stripe"}
+	notifyProviders            = []string{"off", "log", "webhook"}
+	intakeAssistantProviders   = []string{"off", "openai", "deepseek"}
+	callPackModes              = []string{"disabled", "test"}
+	notifyChannels             = []string{"email", "sms"}
+	translatorProviders        = []string{"off", "openai", "deepseek"}
+	notificationEmailProviders = []string{"off", "log"}
+	logLevels                  = []string{"debug", "info", "warn", "error"}
+	logFormats                 = []string{"text", "json"}
+	publicAnalyticsProviders   = []string{"off", "ga4"}
+	ga4MeasurementIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	environments               = []string{"development", "production"}
+	authMethods                = []string{"password", "phone", "google", "apple"}
 
 	accountSIDPattern = regexp.MustCompile(`^AC[0-9a-fA-F]{32}$`)
 	e164Pattern       = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
@@ -456,7 +481,67 @@ func (c Config) Validate() error {
 	if err := c.validateTranscript(); err != nil {
 		return err
 	}
+	if err := c.validateNotifications(); err != nil {
+		return err
+	}
+	if err := c.validateSupport(); err != nil {
+		return err
+	}
 	return c.validateGiggy()
+}
+
+// validateNotifications fails closed. Enabling requires the reviewed policy file and
+// valid settings; the test-only fake sender is not an enum value. Email requires a
+// sender address, hash key and the configured public origin for generic app links.
+func (c Config) validateNotifications() error {
+	if c.Environment == "production" && c.Notifications.Enabled {
+		return fmt.Errorf("config: notifications are refused in production (Stage 5A contract only)")
+	}
+	if c.Notifications.Tick <= 0 {
+		return fmt.Errorf("config: notifications.tick: must be positive")
+	}
+	if c.Notifications.CreditExpiryInterval < 0 {
+		return fmt.Errorf("config: credit_expiry_interval: must be zero (off) or positive")
+	}
+	if err := checkEnum("notifications.email_provider", c.Notifications.EmailProvider, notificationEmailProviders); err != nil {
+		return err
+	}
+	if c.Notifications.Enabled && strings.TrimSpace(c.Notifications.PolicyFile) == "" {
+		return fmt.Errorf("config: notifications.policy_file: required when notifications are enabled")
+	}
+	email := c.Notifications.EmailProvider != "" && c.Notifications.EmailProvider != "off"
+	if email {
+		if !c.Notifications.Enabled {
+			return fmt.Errorf("config: notifications.email_provider requires notifications.enabled")
+		}
+		if !strings.Contains(c.Notifications.EmailFrom, "@") || strings.ContainsAny(c.Notifications.EmailFrom, " \t\r\n") {
+			return fmt.Errorf("config: notifications.email_from: required and must be a valid address when email is enabled")
+		}
+		if strings.TrimSpace(c.Notifications.EmailHashKey) == "" {
+			return fmt.Errorf("config: notifications.email_hash_key: required when email is enabled")
+		}
+		if strings.TrimSpace(c.PublicSite.Origin) == "" {
+			return fmt.Errorf("config: public_site.origin: required for generic app links when email is enabled")
+		}
+	}
+	return nil
+}
+
+// validateSupport fails closed: support requires the existing Firebase session mode and
+// a bounded positive grant TTL ceiling.
+func (c Config) validateSupport() error {
+	if c.Environment == "production" && c.Support.Enabled {
+		return fmt.Errorf("config: support is refused in production (production staff/credentials remain an owner gate)")
+	}
+	if c.Support.Enabled {
+		if c.Auth.Mode != "firebase" {
+			return fmt.Errorf("config: support.enabled requires auth.mode=firebase")
+		}
+		if c.Support.MaxGrantTTL <= 0 || c.Support.MaxGrantTTL > 24*time.Hour {
+			return fmt.Errorf("config: support.max_grant_ttl: must be positive and at most 24h")
+		}
+	}
+	return nil
 }
 
 // validateTelnyx checks the fields the Call Control adapter cannot run without. It never

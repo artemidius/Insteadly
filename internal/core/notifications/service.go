@@ -1,0 +1,647 @@
+// Package notifications is the Stage 5A durable notification module. Events are
+// derived by idempotent sweeps over committed call-request and credit-ledger state; it
+// never transacts inside call/credit finalization and never stores or logs health,
+// card, transcript, practice, doctor, appointment or reason content.
+package notifications
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
+)
+
+const (
+	MaxAttempts       = 5
+	BaseBackoff       = time.Minute
+	MaxBackoff        = 6 * time.Hour
+	ClaimBatch        = 20
+	DispatcherLease   = time.Minute
+	sourceCallFacts   = "call_outcome"
+	sourceCreditFacts = "credit_expired"
+)
+
+// ExpiryExpirer is the narrow existing credit-expiry surface wired only when a
+// positive interval is configured.
+type ExpiryExpirer interface {
+	ExpireDueAll(ctx context.Context) (int, error)
+}
+
+// Service owns the sweeps, preferences, in-app reads and the email worker.
+type Service struct {
+	Store           ports.NotificationStore
+	Source          ports.NotificationSource
+	Auth            ports.AuthStore
+	Sender          ports.EmailSender
+	Policy          Policy
+	EmailFrom       string
+	HashKey         string
+	PublicOrigin    string
+	ReviewedLocales []string
+	DefaultLocale   string
+	Expiry          ExpiryExpirer
+	ExpiryInterval  time.Duration
+	Tick            time.Duration
+	WorkerID        string
+	Now             func() time.Time
+	Log             *slog.Logger
+
+	startMu sync.Mutex
+	started bool
+	closed  bool
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+// PreferenceResult is the owner preference projection plus whether email delivery is
+// available. It never exposes provider configuration or secrets.
+type PreferenceResult struct {
+	Preference      domain.NotificationPreference `json:"preference"`
+	EmailAvailable  bool                          `json:"email_available"`
+	ReviewedLocales []string                      `json:"reviewed_locales,omitempty"`
+}
+
+// SavePreferenceInput carries the four booleans and a requested locale.
+type SavePreferenceInput struct {
+	Locale            string `json:"locale"`
+	CallOutcomesEmail bool   `json:"call_outcomes_email"`
+	CallOutcomesInApp bool   `json:"call_outcomes_in_app"`
+	CreditExpiryEmail bool   `json:"credit_expiry_email"`
+	CreditExpiryInApp bool   `json:"credit_expiry_in_app"`
+}
+
+// NotificationPage is an owner list page. Cursor is the last returned in-app ID.
+type NotificationPage struct {
+	Notifications []domain.InAppNotification `json:"notifications"`
+	NextCursor    string                     `json:"next_cursor,omitempty"`
+}
+
+// Status is PII-free outbox/preference state for operator commands.
+type Status struct {
+	Email   map[domain.EmailOutboxState]int       `json:"email"`
+	Oldest  map[domain.EmailOutboxState]time.Time `json:"oldest,omitempty"`
+	Pending int                                   `json:"pending"`
+}
+
+func (s *Service) now() time.Time {
+	if s != nil && s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) log() *slog.Logger {
+	if s != nil && s.Log != nil {
+		return s.Log
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func (s *Service) defaultLocale() string {
+	if loc := strings.TrimSpace(s.DefaultLocale); loc != "" {
+		return loc
+	}
+	return "en"
+}
+
+func (s *Service) localeReviewed(locale string) bool {
+	locale = strings.ToLower(strings.TrimSpace(locale))
+	if locale == "" {
+		return false
+	}
+	if len(s.ReviewedLocales) == 0 {
+		return locale == s.defaultLocale()
+	}
+	for _, l := range s.ReviewedLocales {
+		if strings.EqualFold(strings.TrimSpace(l), locale) {
+			return true
+		}
+	}
+	return false
+}
+
+// EmailAvailable reports whether the off/log/test-only email path is wired. It is never
+// true for a production provider (none exists in this stage).
+func (s *Service) EmailAvailable() bool { return s != nil && s.Sender != nil }
+
+// Start runs the dispatcher/email loop until Close or context cancellation. It is
+// idempotent. Notifications are only composed when enabled with a valid policy.
+func (s *Service) Start(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if s.started || s.closed {
+		return
+	}
+	s.started = true
+	loopCtx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
+	s.done = make(chan struct{})
+	go func() {
+		defer close(s.done)
+		tick := s.Tick
+		if tick <= 0 {
+			tick = 30 * time.Second
+		}
+		ticker := time.NewTicker(tick)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-ticker.C:
+				if err := s.RunOnce(loopCtx); err != nil && loopCtx.Err() == nil {
+					s.log().Warn("notification tick failed", "error_class", safeErrorClass(err))
+				}
+			}
+		}
+	}()
+}
+
+// Close stops the loop and waits for the current tick to finish. Leases expire on
+// their own after a crash; a graceful stop releases the dispatcher lease best effort.
+func (s *Service) Close(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.startMu.Lock()
+	if !s.started || s.closed {
+		s.closed = true
+		s.startMu.Unlock()
+		return nil
+	}
+	s.closed = true
+	cancel := s.cancel
+	done := s.done
+	s.startMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// RunOnce performs one bounded expiry sweep (when configured), source sweep and email
+// delivery pass under a singleton dispatcher lease. All stages are idempotent.
+func (s *Service) RunOnce(ctx context.Context) error {
+	if s == nil || s.Store == nil || s.Source == nil {
+		return errors.New("notifications: service is not configured")
+	}
+	now := s.now()
+	if s.Expiry != nil && s.ExpiryInterval > 0 {
+		if _, err := s.Expiry.ExpireDueAll(ctx); err != nil {
+			return fmt.Errorf("credit expiry sweep: %w", err)
+		}
+	}
+	owner := s.workerID()
+	claimed, err := s.Store.ClaimNotificationDispatchLease(ctx, owner, now, now.Add(DispatcherLease))
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return nil
+	}
+	defer func() {
+		_ = s.Store.ReleaseNotificationDispatchLease(context.Background(), owner)
+	}()
+	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
+		return err
+	}
+	if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
+		return err
+	}
+	if err := s.sweepCallFacts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.sweepCreditFacts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.sweepReminders(ctx, now); err != nil {
+		return err
+	}
+	if _, err := s.deliverDue(ctx, now); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) workerID() string {
+	if s.WorkerID != "" {
+		return s.WorkerID
+	}
+	return "insteadly-notify"
+}
+
+func (s *Service) initWatermark(ctx context.Context, source string, now time.Time) error {
+	_, ok, err := s.Store.GetSourceWatermark(ctx, source)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return nil
+	}
+	return s.Store.InitSourceWatermark(ctx, source, now)
+}
+
+// SweepFacts runs only the source sweeps (used by tests and the loop). It initializes
+// missing watermarks to the current time so historical terminal state is not backfilled.
+func (s *Service) SweepFacts(ctx context.Context) error {
+	if s == nil || s.Store == nil || s.Source == nil {
+		return errors.New("notifications: service is not configured")
+	}
+	now := s.now()
+	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
+		return err
+	}
+	if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
+		return err
+	}
+	if err := s.sweepCallFacts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.sweepCreditFacts(ctx, now); err != nil {
+		return err
+	}
+	return s.sweepReminders(ctx, now)
+}
+
+func (s *Service) sweepCallFacts(ctx context.Context, now time.Time) error {
+	wm, ok, err := s.Store.GetSourceWatermark(ctx, sourceCallFacts)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	facts, err := s.Source.ListCompletedCallOutcomeFacts(ctx, wm.At, wm.ID, now, 100)
+	if err != nil {
+		return err
+	}
+	for _, fact := range facts {
+		if fact.Outcome == domain.NotifyOutcomeAborted && fact.AbortSource == string(domain.AbortConsumer) {
+			if err := s.Store.SetSourceWatermark(ctx, sourceCallFacts, fact.CompletedAt, fact.RequestID); err != nil {
+				return err
+			}
+			continue
+		}
+		event := domain.NotificationEvent{
+			ID: domain.NewNotificationEventID(), UserID: fact.UserID,
+			Kind: domain.NotificationCallOutcome, SubjectType: domain.NotificationSubjectCallRequest,
+			SubjectID: fact.RequestID, Outcome: fact.Outcome, OccurredAt: fact.CompletedAt,
+			CreatedAt: now, DedupeKey: "call_outcome:" + fact.RequestID,
+		}
+		if _, err := s.enqueue(ctx, event); err != nil {
+			return err
+		}
+		if err := s.Store.SetSourceWatermark(ctx, sourceCallFacts, fact.CompletedAt, fact.RequestID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) sweepCreditFacts(ctx context.Context, now time.Time) error {
+	wm, ok, err := s.Store.GetSourceWatermark(ctx, sourceCreditFacts)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	facts, err := s.Source.ListCreditExpiryFacts(ctx, wm.At, wm.ID, now, 100)
+	if err != nil {
+		return err
+	}
+	for _, fact := range facts {
+		expires := fact.ExpiresAt
+		event := domain.NotificationEvent{
+			ID: domain.NewNotificationEventID(), UserID: fact.UserID,
+			Kind: domain.NotificationCreditExpired, SubjectType: domain.NotificationSubjectCreditLot,
+			SubjectID: fact.LotID, CreditExpiresAt: &expires, OccurredAt: fact.OccurredAt,
+			CreatedAt: now, DedupeKey: "credit_expired:" + fact.LotID,
+		}
+		if _, err := s.enqueue(ctx, event); err != nil {
+			return err
+		}
+		if err := s.Store.SetSourceWatermark(ctx, sourceCreditFacts, fact.OccurredAt, fact.LedgerEntryID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) sweepReminders(ctx context.Context, now time.Time) error {
+	if s.Policy.ReminderLead <= 0 {
+		return nil
+	}
+	facts, err := s.Source.ListCreditReminderFacts(ctx, now, s.Policy.ReminderLead, 100)
+	if err != nil {
+		return err
+	}
+	for _, fact := range facts {
+		expires := fact.ExpiresAt
+		event := domain.NotificationEvent{
+			ID: domain.NewNotificationEventID(), UserID: fact.UserID,
+			Kind: domain.NotificationCreditExpiring, SubjectType: domain.NotificationSubjectCreditLot,
+			SubjectID: fact.LotID, CreditExpiresAt: &expires, OccurredAt: now,
+			CreatedAt: now, DedupeKey: fmt.Sprintf("credit_expiring:%s:%d", fact.LotID, fact.ExpiresAt.Unix()),
+		}
+		if _, err := s.enqueue(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) enqueue(ctx context.Context, event domain.NotificationEvent) (bool, error) {
+	pref, err := s.effectivePreference(ctx, event.UserID)
+	if err != nil {
+		return false, err
+	}
+	channels := ports.NotificationChannels{}
+	switch event.Kind {
+	case domain.NotificationCallOutcome:
+		channels.InApp = pref.CallOutcomesInApp
+		channels.Email = pref.CallOutcomesEmail && s.EmailAvailable()
+	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
+		channels.InApp = pref.CreditExpiryInApp
+		channels.Email = pref.CreditExpiryEmail && s.EmailAvailable()
+	}
+	return s.Store.EnqueueNotification(ctx, event, channels)
+}
+
+// EffectivePreference returns the saved row or the reviewed policy defaults.
+func (s *Service) EffectivePreference(ctx context.Context, userID domain.UserID) (domain.NotificationPreference, error) {
+	return s.effectivePreference(ctx, userID)
+}
+
+func (s *Service) effectivePreference(ctx context.Context, userID domain.UserID) (domain.NotificationPreference, error) {
+	pref, ok, err := s.Store.GetNotificationPreference(ctx, userID)
+	if err != nil {
+		return domain.NotificationPreference{}, err
+	}
+	if !ok {
+		pref = domain.NotificationPreference{
+			UserID: userID, Locale: s.defaultLocale(),
+			CallOutcomesEmail: s.Policy.Defaults.CallOutcomesEmail,
+			CallOutcomesInApp: s.Policy.Defaults.CallOutcomesInApp,
+			CreditExpiryEmail: s.Policy.Defaults.CreditExpiryEmail,
+			CreditExpiryInApp: s.Policy.Defaults.CreditExpiryInApp,
+		}
+	}
+	if !s.localeReviewed(pref.Locale) {
+		pref.Locale = s.defaultLocale()
+	}
+	return pref, nil
+}
+
+// Preferences returns the owner's effective preference and email availability.
+func (s *Service) Preferences(ctx context.Context, userID domain.UserID) (PreferenceResult, error) {
+	pref, err := s.effectivePreference(ctx, userID)
+	if err != nil {
+		return PreferenceResult{}, err
+	}
+	result := PreferenceResult{Preference: pref, EmailAvailable: s.EmailAvailable()}
+	if s.localeReviewed(s.defaultLocale()) {
+		result.ReviewedLocales = append([]string(nil), s.ReviewedLocales...)
+		if len(result.ReviewedLocales) == 0 {
+			result.ReviewedLocales = []string{s.defaultLocale()}
+		}
+	}
+	return result, nil
+}
+
+// SavePreference stores all four booleans and a reviewed locale. Unknown locales fall
+// back to the reviewed default. Turning an email category off cancels queued mail.
+func (s *Service) SavePreference(ctx context.Context, userID domain.UserID, in SavePreferenceInput) (domain.NotificationPreference, error) {
+	locale := strings.ToLower(strings.TrimSpace(in.Locale))
+	if !s.localeReviewed(locale) {
+		locale = s.defaultLocale()
+	}
+	now := s.now()
+	pref := domain.NotificationPreference{
+		UserID: userID, Locale: locale,
+		CallOutcomesEmail: in.CallOutcomesEmail, CallOutcomesInApp: in.CallOutcomesInApp,
+		CreditExpiryEmail: in.CreditExpiryEmail, CreditExpiryInApp: in.CreditExpiryInApp,
+		UpdatedAt: now,
+	}
+	if err := s.Store.SaveNotificationPreference(ctx, pref); err != nil {
+		return domain.NotificationPreference{}, err
+	}
+	var cancelledKinds []domain.NotificationKind
+	if !pref.CallOutcomesEmail {
+		cancelledKinds = append(cancelledKinds, domain.NotificationCallOutcome)
+	}
+	if !pref.CreditExpiryEmail {
+		cancelledKinds = append(cancelledKinds, domain.NotificationCreditExpiring, domain.NotificationCreditExpired)
+	}
+	if len(cancelledKinds) > 0 {
+		if _, err := s.Store.CancelPendingEmailsForUserKinds(ctx, userID, cancelledKinds, now); err != nil {
+			return domain.NotificationPreference{}, err
+		}
+	}
+	return pref, nil
+}
+
+// List returns the owner in-app notifications newest first.
+func (s *Service) List(ctx context.Context, userID domain.UserID, limit int, cursor string) (NotificationPage, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	items, next, err := s.Store.ListInAppNotifications(ctx, userID, limit, cursor)
+	if err != nil {
+		return NotificationPage{}, err
+	}
+	return NotificationPage{Notifications: items, NextCursor: next}, nil
+}
+
+// MarkRead is owner-scoped and idempotent; another user's/unknown ID is ErrNotFound.
+func (s *Service) MarkRead(ctx context.Context, userID domain.UserID, id string) (domain.InAppNotification, error) {
+	return s.Store.MarkInAppNotificationRead(ctx, userID, strings.TrimSpace(id), s.now())
+}
+
+// CancelForUser cancels queued email for an incident/account-containment action.
+func (s *Service) CancelForUser(ctx context.Context, userID domain.UserID) (int, error) {
+	return s.Store.CancelPendingEmailsForUser(ctx, userID, s.now())
+}
+
+// Status returns PII-free state counts.
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	counts, err := s.Store.EmailOutboxCounts(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	oldest, err := s.Store.EmailOutboxOldest(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	status := Status{Email: counts, Oldest: oldest}
+	for state, n := range counts {
+		if state == domain.EmailPending || state == domain.EmailRetry || state == domain.EmailSending {
+			status.Pending += n
+		}
+	}
+	return status, nil
+}
+
+// RecipientHash is the keyed HMAC of the normalized address. The raw address is never
+// stored in the outbox, suppression table or logs.
+func (s *Service) RecipientHash(email string) string {
+	mac := hmac.New(sha256.New, []byte(s.HashKey))
+	_, _ = mac.Write([]byte(strings.ToLower(strings.TrimSpace(email))))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// deliverDue claims due outbox rows and sends them with re-checks at send time.
+func (s *Service) deliverDue(ctx context.Context, now time.Time) (int, error) {
+	if s.Sender == nil || s.Auth == nil {
+		return 0, nil
+	}
+	owner := s.workerID()
+	items, err := s.Store.ClaimEmailOutbox(ctx, now, now.Add(DispatcherLease), owner, ClaimBatch, MaxAttempts)
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	for _, item := range items {
+		done, err := s.deliverOne(ctx, item, owner, now)
+		if err != nil {
+			return sent, err
+		}
+		if done {
+			sent++
+		}
+	}
+	return sent, nil
+}
+
+func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, owner string, now time.Time) (bool, error) {
+	user, err := s.Auth.GetUser(ctx, item.UserID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return false, s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "account_missing", now)
+		}
+		return false, err
+	}
+	if user.Status != domain.UserActive || !user.EmailVerified || strings.TrimSpace(user.Email) == "" {
+		return false, s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "account_unverified", now)
+	}
+	pref, err := s.effectivePreference(ctx, item.UserID)
+	if err != nil {
+		return false, err
+	}
+	if !emailPreference(pref, item.Kind) {
+		return false, s.Store.MarkEmailCancelled(ctx, item.ID, owner, now)
+	}
+	recipientHash := s.RecipientHash(user.Email)
+	if _, found, err := s.Store.FindEmailSuppression(ctx, recipientHash); err != nil {
+		return false, err
+	} else if found {
+		return false, s.Store.MarkEmailSuppressed(ctx, item.ID, owner, "recipient_suppressed", now)
+	}
+	subject, text := messageFor(item.Kind, s.PublicOrigin)
+	if subject == "" || strings.TrimSpace(s.EmailFrom) == "" {
+		return false, s.Store.MarkEmailFailed(ctx, item.ID, owner, "template_unavailable", now)
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	providerID, sendErr := s.Sender.Send(sendCtx, ports.EmailMessage{
+		IdempotencyKey: item.ID, Recipient: user.Email, Subject: subject, Text: text,
+	})
+	if sendErr != nil {
+		if ports.IsPermanentEmailError(sendErr) || item.Attempts >= MaxAttempts {
+			return false, s.Store.MarkEmailFailed(ctx, item.ID, owner, ports.EmailErrorClass(sendErr), now)
+		}
+		return false, s.Store.MarkEmailRetry(ctx, item.ID, owner, ports.EmailErrorClass(sendErr), now, now.Add(Backoff(item.Attempts)))
+	}
+	if strings.TrimSpace(providerID) == "" {
+		providerID = "log:" + item.ID
+	}
+	if err := s.Store.MarkEmailSent(ctx, item.ID, owner, providerID, recipientHash, now); err != nil {
+		return false, err
+	}
+	s.log().Info("notification email sent", "kind", string(item.Kind), "state", "sent")
+	return true, nil
+}
+
+func emailPreference(pref domain.NotificationPreference, kind domain.NotificationKind) bool {
+	switch kind {
+	case domain.NotificationCallOutcome:
+		return pref.CallOutcomesEmail
+	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
+		return pref.CreditExpiryEmail
+	default:
+		return false
+	}
+}
+
+// Backoff returns exponential backoff starting at one minute, capped at six hours.
+func Backoff(attempts int) time.Duration {
+	if attempts < 1 {
+		attempts = 1
+	}
+	d := BaseBackoff
+	for i := 1; i < attempts; i++ {
+		d *= 2
+		if d >= MaxBackoff {
+			return MaxBackoff
+		}
+	}
+	if d > MaxBackoff {
+		return MaxBackoff
+	}
+	return d
+}
+
+// ApplyEmailFeedback maps an internal provider feedback service call (no live webhook)
+// from a provider message ID to a keyed suppression and cancels future sends for that
+// hash. Unknown IDs are a safe no-op.
+func (s *Service) ApplyEmailFeedback(ctx context.Context, providerMessageID, kind string) error {
+	if kind != "bounce" && kind != "complaint" {
+		return ports.ErrInvalidInput
+	}
+	item, found, err := s.Store.FindEmailByProviderMessageID(ctx, strings.TrimSpace(providerMessageID))
+	if err != nil {
+		return err
+	}
+	if !found || item.RecipientHash == "" {
+		return nil
+	}
+	now := s.now()
+	if err := s.Store.RecordEmailSuppression(ctx, domain.EmailSuppression{
+		RecipientHash: item.RecipientHash, Reason: kind, Source: "provider_feedback", CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+	_, err = s.Store.SuppressPendingEmailsByHash(ctx, item.RecipientHash, kind, now)
+	return err
+}
+
+func safeErrorClass(err error) string {
+	if err == nil {
+		return ""
+	}
+	var pe *ports.EmailDeliveryError
+	if errors.As(err, &pe) {
+		return ports.EmailErrorClass(err)
+	}
+	return "internal"
+}

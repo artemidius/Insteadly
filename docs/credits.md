@@ -262,3 +262,13 @@ absent.
   only an attempt that may have connected terminalizes without retry.
 - Final consumer/tax/refund/credit-term approval remains **open**; the rule above is the
   approved Stage 4A technical default and is not a legal sign-off or a Phase 3 exit.
+
+
+## Stage 5A scheduled credit-expiry notifications
+
+The existing reservation/consume/release/expiry rules are unchanged. When
+`INSTEADLY_CREDIT_EXPIRY_INTERVAL` is positive, the notification loop calls the existing
+`ExpireDueAll` before deriving `credit_expired`/optional `credit_expiring` events from
+the resulting ledger facts and currently available lots. The default is off; when off, no
+expiry or reminder is claimed. No new expiry rule or legal period is added. See
+[notifications](notifications.md).
