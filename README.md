@@ -50,15 +50,19 @@ live calls, payments, email or provider credentials are used. See the
 [app screenshot](docs/evidence/live-app.png). The production/pilot deployment, legal,
 Firebase, provider, payment and search-console gates remain open.
 
-**Stage 6F (Resend transactional email, branch `phase6/email-launch`)** is implemented and
-awaiting owner deployment/live verification. It adds the config-selectable Resend sender
-(`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` plus the secret
-`INSTEADLY_RESEND_API_KEY`), the checked-in provisional (not owner/counsel reviewed)
-policy fixture `deploy/phase6f/notifications-policy.provisional.json`, and notification
-preference persistence coverage. Email still requires an enabled account, verified
-address, explicit preference, hash key and public origin; production notifications remain
-refused. The product sender is `Insteadly <contact@insteadly.org>` and the public contact
-is `contact@insteadly.org`. No host deployment or live email is claimed in this PR.
+**Stage 6F (Resend transactional email, branch `phase6/email-launch`)** is merged
+([PR #46](https://github.com/artemidius/Insteadly/pull/46), `ddcf5d2`) and live
+deployed/verified on 2026-12-19 as `ddcf5d2-phase6f` on <https://insteadly.org>. It adds
+the config-selectable Resend sender (`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` plus
+the secret `INSTEADLY_RESEND_API_KEY`), the checked-in provisional (not owner/counsel
+reviewed) policy fixture `deploy/phase6f/notifications-policy.provisional.json`, and
+notification preference persistence coverage. Email still requires an enabled account,
+verified address, explicit preference, hash key and public origin; production
+notifications remain refused. The product sender is `contact@insteadly.org` and the
+public contact is `contact@insteadly.org`. The live host remains
+`environment=development` with test/demo data; the owner-approved live email and the
+remaining blockers are recorded in
+[docs/evidence/phase6f/live-verification.md](docs/evidence/phase6f/live-verification.md).
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),

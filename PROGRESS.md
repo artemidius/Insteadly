@@ -69,17 +69,19 @@
   deterministic demo assistant, separate provisional call/transcript consent scope and the
   persistent Demo data notice. 6E1 deliberately kept calls off.
 - **Phase 6 Stage 6E2 (mock calls/transcript/outcomes/appointments + first-run demo):**
-  implemented on `phase6/mock-flows-2`; PR open. Adds the non-dialling mock runner
+  merged as [PR #45](https://github.com/artemidius/Insteadly/pull/45) (`da53ad8`) and live
+  verified on 2026-12-19 through the demo composition. Adds the non-dialling mock runner
   (attempt store + transcript sink only), deterministic demo translator, forced mock
   call composition (real scheduler/transcript/appointment/credit/notification
   finalisation), the demo-only 6C test-phone gate, live transcript SSE reuse, the
   idempotent owner-scoped `POST /api/v1/demo/seed`, dashboard seed-once/retry, the demo
   Playwright fixture/spec and `docs/evidence/phase6e/`. Shipping composition stays
-  fail-closed; no Resend/email, real provider, host deployment or final legal claim is
-  made.
+  fail-closed; no Resend/email, real provider or final legal claim is made. The live
+  evidence is in `docs/evidence/phase6f/live-verification.md`.
 - **Phase 6 Stage 6D (Stripe test-mode purchase, credits, receipts and purchase history):**
-  implemented on `phase6/payments-test`; [PR #43](https://github.com/artemidius/Insteadly/pull/43)
-  open; live deployment is an owner action. Adds
+  merged as [PR #43](https://github.com/artemidius/Insteadly/pull/43) (`7ea314d`) and live
+  verified on 2026-12-19 (test purchases, refund, credits, receipts and purchase
+  history). Adds
   `INSTEADLY_CATALOGUE_MODE` (`shipping` default, `payment_test` development-only and
   production-refused), the payment-test catalogue adapter derived from the shipping seed
   (inclusive test tax, at-vienna test market, certified `de` language only), the shared
@@ -87,20 +89,22 @@
   notices, CreditsPage pack/market preselection and richer purchase history. The
   `charge.succeeded` receipt/tax metadata path is covered; the shipping seed stays
   fail-closed and calls stay disabled. `make verify` PASS; 144 Vitest tests PASS; 112
-  Playwright tests PASS; embedded `make build` PASS. No host deployment, live Stripe
-  purchase/refund evidence, live tax/consumer terms, mock directory/call data or
-  final-production claim is made; those remain owner/6E/6F actions.
-- **Phase 6 Stage 6F (Resend transactional email and launch evidence):** implemented on
-  `phase6/email-launch`; [PR #46](https://github.com/artemidius/Insteadly/pull/46) open;
-  owner deployment and live verification pending. Adds the
+  Playwright tests PASS; embedded `make build` PASS. No live-mode payment, live tax or
+  consumer-terms approval, or final-production claim is made; the test purchase/refund
+  evidence is in `docs/evidence/phase6d/live-verification.md`.
+- **Phase 6 Stage 6F (Resend transactional email and launch evidence):** merged as
+  [PR #46](https://github.com/artemidius/Insteadly/pull/46) (`ddcf5d2`) and live
+  deployed/verified on 2026-12-19 as `ddcf5d2-phase6f`. Adds the
   config-selectable Resend sender (`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` plus
   the secret `INSTEADLY_RESEND_API_KEY`), presence-only key reporting in the preflight
   and config summary, the checked-in provisional/not-owner-reviewed notification policy
   `deploy/phase6f/notifications-policy.provisional.json`, and notification-preference
   tests for `email_available=true`. Product sender `Insteadly <contact@insteadly.org>`;
   public contact `contact@insteadly.org` (Resend domain `insteadly.org`). The live host
-  remains `environment=development`; production notifications/email remain refused; no
-  host deployment or live email was performed here.
+  remains `environment=development`; production notifications/email remain refused. The
+  owner-approved live email was delivered from `contact@insteadly.org`; the complete
+  record and remaining 6C/6D/6E blockers are in
+  `docs/evidence/phase6f/live-verification.md`.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
