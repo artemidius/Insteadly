@@ -702,7 +702,9 @@ failure does.
 
 **Finalization sequence (no distributed transaction is invented):**
 
-1. the engine's attempt row has the terminal outcome and connection/fault evidence;
+1. the engine's attempt row has the terminal outcome and connection/fault evidence; the
+   calls service validates the outcome and, for booked, the appointment shape/practice/
+   time/confirmation (invalid booked is handled before any consume, per §3.4);
 2. the calls service performs the idempotent credit consume/release;
 3. it calls `FinalizeAttempt` to atomically update the request/candidate/attempt and, only
    for a validated booked outcome, insert the unique Appointment — all in the request
