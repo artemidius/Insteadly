@@ -135,8 +135,8 @@ func (s *Service) localeReviewed(locale string) bool {
 	return false
 }
 
-// EmailAvailable reports whether the off/log/test-only email path is wired. It is never
-// true for a production provider (none exists in this stage).
+// EmailAvailable reports whether an email sender is wired (log, the development Resend
+// adapter or a test fake). Production composition still refuses notifications entirely.
 func (s *Service) EmailAvailable() bool { return s != nil && s.Sender != nil }
 
 // Start runs the dispatcher/email loop until Close or context cancellation. It is

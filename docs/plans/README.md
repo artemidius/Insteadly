@@ -70,7 +70,7 @@ plan shows it cannot be reviewed safely as one increment.
 
 Kickoff: continue the accepted `docs/plans/mvp-phase6.md` under its §0 pass definition
 (mock data, placeholder legal identity `Dohn Doe, Foobar GmbH`, Stripe test mode, Resend
-sender `insteadly@job-adapter.com`, real Firebase auth). The release commit is already
+sender `Insteadly <contact@insteadly.org>`, real Firebase auth). The release commit is already
 merged to main as `06a0949` (PR #38). Base: `main` (`06a0949`). Merge authority: granted for
 this run (squash, delete branch). The primary checkout is stale and is not used; the run
 works from a clean worktree. Boundaries per `mvp-phase6.md` §8: no subscriptions/trials/
@@ -87,7 +87,7 @@ https://insteadly.org as each stage merges):
 | 2 | 6C — real Firebase auth (email/Google/Apple), consent, phone-verification attempt + blocker report, app shell and new personal dashboard replacing the legacy order landing | `phase6/auth-app` | `docs/plans/6c-auth-app.md` | 🔵 implemented; [PR #41](https://github.com/artemidius/Insteadly/pull/41) open (owner live deployment pending) |
 | 3 | 6D — Stripe test-mode pricing/checkout, credit grants/expiry, balance, receipts and purchase history | `phase6/payments-test` | `docs/plans/6d-payments-test.md` | planned |
 | 4 | 6E — clearly separated mock-backed directory/search, call cards + assistant, requests, live transcript, outcomes and appointments | `phase6/mock-flows-1` / `phase6/mock-flows-2` | `docs/plans/6e-mock-flows.md` | 6E1 merged; 6E2 implemented (PR open) |
-| 5 | 6F — Resend email integration (`insteadly@job-adapter.com`), live deployment, browser/E2E verification, screenshots, docs and final acceptance record | `phase6/email-launch` | `docs/plans/6f-email-launch.md` | planned |
+| 5 | 6F — Resend email integration (`Insteadly <contact@insteadly.org>`, public contact `contact@insteadly.org`), live deployment, browser/E2E verification, screenshots, docs and final acceptance record | `phase6/email-launch` | `docs/plans/6f-email-launch.md` | 🔵 implemented; PR open (owner live deployment pending) |
 
 The visual baseline recovered from the host backup is recorded under
 `docs/design/placeholder-baseline/`. Real legal identity/documents, real directory,

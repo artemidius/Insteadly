@@ -1,6 +1,7 @@
 package notifications
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -46,5 +47,20 @@ func TestParsePolicyFailsClosed(t *testing.T) {
 	}
 	if _, err := LoadPolicy("/nonexistent/insteadly-policy.json"); err == nil {
 		t.Error("missing policy file should fail")
+	}
+}
+
+func TestCheckedInProvisionalPhase6FPolicyIsClearlyUnreviewed(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "deploy", "phase6f", "notifications-policy.provisional.json")
+	policy, err := LoadPolicy(path)
+	if err != nil {
+		t.Fatalf("LoadPolicy: %v", err)
+	}
+	if policy.Version != "PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed" {
+		t.Errorf("version = %q", policy.Version)
+	}
+	if !policy.Defaults.CallOutcomesInApp || policy.Defaults.CallOutcomesEmail ||
+		!policy.Defaults.CreditExpiryInApp || policy.Defaults.CreditExpiryEmail {
+		t.Errorf("defaults = %+v", policy.Defaults)
 	}
 }

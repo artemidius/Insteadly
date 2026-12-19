@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/artemidius/insteadly/internal/core/ratelimit"
 )
@@ -342,16 +344,18 @@ type Translator struct {
 }
 
 // Notifications configures the Stage 5A durable notification dispatcher/email worker.
-// Enabled defaults false and requires an owner-reviewed policy file. Email provider "off"
-// is the default; only "off" and the no-network "log" sender exist in this stage, and a
-// test-only fake sender is never config-selectable. Production stays off.
+// Enabled defaults false and requires a policy file (the only committed one is the
+// provisional, unreviewed Stage 6F development fixture). Email provider "off" is the
+// default; "log" is no-network and "resend" is the development transactional sender.
+// A test-only fake sender is never config-selectable. Production stays refused.
 type Notifications struct {
 	Enabled              bool
-	PolicyFile           string // owner-reviewed policy JSON; required when enabled
+	PolicyFile           string // notification policy JSON; required when enabled
 	Tick                 time.Duration
-	EmailProvider        string        // "off" | "log"
+	EmailProvider        string        // "off" | "log" | "resend"
 	EmailFrom            string        // owner-supplied sender address; required for email
 	EmailHashKey         string        // secret; required for bounce/suppression hashing
+	ResendAPIKey         string        // secret; required when email_provider=resend
 	CreditExpiryInterval time.Duration // 0 = off; positive wires ExpireDueAll
 }
 
@@ -413,7 +417,7 @@ var (
 	demoModes                  = []string{"off", "mock"}
 	notifyChannels             = []string{"email", "sms"}
 	translatorProviders        = []string{"off", "openai", "deepseek"}
-	notificationEmailProviders = []string{"off", "log"}
+	notificationEmailProviders = []string{"off", "log", "resend"}
 	logLevels                  = []string{"debug", "info", "warn", "error"}
 	logFormats                 = []string{"text", "json"}
 	publicAnalyticsProviders   = []string{"off", "ga4"}
@@ -577,7 +581,7 @@ func (c Config) validateNotifications() error {
 		if !c.Notifications.Enabled {
 			return fmt.Errorf("config: notifications.email_provider requires notifications.enabled")
 		}
-		if !strings.Contains(c.Notifications.EmailFrom, "@") || strings.ContainsAny(c.Notifications.EmailFrom, " \t\r\n") {
+		if !validEmailFrom(c.Notifications.EmailFrom) {
 			return fmt.Errorf("config: notifications.email_from: required and must be a valid address when email is enabled")
 		}
 		if strings.TrimSpace(c.Notifications.EmailHashKey) == "" {
@@ -586,8 +590,36 @@ func (c Config) validateNotifications() error {
 		if strings.TrimSpace(c.PublicSite.Origin) == "" {
 			return fmt.Errorf("config: public_site.origin: required for generic app links when email is enabled")
 		}
+		if c.Notifications.EmailProvider == "resend" {
+			key := strings.TrimSpace(c.Notifications.ResendAPIKey)
+			if key == "" {
+				return fmt.Errorf("config: notifications.resend_api_key: required when notifications.email_provider=resend")
+			}
+			if strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+				return fmt.Errorf("config: notifications.resend_api_key: must not contain whitespace or control characters")
+			}
+		}
 	}
 	return nil
+}
+
+// validEmailFrom accepts a bare address or an RFC 5322 display-name form such as
+// "Insteadly <contact@insteadly.org>". The configured value is passed to the provider
+// verbatim, so line breaks and other control characters are rejected explicitly.
+func validEmailFrom(value string) bool {
+	if value == "" || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return false
+	}
+	addr, err := mail.ParseAddress(value)
+	if err != nil || addr.Address == "" || !strings.Contains(addr.Address, "@") ||
+		strings.ContainsAny(addr.Address, " \t\r\n") {
+		return false
+	}
+	if value == addr.Address {
+		return true
+	}
+	return strings.HasSuffix(value, "<"+addr.Address+">") &&
+		strings.TrimSpace(strings.TrimSuffix(value, "<"+addr.Address+">")) != ""
 }
 
 // validateSupport fails closed: support requires the existing Firebase session mode and
@@ -1385,6 +1417,11 @@ func (c Config) Summary() map[string]any {
 		"notify.provider":                       c.Notify.Provider,
 		"notify.webhook.channel":                c.Notify.Webhook.Channel,
 		"notify.webhook.url":                    redacted(c.Notify.Webhook.URL),
+		"notifications.enabled":                 c.Notifications.Enabled,
+		"notifications.policy_file_configured":  strings.TrimSpace(c.Notifications.PolicyFile) != "",
+		"notifications.email_provider":          c.Notifications.EmailProvider,
+		"notifications.email_from":              c.Notifications.EmailFrom,
+		"notifications.email_key_configured":    strings.TrimSpace(c.Notifications.ResendAPIKey) != "",
 		"storage.provider":                      c.Storage.Provider,
 		"storage.local.dir":                     c.Storage.Local.Dir,
 		"postgres.dsn":                          redacted(c.Storage.Postgres.DSN),

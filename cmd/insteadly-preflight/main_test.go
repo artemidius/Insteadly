@@ -76,17 +76,19 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 	}
 	lines := parseLines(t, output)
 	want := map[string]string{
-		"storage.provider":            "local",
-		"storage.reachable":           "true",
-		"migrations.expected":         "1,2,4,5,6,7,8,9,10,11,12",
-		"migrations.applied":          "not-applicable-local",
-		"migrations.version3_present": "false",
-		"notifications.enabled":       "false",
-		"retention.enabled":           "false",
-		"support.enabled":             "false",
-		"owner_gate.signoff":          "required",
-		"pilot_status":                "preflight_only_not_launched",
-		"local_preflight":             "ok",
+		"storage.provider":                   "local",
+		"storage.reachable":                  "true",
+		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12",
+		"migrations.applied":                 "not-applicable-local",
+		"migrations.version3_present":        "false",
+		"notifications.enabled":              "false",
+		"notifications.email_provider":       "off",
+		"notifications.email_key_configured": "false",
+		"retention.enabled":                  "false",
+		"support.enabled":                    "false",
+		"owner_gate.signoff":                 "required",
+		"pilot_status":                       "preflight_only_not_launched",
+		"local_preflight":                    "ok",
 	}
 	for key, value := range want {
 		if got := lines[key]; got != value {
@@ -242,6 +244,31 @@ func TestPreflightReportsSeededCountsPoliciesAndGates(t *testing.T) {
 	for _, forbidden := range []string{"preflight-user@example.test", "synthetic preflight", "notifications.json", "retention.json"} {
 		if strings.Contains(output, forbidden) {
 			t.Errorf("preflight output leaks %q", forbidden)
+		}
+	}
+}
+
+func TestPreflightReportsResendProviderPresenceOnly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("INSTEADLY_STORAGE_LOCAL_DIR", dir)
+	t.Setenv("INSTEADLY_NOTIFICATIONS_ENABLED", "true")
+	t.Setenv("INSTEADLY_NOTIFICATIONS_POLICY_FILE", writePolicy(t, "notifications.json", notificationPolicyJSON))
+	t.Setenv("INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER", "resend")
+	t.Setenv("INSTEADLY_NOTIFICATIONS_EMAIL_FROM", "contact@insteadly.org")
+	t.Setenv("INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY", "sentinel-hash-key")
+	t.Setenv("INSTEADLY_RESEND_API_KEY", "sentinel-resend-key")
+	t.Setenv("INSTEADLY_PUBLIC_SITE_ORIGIN", "https://insteadly.org")
+	output, err := runPreflight(t)
+	if err != nil {
+		t.Fatalf("preflight: %v\n%s", err, output)
+	}
+	lines := parseLines(t, output)
+	if lines["notifications.email_provider"] != "resend" || lines["notifications.email_key_configured"] != "true" {
+		t.Errorf("resend presence = %q / %q", lines["notifications.email_provider"], lines["notifications.email_key_configured"])
+	}
+	for _, forbidden := range []string{"sentinel-resend-key", "sentinel-hash-key"} {
+		if strings.Contains(output, forbidden) {
+			t.Errorf("preflight output leaked %q", forbidden)
 		}
 	}
 }

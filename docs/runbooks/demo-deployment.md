@@ -66,8 +66,12 @@ INSTEADLY_RECORDING_ENABLED=false
 INSTEADLY_PUBLIC_ANALYTICS_PROVIDER=off
 ```
 
-No provider key, Stripe secret, email credential, staff credential or real user data is on
-the host for this demo. `INSTEADLY_API_KEY` is unset; the legacy scheduler is disabled.
+This block records the original placeholder-demo launch configuration. Later stages
+(6B–6F) update keys in the same file in separate sections below; the host remains
+`environment=development`. No provider key, Stripe secret, staff credential or real user
+data was on the host for the original demo; the Resend key is staged later in the
+root-only secrets drop-in (Stage 6F below). `INSTEADLY_API_KEY` is unset; the legacy
+scheduler is disabled.
 The Firebase project ID is recorded for the later auth gate, and the owner has since
 provisioned a Firebase Admin service-account file plus Firebase web config on the host for
 the Stage 6C rollout (referenced through `INSTEADLY_FIREBASE_CREDENTIALS_FILE`; not
@@ -320,9 +324,11 @@ the shipping default. The mode is refused in production by config and app compos
 requires 6D's `catalogue.mode=payment_test` (with its own test Stripe/webhook/public-URL
 guards), refuses real telephony/STT/TTS/dialogue/translator/intake providers, and forces
 the non-dialling mock call runner, the real call scheduler, transcript capture with a 24h
-demo retention, the demo translator and checked-in in-app-only notifications. No email
-sender, Resend, real dialing, audio recording, real directory record or purchase is
-created. Calls complete with a `DEMO-...` confirmation reference and `Demo Doctor`.
+demo retention, the demo translator and checked-in in-app-only notifications. The 6E
+composition itself adds no email sender, Resend, real dialing, audio recording, real
+directory record or purchase; Stage 6F below can select the development Resend sender
+while production notifications stay refused. Calls complete with a `DEMO-...` confirmation
+reference and `Demo Doctor`.
 
 The documented browser recipe is development-only: Firebase auth, 6C's test-phone
 fallback while SMS is billing-blocked (the test marker is labelled test data and is
@@ -344,3 +350,68 @@ fixtures are loopback-only; evidence is in `docs/evidence/phase6e/`.
 Shipping/default behavior is unchanged: `demo.mode=off` keeps `AllowSynthetic=false`, no
 call-consent scope, no calls runner and no demo seeder; production still refuses demo
 mode.
+
+## Stage 6F Resend transactional email (development; owner deployment pending)
+
+The product sender is `Insteadly <contact@insteadly.org>` and the public contact email is
+`contact@insteadly.org` (Resend domain `insteadly.org` is verified for sending and for the
+`contact@insteadly.org` inbox). The product sender/public contact are the only addresses
+used in docs and check-in files; no secret value is committed.
+
+The Stage 6F host delta changes only these non-secret keys in `/etc/insteadly/insteadly.env`
+(keep every existing auth, pricing, catalogue, directory and mock-flow key):
+
+```text
+INSTEADLY_ENVIRONMENT=development
+INSTEADLY_NOTIFICATIONS_ENABLED=true
+INSTEADLY_NOTIFICATIONS_POLICY_FILE=/etc/insteadly/notifications-policy.provisional.json
+INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend
+INSTEADLY_NOTIFICATIONS_EMAIL_FROM=Insteadly <contact@insteadly.org>
+```
+
+Leave `INSTEADLY_CREDIT_EXPIRY_INTERVAL` unset/0 (the credit-expiry sweep is not enabled by
+this pass) and keep `INSTEADLY_PUBLIC_SITE_ORIGIN=https://insteadly.org`. Do not switch
+`INSTEADLY_ENVIRONMENT` to production. `/etc/insteadly/insteadly.env` stays
+`root:insteadly 0640`; it contains no secrets.
+
+`/etc/insteadly/notifications-policy.provisional.json` is installed from
+`deploy/phase6f/notifications-policy.provisional.json`. Its version
+`PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed` is explicit: it is a development
+fixture, not an owner/counsel-reviewed policy and not a production notification policy.
+It defaults in-app on and email off; email requires the account's explicit preference.
+
+`/etc/insteadly/secrets.env` remains `root:root 0600` and is read by systemd only. The
+service must load both the base env and the secrets drop-in; verify paths only with
+`systemctl show insteadly -p EnvironmentFiles` (never `-p Environment`, which can print
+values). The two notification secrets are:
+
+- `INSTEADLY_RESEND_API_KEY` — already staged; verify presence only.
+- `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` — generate once on the host if absent, without
+  printing it; otherwise reuse the existing value so old suppression hashes stay valid.
+
+Presence-only check (do not echo values):
+
+```bash
+ssh root@insteadly.org 'grep -Eq "^INSTEADLY_RESEND_API_KEY=.+" /etc/insteadly/secrets.env &&
+  echo "resend key: present" || echo "resend key: absent"'
+```
+
+The Phase 6 live demo uses its own local store at `/var/lib/insteadly/phase6-demo` (set
+through `INSTEADLY_STORAGE_LOCAL_DIR` by the 6C/demo recipe). Treat it as a **separate
+disposable demo store**; leave `/var/lib/insteadly/data` untouched. Never point demo data
+at a directory or database that may become production data.
+
+Before installing the 6F binary, uncomment `INSTEADLY_RESEND_API_KEY` in
+`/etc/insteadly/secrets.env`; earlier 6B–6E binaries do not know that name and the strict
+env loader rejects it. Back up the binary and the base env (never copy `secrets.env` to a
+second location), install the webembed artifact, restart and check `/healthz` and the
+read-only `insteadly-preflight` report. Rollback must restore **both** the backed-up binary
+and the backed-up base env: the old binary rejects the new `resend` enum while the new env
+is in place, and never restore an old secrets copy. The staged Resend key and generated
+hash key may stay. After rollback, confirm `/healthz` and record the reason/config state.
+
+The live host remains `environment=development`. `resend` is a development sender only:
+notifications/email are still refused in production, no live bounce/complaint webhook is
+configured, and no production-readiness claim is made. Live send checks use only the
+owner-approved verified address (handled by the owner); normal tests and the browser
+fixtures use loopback/fake senders only.

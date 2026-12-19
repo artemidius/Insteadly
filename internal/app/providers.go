@@ -12,6 +12,7 @@ import (
 	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	dialogueopenai "github.com/artemidius/insteadly/internal/adapters/dialogue/openai"
 	emaillog "github.com/artemidius/insteadly/internal/adapters/email/log"
+	emailresend "github.com/artemidius/insteadly/internal/adapters/email/resend"
 	identityfirebase "github.com/artemidius/insteadly/internal/adapters/identity/firebase"
 	"github.com/artemidius/insteadly/internal/adapters/intake/llm"
 	notifylog "github.com/artemidius/insteadly/internal/adapters/notify/log"
@@ -82,14 +83,17 @@ type nopCloser struct{}
 
 func (nopCloser) Close() error { return nil }
 
-// buildEmailSender wires the no-network Stage 5A sender. "fake" is never selectable
-// through configuration; only test composition imports the fake package.
+// buildEmailSender wires the no-network log sender or the development Resend adapter.
+// "fake" is never selectable through configuration; only test composition imports the
+// fake package. The Resend API key is passed straight to the adapter and never logged.
 func buildEmailSender(c config.Notifications, log *slog.Logger) (ports.EmailSender, error) {
 	switch c.EmailProvider {
 	case "", "off":
 		return nil, nil
 	case "log":
 		return emaillog.New(log), nil
+	case "resend":
+		return emailresend.New(emailresend.Config{APIKey: c.ResendAPIKey, From: c.EmailFrom, Logger: log})
 	default:
 		return nil, fmt.Errorf("unsupported email provider %q", c.EmailProvider)
 	}

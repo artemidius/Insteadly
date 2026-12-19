@@ -233,6 +233,7 @@ describe('request pages', () => {
     })
     renderAt('/app/requests/r1', <RequestDetailPage />)
     expect(await screen.findByText('Scheduled')).toBeInTheDocument()
+    expect(screen.getByText(/final transcript appears below when captured/)).toBeInTheDocument()
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel call request' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
