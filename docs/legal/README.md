@@ -6,11 +6,10 @@ not legal advice.** Do not remove the `provisional` labels on the live site, mar
 `reviewed`, or enable production auth/payments/calls until the applicable items below are
 completed and counsel has signed off.
 
-**Controller/operator:** Insteadly S.r.l., Via Campania 38A, 80017 Melito di Napoli (NA),
-Italy. Contact: **contact@insteadly.org**. The live Resend domain `insteadly.org` is verified
-for sending and receiving and the `contact@insteadly.org` inbox exists. This contact is the
-current live default; the owner must confirm it against the earlier
-`insteadly@job-adapter.com` instruction before final publication.
+**Controller/operator (owner-confirmed):** Insteadly S.r.l., Via Campania 38A, 80017
+Melito di Napoli (NA), Italy. Contact: **contact@insteadly.org**. The live Resend domain
+`insteadly.org` is verified for sending and receiving and the `contact@insteadly.org` inbox
+exists. Do not publish the earlier `insteadly@job-adapter.com` address.
 
 ## Documents
 
@@ -22,11 +21,41 @@ current live default; the owner must confirm it against the earlier
 | [legal-notice.md](legal-notice.md) | Italian e-commerce/company imprint information | `/en/legal/imprint` |
 | [subprocessors.md](subprocessors.md) | Current processors and international-transfer list | `/en/legal/subprocessors` |
 | [call-consent-and-ai-disclosure.md](call-consent-and-ai-disclosure.md) | User authority, AI disclosure, call handling and clinic-side notice/consent | `/en/legal/call-consent`; call-card confirmation |
-| [health-data-consent.md](health-data-consent.md) | Separate explicit Art. 9 consent to health/special-category data processing | New legal/consent page; call-card confirmation |
+| [health-data-consent.md](health-data-consent.md) | Separate explicit Art. 9 consent to health/special-category data processing | `/en/legal/health-data-consent`; call-card confirmation |
 | [call-transcript-consent.md](call-transcript-consent.md) | Separate explicit consent for transcription, translation and transcript storage | `/en/legal/call-transcript-consent`; call-card confirmation |
-| [refund-and-withdrawal-policy.md](refund-and-withdrawal-policy.md) | Consumer withdrawal/refund terms and process | New legal page or Terms annex; required by the consumer flow |
+| [refund-and-withdrawal-policy.md](refund-and-withdrawal-policy.md) | Consumer withdrawal/refund terms and process | `/en/legal/refund-and-withdrawal`; linked from pricing and terms |
 | [data-retention-policy.md](data-retention-policy.md) | Internal retention schedule to implement and summarize in the privacy policy | Internal; implement before production |
 | [compliance-checklist.md](compliance-checklist.md) | Counsel/owner sign-off list and known open legal risks | Internal |
+
+
+## Phase 7A pack-to-site mapping and status
+
+The Phase 7A implementation ported the public policy bodies from this pack, section by
+section, into the public-site content model. All nine public legal pages remain
+**provisional and noindex**: version `phase7-provisional-1`, effective date
+2026-12-19, with the provisional banner. This mapping records engineering work only; it
+is not legal approval, counsel review or an acceptance record for final terms.
+
+| Pack file | Site page ID / path | Status |
+|---|---|---|
+| [privacy-policy.md](privacy-policy.md) | `privacy` / `/en/legal/privacy` | Ported; provisional |
+| [terms-of-service.md](terms-of-service.md) | `terms` / `/en/legal/terms` | Ported including Annex A model withdrawal form; provisional |
+| [cookie-policy.md](cookie-policy.md) | `cookies` / `/en/legal/cookies` | Ported; provisional |
+| [legal-notice.md](legal-notice.md) | `imprint` / `/en/legal/imprint` | Ported; owner-confirmed name/address/contact, all seven registration fields remain unresolved until supplied |
+| [subprocessors.md](subprocessors.md) | `subprocessors` / `/en/legal/subprocessors` | Ported; final provider list and contracts still pending |
+| [call-consent-and-ai-disclosure.md](call-consent-and-ai-disclosure.md) | `call-consent` / `/en/legal/call-consent` | Ported; provisional; one of the three call-card consents |
+| [health-data-consent.md](health-data-consent.md) | `health-data-consent` / `/en/legal/health-data-consent` | Ported; provisional; one of the three call-card consents |
+| [call-transcript-consent.md](call-transcript-consent.md) | `call-transcript-consent` / `/en/legal/call-transcript-consent` | Ported; provisional; one of the three call-card consents |
+| [refund-and-withdrawal-policy.md](refund-and-withdrawal-policy.md) | `refund-and-withdrawal` / `/en/legal/refund-and-withdrawal` | Ported; provisional; linked from terms and pricing |
+| [data-retention-policy.md](data-retention-policy.md) | Not ported | Internal; implement and approve before production |
+| [compliance-checklist.md](compliance-checklist.md) | Not ported | Internal |
+
+The account-creation consent manifest remains privacy + terms only. The call-card consent
+manifest requires the three separate documents in the fixed order `call-consent`,
+`health-data-consent`, `call-transcript-consent`. Production startup now runs a strict
+read-only legal gate: it refuses while the registration identity fields are incomplete or
+any legal page is provisional, unresolved or not versioned/dated. With today's content,
+production startup is intentionally refused.
 
 ## Non-negotiable placeholders to complete before publication
 

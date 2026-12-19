@@ -50,6 +50,7 @@ func seedTranscriptCallRequest(t *testing.T) transcriptSeed {
 	}
 	docs := []domain.LegalAcceptance{
 		{DocumentID: "call-consent", Version: "fixture-call-consent-1"},
+		{DocumentID: "health-data-consent", Version: "fixture-health-data-consent-1"},
 		{DocumentID: "call-transcript-consent", Version: "fixture-call-transcript-consent-1"},
 	}
 	var candidateID string

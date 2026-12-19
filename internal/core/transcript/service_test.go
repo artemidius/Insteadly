@@ -311,6 +311,7 @@ func (c consentSource) RequiredCallConsentDocuments(context.Context, string) ([]
 
 var testDocs = []domain.LegalDocumentVersion{
 	{ID: "call-consent", Version: "fixture-call-consent-1"},
+	{ID: "health-data-consent", Version: "fixture-health-data-consent-1"},
 	{ID: "call-transcript-consent", Version: "fixture-call-transcript-consent-1"},
 }
 
@@ -326,6 +327,16 @@ func consentedRequest(id domain.CallRequestID, user domain.UserID, locale, lang 
 		DocumentID: domain.AuthorizationConsentDocumentID, Version: "attested",
 	})
 	return req
+}
+
+func removeConsent(consents []domain.LegalAcceptance, documentID string) []domain.LegalAcceptance {
+	out := make([]domain.LegalAcceptance, 0, len(consents))
+	for _, consent := range consents {
+		if consent.DocumentID != documentID {
+			out = append(out, consent)
+		}
+	}
+	return out
 }
 
 func callFor(id domain.CallID, req domain.CallRequest, number int) domain.CallAttempt {
@@ -478,9 +489,9 @@ func TestFeatureConsentAndLanguageGates(t *testing.T) {
 	clock := newTestClock(now)
 	owner := domain.UserID("owner")
 
-	// Missing transcript consent: the sink drops capture and reads are 403-equivalent.
+	// Missing health-data consent: the sink drops capture and reads are 403-equivalent.
 	req := consentedRequest("request-no-consent", owner, "en", "de")
-	req.Consents = req.Consents[:len(req.Consents)-2] // drop call-transcript-consent
+	req.Consents = removeConsent(req.Consents, "health-data-consent")
 	call := callFor("call-no-consent", req, 1)
 	store := newMemStore([]domain.CallRequest{req}, []domain.CallAttempt{call})
 	svc := newService(store, clock, nil)

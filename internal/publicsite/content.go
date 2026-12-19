@@ -99,12 +99,69 @@ type Page struct {
 	Legal bool `json:"-"`
 }
 
-// LegalIdentity is the owner-supplied legal identity. Empty fields are intentional until
-// the owner and counsel approve them.
+// LegalIdentity is the owner-supplied legal identity. Empty registration fields are
+// intentional until the owner and counsel approve them; production refuses until
+// IdentityComplete passes.
 type LegalIdentity struct {
-	EntityName        string `json:"entity_name"`
-	RegisteredAddress string `json:"registered_address"`
-	ContactEmail      string `json:"contact_email"`
+	EntityName          string `json:"entity_name"`
+	RegisteredAddress   string `json:"registered_address"`
+	ContactEmail        string `json:"contact_email"`
+	VATNumber           string `json:"vat_number"`
+	TaxCode             string `json:"tax_code"`
+	REANumber           string `json:"rea_number"`
+	RegistrationCourt   string `json:"registration_court"`
+	ShareCapital        string `json:"share_capital"`
+	PEC                 string `json:"pec"`
+	LegalRepresentative string `json:"legal_representative"`
+}
+
+type legalIdentityField struct {
+	name  string
+	value string
+}
+
+func legalIdentityFields(l LegalIdentity) []legalIdentityField {
+	return []legalIdentityField{
+		{"entity_name", l.EntityName},
+		{"registered_address", l.RegisteredAddress},
+		{"contact_email", l.ContactEmail},
+		{"vat_number", l.VATNumber},
+		{"tax_code", l.TaxCode},
+		{"rea_number", l.REANumber},
+		{"registration_court", l.RegistrationCourt},
+		{"share_capital", l.ShareCapital},
+		{"pec", l.PEC},
+		{"legal_representative", l.LegalRepresentative},
+	}
+}
+
+var legalIdentityPlaceholderMarkers = []string{
+	"{{", "}}", "[", "]", "to be provided", "to-be-provided", "tbd", "tbc", "todo", "placeholder", "n/a",
+}
+
+// IdentityComplete is the single production legal-identity check: name, address,
+// contact and all seven registration fields must be present and must not contain a
+// literal placeholder marker. Published formatting is preserved, not normalised.
+func (l LegalIdentity) IdentityComplete() error {
+	var invalid []string
+	for _, field := range legalIdentityFields(l) {
+		value := strings.TrimSpace(field.value)
+		if value == "" {
+			invalid = append(invalid, field.name+" (missing)")
+			continue
+		}
+		lower := strings.ToLower(value)
+		for _, marker := range legalIdentityPlaceholderMarkers {
+			if strings.Contains(lower, marker) {
+				invalid = append(invalid, field.name+" (placeholder)")
+				break
+			}
+		}
+	}
+	if len(invalid) > 0 {
+		return fmt.Errorf("legal identity incomplete: %s", strings.Join(invalid, ", "))
+	}
+	return nil
 }
 
 // CrawlerPolicy is the data-driven robots policy.
@@ -143,9 +200,16 @@ var (
 )
 
 var legalTokenFields = map[string]func(LegalIdentity) string{
-	"entity_name":        func(l LegalIdentity) string { return l.EntityName },
-	"registered_address": func(l LegalIdentity) string { return l.RegisteredAddress },
-	"contact_email":      func(l LegalIdentity) string { return l.ContactEmail },
+	"entity_name":          func(l LegalIdentity) string { return l.EntityName },
+	"registered_address":   func(l LegalIdentity) string { return l.RegisteredAddress },
+	"contact_email":        func(l LegalIdentity) string { return l.ContactEmail },
+	"vat_number":           func(l LegalIdentity) string { return l.VATNumber },
+	"tax_code":             func(l LegalIdentity) string { return l.TaxCode },
+	"rea_number":           func(l LegalIdentity) string { return l.REANumber },
+	"registration_court":   func(l LegalIdentity) string { return l.RegistrationCourt },
+	"share_capital":        func(l LegalIdentity) string { return l.ShareCapital },
+	"pec":                  func(l LegalIdentity) string { return l.PEC },
+	"legal_representative": func(l LegalIdentity) string { return l.LegalRepresentative },
 }
 
 // allowedAppPaths are the only non-content destinations public actions may use. They are
@@ -771,8 +835,8 @@ func validateTokens(text string, page *Page, c *Content) error {
 		if !ok {
 			return fmt.Errorf("unknown legal token %q", match[0])
 		}
-		if page.Reviewed && strings.TrimSpace(field(c.Identity)) == "" {
-			return fmt.Errorf("unresolved legal token %q in a reviewed page", match[0])
+		if !page.Provisional && strings.TrimSpace(field(c.Identity)) == "" {
+			return fmt.Errorf("unresolved legal token %q in a final page", match[0])
 		}
 	}
 	// Any remaining mustache is an unresolved placeholder.

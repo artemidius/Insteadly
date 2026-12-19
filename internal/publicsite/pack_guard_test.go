@@ -79,6 +79,13 @@ func isTestOrFixturePath(rel string) bool {
 	return false
 }
 
+// isLegalContentPath exempts the ported legal pack, whose Terms must state the current
+// pack facts as contract text. The guard still scans public-site code and the SPA.
+func isLegalContentPath(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	return strings.Contains(rel, "/content/") && strings.Contains(rel, "/legal/")
+}
+
 // TestPackFactsAreNotDuplicatedOutsideSeedAndTests is the plan §6.1 guard: the pack
 // numbers are server-owned seed data and must not be copied into public-site production
 // code or the SPA source. The seed itself lives in the separate catalogue adapter.
@@ -110,7 +117,7 @@ func TestPackFactsAreNotDuplicatedOutsideSeedAndTests(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if isTestOrFixturePath(rel) {
+			if isTestOrFixturePath(rel) || isLegalContentPath(rel) {
 				return nil
 			}
 			data, err := os.ReadFile(path)

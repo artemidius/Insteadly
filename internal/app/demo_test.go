@@ -50,11 +50,15 @@ func TestStage6EDemoCompositionWiresLabelledDataAndCallConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !requirements.Legal.Ready || len(requirements.Legal.Required) != 2 {
-		t.Fatalf("requirements = %+v, want two ready provisional call-consent documents", requirements.Legal)
+	if !requirements.Legal.Ready || len(requirements.Legal.Required) != 3 {
+		t.Fatalf("requirements = %+v, want three ready provisional call-consent documents", requirements.Legal)
 	}
-	ids := []string{requirements.Legal.Required[0].ID, requirements.Legal.Required[1].ID}
-	if ids[0] != "call-consent" || ids[1] != "call-transcript-consent" {
+	ids := []string{
+		requirements.Legal.Required[0].ID,
+		requirements.Legal.Required[1].ID,
+		requirements.Legal.Required[2].ID,
+	}
+	if ids[0] != "call-consent" || ids[1] != "health-data-consent" || ids[2] != "call-transcript-consent" {
 		t.Errorf("call-consent ids = %v", ids)
 	}
 	if a.CallsRunner != nil || a.CallsAgent != nil {
@@ -127,14 +131,14 @@ func TestStage6EDemoCompositionWiresLabelledDataAndCallConsent(t *testing.T) {
 	if request.ID == "" || confirmed.Status != domain.CallCardConfirmed {
 		t.Errorf("confirmed card/request = %+v / %+v", confirmed, request)
 	}
-	if len(confirmed.ConsentSnapshot) != 2 {
-		t.Fatalf("consent snapshot = %+v, want both documents", confirmed.ConsentSnapshot)
+	if len(confirmed.ConsentSnapshot) != 3 {
+		t.Fatalf("consent snapshot = %+v, want all three documents", confirmed.ConsentSnapshot)
 	}
 	snapshotIDs := map[string]bool{}
 	for _, doc := range confirmed.ConsentSnapshot {
 		snapshotIDs[doc.DocumentID] = true
 	}
-	if !snapshotIDs["call-consent"] || !snapshotIDs["call-transcript-consent"] {
+	if !snapshotIDs["call-consent"] || !snapshotIDs["health-data-consent"] || !snapshotIDs["call-transcript-consent"] {
 		t.Errorf("consent snapshot ids = %v", snapshotIDs)
 	}
 }

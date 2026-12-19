@@ -4,11 +4,11 @@
   "locale": "en",
   "title": "Imprint (provisional)",
   "eyebrow": "Legal",
-  "description": "Provisional imprint information for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "description": "Provisional imprint information for Insteadly under the owner-confirmed operator identity. Registration details and counsel review are still pending; this is not final legal or compliance approval.",
   "reviewed": true,
   "provisional": true,
   "updated": "2026-12-19",
-  "version": "phase6-placeholder-1",
+  "version": "phase7-provisional-1",
   "effective_date": "2026-12-19",
   "actions": [
     {
@@ -42,20 +42,141 @@
     {
       "type": "heading",
       "level": 2,
-      "text": "Contact"
+      "text": "VAT number"
     },
     {
       "type": "paragraph",
-      "text": "{{legal.contact_email}}"
+      "text": "{{legal.vat_number}}"
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "Service"
+      "text": "Tax code"
     },
     {
       "type": "paragraph",
-      "text": "Insteadly is an AI voice assistant that makes appointment requests to medical practices on behalf of users. It does not provide medical advice and is not an emergency service."
+      "text": "{{legal.tax_code}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "REA number"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.rea_number}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Registration court"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.registration_court}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Share capital"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.share_capital}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "PEC (certified email)"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.pec}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Legal representative"
+    },
+    {
+      "type": "paragraph",
+      "text": "{{legal.legal_representative}}"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Email: {{legal.contact_email}}"
+    },
+    {
+      "type": "paragraph",
+      "text": "Website: https://insteadly.org"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The Service"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly is an AI voice assistant that makes telephone appointment requests to medical practices on behalf of users. It is not a medical practice, does not provide medical advice, diagnosis or treatment, and is not an emergency service. A medical practice remains responsible for its own appointment decisions, care and records."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Online disputes"
+    },
+    {
+      "type": "paragraph",
+      "text": "Consumers can find information about their rights and the competent consumer dispute-resolution routes in our Terms of Service. The European Commission's Online Dispute Resolution platform has been discontinued; a consumer may use the competent ADR entity or consumer authority available to them. We are not obliged to participate in a particular ADR body unless the law requires it."
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Terms of Service",
+          "page": "terms"
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Hosting"
+    },
+    {
+      "type": "paragraph",
+      "text": "The website and application are hosted by Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen, Germany, with infrastructure in the European Union. The current processor list is on the Subprocessors page."
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Subprocessors",
+          "page": "subprocessors"
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Copyright and content"
+    },
+    {
+      "type": "paragraph",
+      "text": "Unless otherwise stated, the content, design and code of the Service are protected by copyright and other rights. You may not copy, modify or redistribute them except as allowed by law or with our permission. Third-party names and marks belong to their owners."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Questions about this notice: {{legal.contact_email}}."
     }
   ]
 }

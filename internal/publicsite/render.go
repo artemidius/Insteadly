@@ -119,7 +119,7 @@ type view struct {
 // Msg returns the localized chrome string for key.
 func (v view) Msg(key string) string { return v.Messages[key] }
 
-func resolveLegalTokens(text string, identity LegalIdentity, draftToken string, reviewed bool) string {
+func resolveLegalTokens(text string, identity LegalIdentity, draftToken string, final bool) string {
 	if !strings.Contains(text, "{{") {
 		return text
 	}
@@ -134,7 +134,7 @@ func resolveLegalTokens(text string, identity LegalIdentity, draftToken string, 
 		}
 		value := strings.TrimSpace(field(identity))
 		if value == "" {
-			if reviewed {
+			if final {
 				return token // validation catches this; render nothing silently
 			}
 			return draftToken
@@ -184,11 +184,11 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 	if page == nil {
 		return view{}, fmt.Errorf("publicsite: render without page or not-found marker")
 	}
-	v.Title = resolveLegalTokens(page.Title, s.content.Identity, messages["draft_token"], page.Reviewed)
-	v.TitleAccent = resolveLegalTokens(page.TitleAccent, s.content.Identity, messages["draft_token"], page.Reviewed)
-	v.Eyebrow = resolveLegalTokens(page.Eyebrow, s.content.Identity, messages["draft_token"], page.Reviewed)
-	v.Lead = resolveLegalTokens(page.Lead, s.content.Identity, messages["draft_token"], page.Reviewed)
-	v.Description = resolveLegalTokens(page.Description, s.content.Identity, messages["draft_token"], page.Reviewed)
+	v.Title = resolveLegalTokens(page.Title, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
+	v.TitleAccent = resolveLegalTokens(page.TitleAccent, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
+	v.Eyebrow = resolveLegalTokens(page.Eyebrow, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
+	v.Lead = resolveLegalTokens(page.Lead, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
+	v.Description = resolveLegalTokens(page.Description, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
 	v.DocumentTitle = v.Title
 	if v.TitleAccent != "" {
 		v.DocumentTitle += " " + v.TitleAccent
@@ -215,7 +215,7 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 	v.Canonical, v.Hreflangs, v.RobotsMeta = s.seoFor(locale, page, opts.host, opts.indexable)
 	v.JSONLD = s.jsonLD(locale, page, opts.indexable, v.Canonical)
 	resolve := func(text string) string {
-		return resolveLegalTokens(text, s.content.Identity, messages["draft_token"], page.Reviewed)
+		return resolveLegalTokens(text, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
 	}
 	v.Actions = s.buildLinks(page.Locale, page.Actions, resolve)
 	v.Blocks = s.buildBlocks(locale, page, opts, messages)
@@ -255,7 +255,7 @@ func (s *Site) footerGroups(locale string, messages map[string]string, current *
 		groups = append(groups, footerGroup{ID: "footer-company", Title: messages["footer_company"], Links: s.footerPageLinks(locale, companyPages, current)})
 	}
 
-	legalOrder := []string{"privacy", "terms", "cookies", "imprint", "subprocessors"}
+	legalOrder := []string{"privacy", "terms", "refund-and-withdrawal", "cookies", "imprint", "subprocessors", "call-consent", "health-data-consent", "call-transcript-consent"}
 	orderedLegal := make([]*Page, 0, len(legalPages))
 	seen := make(map[string]bool, len(legalPages))
 	for _, id := range legalOrder {
@@ -324,7 +324,7 @@ func (s *Site) buildLinks(locale string, links []BlockLink, resolve func(string)
 func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messages map[string]string) []blockView {
 	draftToken := messages["draft_token"]
 	resolve := func(text string) string {
-		return resolveLegalTokens(text, s.content.Identity, draftToken, page.Reviewed)
+		return resolveLegalTokens(text, s.content.Identity, draftToken, page.Reviewed && !page.Provisional)
 	}
 	blocks := make([]blockView, 0, len(page.Blocks)+1)
 	if page.ID == "pricing" && s.options.PaymentTest {

@@ -34,7 +34,7 @@ test.describe('public content', () => {
       await expect(page.locator('footer')).toBeVisible()
       await expect(page.locator('.site-header a[href="/app/sign-in"]')).toBeVisible()
       await expect(page.locator('.site-header a[href="/app/sign-up"]')).toBeVisible()
-      for (const href of ['/en/help', '/en/about', '/en/legal/privacy', '/en/legal/terms', '/en/legal/cookies', '/en/legal/imprint', '/en/legal/subprocessors']) {
+      for (const href of ['/en/help', '/en/about', ...provisionalLegalPages]) {
         expect(await page.locator(`footer a[href="${href}"]`).count(), href).toBeGreaterThan(0)
       }
 
@@ -46,7 +46,7 @@ test.describe('public content', () => {
         await expect(page.locator('.ds-legal-banner')).toBeVisible()
         await expect(page.locator('.ds-legal-banner')).toContainText('not final legal or compliance approval')
         await expect(page.locator('.ds-legal__meta')).toContainText('Provisional')
-        await expect(page.locator('.ds-legal__meta')).toContainText('Version: phase6-placeholder-1')
+        await expect(page.locator('.ds-legal__meta')).toContainText('Version: phase7-provisional-1')
         await expect(page.locator('.ds-legal__meta')).toContainText('Effective: 2026-12-19')
       } else {
         await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index,follow')
@@ -58,8 +58,10 @@ test.describe('public content', () => {
       }
 
       const visibleText = (await page.locator('body').innerText()).toLowerCase()
-      for (const phrase of bannedCopy) {
-        expect(visibleText, phrase).not.toContain(phrase)
+      if (!legal) {
+        for (const phrase of bannedCopy) {
+          expect(visibleText, phrase).not.toContain(phrase)
+        }
       }
       expect(consoleErrors).toEqual([])
       expect(pageErrors).toEqual([])

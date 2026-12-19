@@ -4,11 +4,11 @@
   "locale": "en",
   "title": "Subprocessors (provisional)",
   "eyebrow": "Legal",
-  "description": "Provisional subprocessor information for Insteadly. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "description": "Provisional subprocessor information for Insteadly. The final provider list and counsel review are still pending; this is not final legal or compliance approval.",
   "reviewed": true,
   "provisional": true,
   "updated": "2026-12-19",
-  "version": "phase6-placeholder-1",
+  "version": "phase7-provisional-1",
   "effective_date": "2026-12-19",
   "actions": [
     {
@@ -22,49 +22,127 @@
       "type": "provisional_notice"
     },
     {
-      "type": "heading",
-      "level": 2,
-      "text": "Who is responsible"
+      "type": "paragraph",
+      "text": "Controller: Insteadly S.r.l., Via Campania 38A, 80017 Melito di Napoli (NA), Italy. Contact: contact@insteadly.org."
     },
     {
       "type": "paragraph",
-      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+      "text": "We use the following service providers (processors or, where stated, independent controllers) to operate the Service. They may process personal data only as described in our Privacy Policy and their contracts with us. We require Article 28 GDPR data-processing terms and appropriate transfer safeguards where data leaves the EEA. A provider is added to this page before it receives live production data."
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "Current service"
+      "text": "1. Hosting, authentication, payments and email"
+    },
+    {
+      "type": "table",
+      "headers": [
+        "Provider (contracting entity)",
+        "Purpose",
+        "Location"
+      ],
+      "rows": [
+        [
+          "Hetzner Online GmbH",
+          "Cloud hosting, application servers and storage",
+          "Germany / Finland (EU)"
+        ],
+        [
+          "Google Ireland Limited / Google LLC (Firebase)",
+          "Account authentication (email/password, Google sign-in, phone verification), security/reCAPTCHA and related identity services",
+          "Ireland / United States"
+        ],
+        [
+          "Apple Distribution International Limited",
+          "“Sign in with Apple” authentication",
+          "Ireland / United States"
+        ],
+        [
+          "Stripe Payments Europe, Ltd. / Stripe, Inc.",
+          "Payment processing, hosted Checkout, receipts/invoices, fraud and payment dispute handling",
+          "Ireland / United States"
+        ],
+        [
+          "Resend, Inc.",
+          "Transactional email delivery and bounce/complaint processing",
+          "United States"
+        ]
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "2. Call processing and AI providers"
     },
     {
       "type": "paragraph",
-      "text": "The current demo runs without live payment, telephony or email providers. No subprocessor receives health or call data from this demo."
+      "text": "These providers are enabled only after the corresponding production gates, DPAs and transfer assessments are approved. They are the intended production stack; the final list must be confirmed with counsel/owner and kept current."
     },
     {
-      "type": "heading",
-      "level": 2,
-      "text": "Service categories"
-    },
-    {
-      "type": "list",
-      "items": [
-        "Hosting and storage for the application and its data.",
-        "Payment processing if paid call packs are enabled.",
-        "Telephony and speech services for calls when live calling is enabled.",
-        "Email delivery for notifications and support when email is enabled."
+      "type": "table",
+      "headers": [
+        "Provider",
+        "Purpose",
+        "Location / transfer position"
+      ],
+      "rows": [
+        [
+          "Twilio Inc. / Twilio Ireland Limited (final contracting entity to be confirmed)",
+          "Outbound telephony, caller ID, call control and media streams",
+          "Ireland / United States; DPA/SCC required"
+        ],
+        [
+          "GRQ Digital Capital LLC (Giggy)",
+          "Speech-to-text, text-to-speech and live voice processing",
+          "United States; DPA/SCC and transfer assessment required"
+        ],
+        [
+          "OpenAI (OpenAI Ireland Limited / OpenAI OpCo, LLC) — recommended production provider",
+          "Dialogue/AI call handling, translation and/or intake assistance, with EU data-residency arrangements where available",
+          "EU/US; DPA, SCC and transfer assessment required"
+        ],
+        [
+          "DeepSeek",
+          "Not approved for production health data. It is not part of the approved production stack unless counsel expressly approves it with a DPIA/TIA and the provider is added here.",
+          "PRC; high-risk transfer — do not enable for live health data without approval"
+        ]
       ]
     },
     {
       "type": "paragraph",
-      "text": "Before a provider processes personal data for a live service, it will be named on this page with its purpose. No vendor, provider or credential is listed here until that step is complete."
+      "text": "The final production provider selection must respect the health-data restrictions in the Privacy Policy and the legal pack. The subprocessor list must not be published with a provider that is not under contract."
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "Contact"
+      "text": "3. Other processing"
+    },
+    {
+      "type": "list",
+      "items": [
+        "We use Firebase/Google authentication data and Stripe hosted checkout; those providers may act as independent controllers for some of their own fraud/security or payment functions under their terms. Their notices apply to those functions.",
+        "Payment card data is handled by Stripe; we do not store full card numbers.",
+        "Email notifications are sent through Resend with the approved sender identity. The production sender is contact@insteadly.org.",
+        "Medical practices that receive a call are separate service recipients/controllers for their own records. They are not listed as our subprocessors."
+      ]
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "4. International transfers"
     },
     {
       "type": "paragraph",
-      "text": "Questions about subprocessors can be sent to {{legal.contact_email}}."
+      "text": "Our main hosting is in the EU. Some providers process data in the United States or, if approved, another country. Where required, we use adequacy decisions or the European Commission's Standard Contractual Clauses with supplementary measures. Contact us at contact@insteadly.org for information about the applicable safeguards."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "5. Changes"
+    },
+    {
+      "type": "paragraph",
+      "text": "We will update this page before adding or changing a processor that receives live personal data. You can contact us for the current list or for a copy of the relevant processing terms where required by law."
     }
   ]
 }

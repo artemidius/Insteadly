@@ -70,19 +70,45 @@ func TestFirebaseAppWiresIdentityWithoutPasswordHasher(t *testing.T) {
 
 func TestProductionAppRefusesUnsupportedModes(t *testing.T) {
 	stubIdentityBuilder(t)
+	store, err := local.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legal := legalfake.New()
 	cfg := firebaseAppConfig(t)
 	cfg.Environment = "production"
 	cfg.Firebase.EmulatorHost = "127.0.0.1:9099"
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "emulator") {
+	if err := validateFirebaseStartupWithLegal(cfg, legal, "en", store); err == nil || !strings.Contains(err.Error(), "emulator") {
 		t.Fatalf("production emulator err = %v", err)
 	}
 
 	cfg = testConfig(t)
 	cfg.Environment = "production"
 	cfg.Auth = config.Auth{Mode: "cookie", SessionTTL: time.Hour, CookieName: "insteadly_session", BcryptCost: 4}
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "firebase") {
+	if err := validateFirebaseStartupWithLegal(cfg, legal, "en", store); err == nil || !strings.Contains(err.Error(), "firebase") {
 		t.Fatalf("production cookie err = %v", err)
 	}
+}
+
+func TestProductionAppFailsClosedOnProvisionalLegalContent(t *testing.T) {
+	stubIdentityBuilder(t)
+	cfg := firebaseAppConfig(t)
+	cfg.Environment = "production"
+	_, err := New(cfg)
+	if err == nil || !strings.Contains(err.Error(), "production legal gate") {
+		t.Fatalf("production legal gate err = %v", err)
+	}
+	t.Logf("production startup refused: %v", err)
+	a, err := New(firebaseAppConfig(t))
+	if err != nil {
+		t.Fatalf("development fixture content must still start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.Close(ctx)
+		_ = a.CloseStorage()
+	})
 }
 
 func TestProductionRequiresReviewedLegalAndNoLegacyPasswords(t *testing.T) {

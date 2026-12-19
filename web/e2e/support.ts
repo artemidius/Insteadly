@@ -28,9 +28,13 @@ export const reviewedPages = [
 export const provisionalLegalPages = [
   '/en/legal/privacy',
   '/en/legal/terms',
+  '/en/legal/refund-and-withdrawal',
   '/en/legal/cookies',
   '/en/legal/imprint',
   '/en/legal/subprocessors',
+  '/en/legal/call-consent',
+  '/en/legal/health-data-consent',
+  '/en/legal/call-transcript-consent',
 ]
 
 export const publicPages = [...reviewedPages, ...provisionalLegalPages]
