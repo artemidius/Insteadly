@@ -301,7 +301,7 @@ func TestStage6EDemoSeedCreatesLabelledDataIdempotently(t *testing.T) {
 	}
 	found := false
 	for _, item := range notifications.Notifications {
-		if string(item.SubjectID) == first.RequestID {
+		if item.SubjectID == first.RequestID {
 			found = true
 		}
 	}

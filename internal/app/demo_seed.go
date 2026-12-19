@@ -270,7 +270,7 @@ func (s *DemoSeeder) waitForNotification(ctx context.Context, userID domain.User
 		page, err := a.Notifications.List(ctx, userID, 100, "")
 		if err == nil {
 			for _, item := range page.Notifications {
-				if item.SubjectType == domain.NotificationSubjectCallRequest && string(item.SubjectID) == string(requestID) {
+				if item.SubjectType == domain.NotificationSubjectCallRequest && item.SubjectID == string(requestID) {
 					return nil
 				}
 			}
