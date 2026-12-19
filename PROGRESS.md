@@ -15,10 +15,11 @@
   merged as PR #30 (`3661e64`); Stage 3B Stripe test-mode packs/credits merged as PR #31
   (`920f51c`). Real Stripe test-mode purchase and full refund were verified after merge
   (dispute evidence remains unrun). **Stage 4A scheduling/calls/credits/outcomes/
-  appointments is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`** (migration
-  `0007_call_requests_scheduling.sql`; applied set `{1,2,4,5,6,7}`; no version 3). Stage 4B
-  live transcript/translation and migration 0008 remain not started; real-phone, G3a/b/c,
-  legal/provider and consumer/tax/credit-term gates remain open.
+  appointments is merged as [PR #32](https://github.com/artemidius/Insteadly/pull/32)
+  (`8bf1034`)** (migration `0007_call_requests_scheduling.sql`; applied set
+  `{1,2,4,5,6,7}`; no version 3). Stage 4B live transcript/translation and migration 0008
+  are in implementation; real-phone, G3a/b/c, legal/provider and
+  consumer/tax/credit-term gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -124,13 +125,13 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 3 Stage 4A — scheduling, calls, credit integration,
-  outcomes and appointments is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`. Stage 4B (live
-  translated transcript, translation worker/adapters, transcript storage/SSE/UI,
-  migration 0008) is not implemented. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
-- **First action of the next session:** review/merge 4A, then implement 4B separately; keep
-  the existing call engine and use fake telephony/translation providers. Promote the
-  existing real-phone M0/M1 gates when an operator and controlled destination are ready.
+- **Current chunk:** MVP Phase 3 Stage 4B — live translated transcript, translation
+  worker/adapters, transcript storage/SSE/UI and migration 0008 on `feat/mvp-phase4b`.
+  Stage 4A is merged. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
+- **First action of the next session:** implement 4B separately without changing 4A
+  scheduling/credit/outcome semantics; use the fake translator and loopback providers, and
+  keep all live/legal/provider gates open. Promote the existing real-phone M0/M1 gates when
+  an operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -181,6 +182,20 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-18/19 — MVP Stage 4A merged (Europe/Vienna)
+
+- Stage 4A call-request scheduling, existing-engine reuse through the `call_attempts`
+  composition, credit reserve/consume/release, structured outcomes, tool-confirmed
+  appointments, owner cancellation, durable kill switch, APIs/SSE/UI and migration
+  `0007_call_requests_scheduling.sql` merged as PR #32 (`8bf1034`). The final code passed
+  all four CI jobs and multiple independent review rounds covering provider trust
+  boundaries, durable cancel precedence, crash-safe two-phase finalization, recovery,
+  reservation eligibility, profile/timezone persistence, legacy JSON and no 4B scope.
+- Open gates unchanged: real-phone M0/M1, G3a/b/c, G1 legal/call consent, D6/provider
+  approval, G2 directory, G4 terms/refund/dispute, production auth/deployment,
+  retention/support. Stage 4B live translated transcript and migration 0008 remain to be
+  implemented; no gate is closed by 4A.
 
 ### 2026-12-18/19 — MVP Stages 1–3 merged and Stage 3B real Stripe test-mode verification (Europe/Vienna)
 
