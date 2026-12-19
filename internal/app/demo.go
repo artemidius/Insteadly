@@ -88,14 +88,6 @@ func applyDemoRuntimeConfig(cfg config.Config) config.Config {
 	return cfg
 }
 
-// demoAllowTestPhone is the explicit "test-verified phone may use mock calls, never real
-// calls" rule. The isolated marker is accepted by the call scheduler only when demo mode
-// is on, 6C's non-production fallback flag is on and Firebase auth owns the marker.
-func demoAllowTestPhone(cfg config.Config) bool {
-	return demoModeEnabled(cfg) && cfg.Auth.TestPhoneFallback && cfg.Auth.Mode == "firebase" &&
-		cfg.Environment != "production"
-}
-
 // newDemoDirectory builds the labelled demo directory reader. AllowSynthetic is set by
 // this composition only; the shipping composition keeps it false and never imports the
 // demo dataset.

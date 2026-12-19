@@ -353,11 +353,6 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("identity provider: %w", err)
 		}
 		firebaseAuth = coreauth.NewFirebaseService(authStore, identityStore, identityProv, publicSite, cfg.Auth.SessionTTL)
-		firebaseAuth.ConfigureTestPhoneFallback(cfg.Auth.TestPhoneFallback, cfg.Environment)
-		if cfg.Auth.TestPhoneFallback {
-			log.Warn("auth test phone fallback enabled: test mode only, no SMS is sent",
-				"environment", cfg.Environment)
-		}
 	} else {
 		if cfg.Environment == "production" {
 			return nil, fmt.Errorf("production requires auth.mode=firebase")
@@ -510,7 +505,6 @@ func New(cfg config.Config) (*App, error) {
 		}
 		callsService.Runner = callsRunner
 	}
-	callsService.AllowTestPhone = demoAllowTestPhone(cfg)
 	if demoMock {
 		// The durable dialing switch is enabled only alongside the mock runner. With no
 		// real runner and only stub providers the switch cannot place a real call.
@@ -898,9 +892,6 @@ func validateFirebaseStartupWithLegal(cfg config.Config, legal ports.LegalDocume
 	}
 	if cfg.Environment == "production" && strings.TrimSpace(cfg.Firebase.EmulatorHost) != "" {
 		return fmt.Errorf("firebase auth emulator is refused in production")
-	}
-	if cfg.Auth.TestPhoneFallback && cfg.Environment == "production" {
-		return fmt.Errorf("auth test phone fallback is refused in production")
 	}
 	if cfg.Environment != "production" {
 		return nil

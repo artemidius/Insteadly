@@ -12,8 +12,8 @@ import { outcomeLabel, requestStatusLabel } from './labels'
 export function RequestsPage() {
   const { t, formatDateTime } = useI18n()
   const { navigate } = useRouter()
-  const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const { user } = useAuth()
+  const phoneReady = phoneRequirementMet(user)
   const [requests, setRequests] = useState<CallRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 
 import { api } from '../api'
 import { useAuth } from '../auth/AuthProvider'
-import { phoneIsTestVerified, phoneRequirementMet } from '../auth/phoneGate'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
 import { PageHeader } from '../shell/AppShell'
@@ -150,7 +150,7 @@ function notificationKindLabel(kind: string, t: (key: string) => string): string
 export function Dashboard() {
   const { user, config } = useAuth()
   const { t, formatDate, formatDateTime } = useI18n()
-  const phoneReady = phoneRequirementMet(user, config)
+  const phoneReady = phoneRequirementMet(user)
   const balance = useSection(Boolean(user), () => api.creditBalance())
   const purchases = useSection(Boolean(user), () => api.creditPurchases())
   const requests = useSection(phoneReady, () => api.listCallRequests())
@@ -471,11 +471,7 @@ export function Dashboard() {
             <dt>{t('account_phone')}</dt>
             <dd>
               {phoneReady
-                ? `${user.phone_number ?? ''} · ${
-                    phoneIsTestVerified(user, config)
-                      ? t('account_phone_test_verified')
-                      : t('account_phone_verified')
-                  }`
+                ? `${user.phone_number ?? ''} · ${t('account_phone_verified')}`
                 : user.phone_number
                   ? `${user.phone_number} · ${t('account_phone_unverified')}`
                   : t('account_phone_none')}

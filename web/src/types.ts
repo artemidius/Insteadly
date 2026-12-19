@@ -86,7 +86,6 @@ export interface User {
   email_verified: boolean
   phone_number?: string
   phone_verified: boolean
-  phone_test_verified?: boolean
   created_at: string
 }
 
@@ -125,7 +124,6 @@ export interface PublicAuthConfig {
   available: boolean
   methods: string[]
   firebase?: FirebaseClientConfig
-  test_phone_fallback?: boolean
 }
 
 export interface ClientDemoConfig {

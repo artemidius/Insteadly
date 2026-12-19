@@ -6,7 +6,7 @@ import { trackConsentEvent } from '../analytics'
 import { useI18n } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
 import { ReauthPanel } from '../auth/ReauthPanel'
-import { phoneIsTestVerified, phoneRequirementMet, testPhoneFallbackEnabled } from '../auth/phoneGate'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import {
   confirmPhoneLinkCode,
   createRecaptchaVerifier,
@@ -16,11 +16,9 @@ import {
   phoneSendFailureMessage,
   sendPhoneLinkCode,
   signOutFirebase,
-  type PhoneSendFailure,
 } from '../auth/firebase'
 import { flowErrorMessage } from '../auth/firebaseFlow'
 import type { PublicClientConfig, User } from '../types'
-import { TestPhonePanel } from './TestPhonePanel'
 
 interface PhoneVerificationProps {
   user: User
@@ -32,7 +30,7 @@ const e164 = /^\+[1-9][0-9]{6,14}$/
 export function PhoneVerification({ user, config }: PhoneVerificationProps) {
   const { t, locale } = useI18n()
   const { setUser } = useAuth()
-  const satisfied = phoneRequirementMet(user, config)
+  const satisfied = phoneRequirementMet(user)
   const [needsReauth, setNeedsReauth] = useState(
     () => config.auth.methods.includes('phone') && !satisfied && !currentFirebaseUser(),
   )
@@ -42,7 +40,6 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
-  const [sendFailure, setSendFailure] = useState<PhoneSendFailure | null>(null)
   const verifier = useRef<RecaptchaVerifier | null>(null)
 
   useEffect(() => {
@@ -59,8 +56,7 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
       <section aria-labelledby="phone-heading">
         <h2 id="phone-heading">{t('account_phone_title')}</h2>
         <p>
-          {user.phone_number} ·{' '}
-          {phoneIsTestVerified(user, config) ? t('account_phone_test_verified') : t('account_phone_verified')}
+          {user.phone_number} · {t('account_phone_verified')}
         </p>
       </section>
     )
@@ -114,7 +110,6 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
     event.preventDefault()
     setError(null)
     setStatus(null)
-    setSendFailure(null)
     if (!e164.test(phone.trim())) {
       setError(t('auth_invalid_phone'))
       return
@@ -129,7 +124,7 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
     try {
       const updated = await syncWithUser(firebaseUser)
       applyServerUser(updated)
-      if (phoneRequirementMet(updated, config)) {
+      if (phoneRequirementMet(updated)) {
         setStatus(t('account_phone_success'))
         return
       }
@@ -142,10 +137,8 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
       try {
         result = await sendPhoneLinkCode(firebaseUser, phone.trim(), verifier.current)
       } catch (err) {
-        const failure = phoneSendFailure(err)
-        if (failure) {
+        if (phoneSendFailure(err)) {
           // Show the provider's real limitation; never substitute automatically.
-          setSendFailure(failure)
           setError(phoneSendFailureMessage(err))
           return
         }
@@ -195,13 +188,6 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
     } finally {
       setBusy(false)
     }
-  }
-
-  function handleTestVerified(updated: User) {
-    setUser(updated)
-    setSendFailure(null)
-    setError(null)
-    setStatus(t('phone_test_mode_success'))
   }
 
   return (
@@ -265,9 +251,6 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
             </form>
           )}
         </>
-      )}
-      {sendFailure && testPhoneFallbackEnabled(config) && (
-        <TestPhonePanel phone={phone} disabled={busy} onVerified={handleTestVerified} />
       )}
       {status && (
         <p role="status" className="ds-state ds-state--success">

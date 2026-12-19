@@ -88,10 +88,18 @@ async function fulfillJSON(route: Route, origin: string, body: unknown, status =
 export async function installFirebaseMock(
   page: Page,
   origin: string,
-  options: { phoneBillingError?: boolean } = {},
 ): Promise<FirebaseMock> {
   const verified = new Map<string, boolean>()
+  const phones = new Map<string, string>()
+  const pendingPhoneSessions = new Map<string, string>()
   const oobRequests: OobRequest[] = []
+  const tokenForUid = (email: string, uid: string, emailVerified: boolean) =>
+    tokenFor(email, uid, emailVerified, phones.get(uid))
+  const pendingPhone = (sessionInfo: string) => {
+    const phone = pendingPhoneSessions.get(sessionInfo)
+    if (!phone) throw new Error(`unknown e2e phone session ${sessionInfo}`)
+    return phone
+  }
 
   await page.route('https://identitytoolkit.googleapis.com/**', async (route) => {
     if (route.request().method() === 'OPTIONS') {
@@ -116,7 +124,7 @@ export async function installFirebaseMock(
         localId: uid,
         email,
         displayName: '',
-        idToken: tokenFor(email, uid, emailVerified),
+        idToken: tokenForUid(email, uid, emailVerified),
         refreshToken: refreshTokenFor(email, uid),
         expiresIn: '3600',
         registered: !isSignUp,
@@ -136,18 +144,50 @@ export async function installFirebaseMock(
             localId: claims.uid,
             email: claims.email,
             emailVerified,
-            providerUserInfo: [{ providerId: 'password', email: claims.email }],
+            phoneNumber: phones.get(claims.uid) ?? claims.phone,
+            providerUserInfo: [
+              { providerId: 'password', email: claims.email },
+              ...(phones.get(claims.uid) || claims.phone
+                ? [{ providerId: 'phone', phoneNumber: phones.get(claims.uid) ?? claims.phone }]
+                : []),
+            ],
           },
         ],
       })
       return
     }
     if (url.pathname.endsWith('/accounts:sendVerificationCode')) {
-      if (options.phoneBillingError) {
-        await fulfillJSON(route, origin, { error: { code: 400, message: 'BILLING_NOT_ENABLED' } }, 400)
+      const phoneNumber = String((body as { phoneNumber?: string }).phoneNumber || '')
+      if (!phoneNumber) {
+        await fulfillJSON(route, origin, { error: { code: 400, message: 'MISSING_PHONE_NUMBER' } }, 400)
         return
       }
-      await fulfillJSON(route, origin, { error: { code: 404, message: 'UNSUPPORTED_E2E_ENDPOINT' } }, 404)
+      const sessionInfo = `e2e-phone-session-${Date.now()}-${Math.random()}`
+      pendingPhoneSessions.set(sessionInfo, phoneNumber)
+      await fulfillJSON(route, origin, { sessionInfo })
+      return
+    }
+    if (url.pathname.endsWith('/accounts:signInWithPhoneNumber')) {
+      const request = body as { idToken?: string; sessionInfo?: string; code?: string }
+      const claims = parseClaims(request.idToken || '')
+      const phoneNumber = request.sessionInfo ? pendingPhone(request.sessionInfo) : ''
+      if (!claims || !phoneNumber || !request.code) {
+        await fulfillJSON(route, origin, { error: { code: 400, message: 'INVALID_PHONE_VERIFICATION' } }, 400)
+        return
+      }
+      phones.set(claims.uid, phoneNumber)
+      const emailVerified = verified.get(claims.email) ?? claims.email_verified
+      const idToken = tokenFor(claims.email, claims.uid, emailVerified, phoneNumber)
+      await fulfillJSON(route, origin, {
+        kind: 'identitytoolkit#VerifyPhoneNumberResponse',
+        localId: claims.uid,
+        email: claims.email,
+        phoneNumber,
+        idToken,
+        refreshToken: refreshTokenFor(claims.email, claims.uid),
+        expiresIn: '3600',
+        providerId: 'phone',
+      })
       return
     }
     if (url.pathname.endsWith('/accounts:sendOobCode')) {
@@ -192,7 +232,7 @@ export async function installFirebaseMock(
       await fulfillJSON(route, origin, { error: { code: 400, message: 'INVALID_GRANT' } }, 400)
       return
     }
-    const token = tokenFor(email, uid, verified.get(email) ?? true)
+    const token = tokenForUid(email, uid, verified.get(email) ?? true)
     await fulfillJSON(route, origin, {
       access_token: token,
       expires_in: '3600',

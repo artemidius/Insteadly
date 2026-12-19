@@ -8,7 +8,7 @@ async function seedDemoSession(page: import('@playwright/test').Page) {
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const email = `demo-flow-${unique}@example.test`
   const uid = `demo-flow-uid-${unique}`
-  const query = new URLSearchParams({ email, uid, phone: 'test' })
+  const query = new URLSearchParams({ email, uid, phone: 'verified' })
   await page.goto(`/__e2e/seed-session?${query.toString()}`)
   await expect(page).toHaveURL(/\/app\/account$/)
 }

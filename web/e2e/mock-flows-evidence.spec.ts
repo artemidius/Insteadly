@@ -24,7 +24,7 @@ test('capture the labelled demo journey evidence', async ({ page }) => {
   const query = new URLSearchParams({
     email: `demo-evidence-${unique}@example.test`,
     uid: `demo-evidence-uid-${unique}`,
-    phone: 'test',
+    phone: 'verified',
   })
   await page.goto(`/__e2e/seed-session?${query.toString()}`)
   await expect(page).toHaveURL(/\/app\/account$/)

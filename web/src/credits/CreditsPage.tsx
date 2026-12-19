@@ -47,8 +47,8 @@ function formatInZone(locale: string, value: string, timeZone: string): string {
 export function CreditsPage() {
   const { t, locale, formatDateTime } = useI18n()
   const { navigate, search } = useRouter()
-  const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const { user } = useAuth()
+  const phoneReady = phoneRequirementMet(user)
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [marketId, setMarketId] = useState('')
   const [packInfo, setPackInfo] = useState<CreditsPacksResponse | null>(null)

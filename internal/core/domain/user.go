@@ -40,16 +40,12 @@ type User struct {
 	PhoneNumber     string     `json:"phone_number,omitempty"`
 	PhoneVerified   bool       `json:"phone_verified"`
 	PhoneVerifiedAt *time.Time `json:"-"`
-	// PhoneTestVerified is the read-only marker for the isolated test-only phone fallback.
-	// It is never written by the provider path and never authorizes a real call.
-	PhoneTestVerified   bool       `json:"phone_test_verified"`
-	PhoneTestVerifiedAt *time.Time `json:"-"`
-	FirebaseUID         string     `json:"-"`
-	PasswordHash        string     `json:"-"`
-	AuthSource          AuthSource `json:"-"`
-	Status              UserStatus `json:"-"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"-"`
+	FirebaseUID     string     `json:"-"`
+	PasswordHash    string     `json:"-"`
+	AuthSource      AuthSource `json:"-"`
+	Status          UserStatus `json:"-"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"-"`
 }
 
 // FirebaseUserInput is the verified identity claim set stored by the identity store.

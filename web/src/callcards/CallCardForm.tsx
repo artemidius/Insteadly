@@ -34,7 +34,7 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
   const { t, locale } = useI18n()
   const { navigate } = useRouter()
   const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const phoneReady = phoneRequirementMet(user)
   const demoMode = config?.demo?.mode === 'mock'
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [specialties, setSpecialties] = useState<DirectorySpecialty[]>([])

@@ -1134,14 +1134,6 @@ legend {
   margin-block-start: 0;
 }
 
-.test-phone-panel {
-  gap: 0.5rem;
-  margin-block-start: 1rem;
-}
-
-.test-phone-panel__title {
-  font-weight: 700;
-}
 
 @media (max-width: 60rem) {
   .app-shell__nav-toggle {

@@ -213,9 +213,6 @@ type Auth struct {
 	CookieName string        // session cookie name
 	BcryptCost int           // password hash cost, 4..31 (default 12)
 	Methods    []string      // configured Firebase methods: password,phone,google,apple
-	// TestPhoneFallback enables the isolated, non-production test-only phone marker. It
-	// is refused in production and never replaces provider phone verification.
-	TestPhoneFallback bool
 }
 
 // Firebase holds the server-only Admin SDK settings and the public browser config. The
@@ -863,17 +860,6 @@ func (c Config) validateAuth() error {
 		}
 		seen[method] = struct{}{}
 	}
-	if c.Auth.TestPhoneFallback {
-		if environment == "production" {
-			return fmt.Errorf("config: auth.test_phone_fallback: refused in production")
-		}
-		if mode != "firebase" {
-			return fmt.Errorf("config: auth.test_phone_fallback: requires auth.mode=firebase")
-		}
-		if _, ok := seen["phone"]; !ok {
-			return fmt.Errorf("config: auth.test_phone_fallback: requires auth.methods to include phone")
-		}
-	}
 	if mode == "firebase" {
 		if len(c.Auth.Methods) == 0 {
 			return fmt.Errorf("config: auth.methods: at least one method is required in firebase mode")
@@ -1441,7 +1427,6 @@ func (c Config) Summary() map[string]any {
 		"auth.cookie_name":                      c.Auth.CookieName,
 		"auth.bcrypt_cost":                      c.Auth.BcryptCost,
 		"auth.methods":                          strings.Join(c.Auth.Methods, ","),
-		"auth.test_phone_fallback":              c.Auth.TestPhoneFallback,
 		"firebase.project_id":                   c.Firebase.ProjectID,
 		"firebase.credentials_configured":       strings.TrimSpace(c.Firebase.CredentialsFile) != "",
 		"firebase.emulator_configured":          strings.TrimSpace(c.Firebase.EmulatorHost) != "",

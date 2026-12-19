@@ -3,7 +3,6 @@ package calls
 import (
 	"context"
 	"testing"
-	"time"
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
@@ -28,9 +27,9 @@ func (noCallResolver) ResolveCallPractice(context.Context, string, domain.Practi
 	return domain.Practice{}, ports.ErrNotFound
 }
 
-// TestDialingGateRejectsTestVerifiedPhone proves the test-only marker never authorizes a
-// real call: the runner still requires the provider-owned PhoneVerified state.
-func TestDialingGateRejectsTestVerifiedPhone(t *testing.T) {
+// TestDialingGateRequiresVerifiedProviderPhone proves the call scheduler requires the
+// provider-owned PhoneVerified state; there is no product test marker.
+func TestDialingGateRequiresVerifiedProviderPhone(t *testing.T) {
 	store, err := local.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -46,10 +45,6 @@ func TestDialingGateRejectsTestVerifiedPhone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetTestPhoneVerified(ctx, user.ID, "+99900000002",
-		time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatal(err)
-	}
 	svc := &Service{
 		Users: store, Cards: store, Consent: noCallConsent{},
 		Catalogue: catalogue, Resolver: noCallResolver{},
@@ -57,13 +52,20 @@ func TestDialingGateRejectsTestVerifiedPhone(t *testing.T) {
 	req := domain.CallRequest{UserID: user.ID, MarketID: "at-vienna", CallLanguage: "en"}
 	_, failure, transient := svc.dialingGate(ctx, req, domain.CallCard{})
 	if failure != "phone_verification_required" || transient {
-		t.Fatalf("test-verified phone reached the dialing gate: failure=%q transient=%v", failure, transient)
+		t.Fatalf("unverified phone reached the dialing gate: failure=%q transient=%v", failure, transient)
 	}
-	// The explicit demo allowance lets the marker pass only the phone check; the next
-	// real gate (consent/market) still applies.
-	svc.AllowTestPhone = true
+	verified, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "uid-call-safety", Email: "call-safety@example.test", EmailVerified: true,
+		PhoneNumber: "+99900000000", PhoneVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verified.PhoneVerified {
+		t.Fatalf("provider phone was not recorded verified: %+v", verified)
+	}
 	_, failure, _ = svc.dialingGate(ctx, req, domain.CallCard{})
 	if failure == "phone_verification_required" {
-		t.Fatal("demo allowance did not accept the test marker")
+		t.Fatal("provider-verified phone did not pass the phone gate")
 	}
 }

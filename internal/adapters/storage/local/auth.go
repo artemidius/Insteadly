@@ -33,7 +33,6 @@ type localUser struct {
 	EmailVerified       bool                     `json:"email_verified,omitempty"`
 	PhoneNumber         string                   `json:"phone_number,omitempty"`
 	PhoneVerifiedAt     *time.Time               `json:"phone_verified_at,omitempty"`
-	TestPhoneVerifiedAt *time.Time               `json:"test_phone_verified_at,omitempty"`
 	FirebaseUID         string                   `json:"firebase_uid,omitempty"`
 	AuthSource          domain.AuthSource        `json:"auth_source,omitempty"`
 	Status              domain.UserStatus        `json:"status,omitempty"`
@@ -244,39 +243,6 @@ func (s *Store) UpdateFirebaseIdentity(ctx context.Context, userID domain.UserID
 	return domain.User{}, fmt.Errorf("local auth: user %s: %w", userID, ports.ErrNotFound)
 }
 
-// SetTestPhoneVerified records the phone and the separate test-only marker. It never
-// changes PhoneVerifiedAt, so the provider state remains authoritative.
-func (s *Store) SetTestPhoneVerified(ctx context.Context, userID domain.UserID, phone string, at time.Time) (domain.User, error) {
-	if err := ctx.Err(); err != nil {
-		return domain.User{}, err
-	}
-	phone = strings.TrimSpace(phone)
-	if phone == "" {
-		return domain.User{}, fmt.Errorf("local auth: phone is required")
-	}
-	s.authMu.Lock()
-	defer s.authMu.Unlock()
-	users, err := s.readUsersLocked()
-	if err != nil {
-		return domain.User{}, err
-	}
-	at = at.UTC()
-	for key, record := range users {
-		if record.ID != string(userID) {
-			continue
-		}
-		record.PhoneNumber = phone
-		record.TestPhoneVerifiedAt = &at
-		record.UpdatedAt = at
-		users[key] = record
-		if err := s.writeUsersLocked(users); err != nil {
-			return domain.User{}, err
-		}
-		return record.user(), nil
-	}
-	return domain.User{}, fmt.Errorf("local auth: user %s: %w", userID, ports.ErrNotFound)
-}
-
 // RecordLegalAcceptance appends an acceptance; an existing exact version is a no-op.
 func (s *Store) RecordLegalAcceptance(ctx context.Context, userID domain.UserID, doc domain.LegalDocumentVersion, locale string, at time.Time) error {
 	if err := ctx.Err(); err != nil {
@@ -409,7 +375,6 @@ func (s *Store) CompleteIdentityDeletion(ctx context.Context, userID domain.User
 		record.EmailVerified = false
 		record.PhoneNumber = ""
 		record.PhoneVerifiedAt = nil
-		record.TestPhoneVerifiedAt = nil
 		record.PasswordHash = ""
 		record.Status = domain.UserDeletionRequested
 		record.UpdatedAt = at
@@ -550,20 +515,18 @@ func (r localUser) user() domain.User {
 		updated = r.CreatedAt
 	}
 	return domain.User{
-		ID:                  domain.UserID(r.ID),
-		Email:               r.Email,
-		EmailVerified:       r.EmailVerified,
-		PhoneNumber:         r.PhoneNumber,
-		PhoneVerified:       r.PhoneVerifiedAt != nil,
-		PhoneVerifiedAt:     r.PhoneVerifiedAt,
-		PhoneTestVerified:   r.TestPhoneVerifiedAt != nil,
-		PhoneTestVerifiedAt: r.TestPhoneVerifiedAt,
-		FirebaseUID:         r.FirebaseUID,
-		PasswordHash:        r.PasswordHash,
-		AuthSource:          source,
-		Status:              status,
-		CreatedAt:           r.CreatedAt,
-		UpdatedAt:           updated,
+		ID:              domain.UserID(r.ID),
+		Email:           r.Email,
+		EmailVerified:   r.EmailVerified,
+		PhoneNumber:     r.PhoneNumber,
+		PhoneVerified:   r.PhoneVerifiedAt != nil,
+		PhoneVerifiedAt: r.PhoneVerifiedAt,
+		FirebaseUID:     r.FirebaseUID,
+		PasswordHash:    r.PasswordHash,
+		AuthSource:      source,
+		Status:          status,
+		CreatedAt:       r.CreatedAt,
+		UpdatedAt:       updated,
 	}
 }
 
@@ -571,17 +534,12 @@ func applyFirebase(record localUser, in domain.FirebaseUserInput, phoneAt *time.
 	record.Email = in.Email
 	record.EmailVerified = in.EmailVerified
 	if strings.TrimSpace(in.PhoneNumber) != "" {
-		// A real provider phone replaces provider state and the test-only marker.
 		record.PhoneNumber = in.PhoneNumber
 		record.PhoneVerifiedAt = phoneAt
-		record.TestPhoneVerifiedAt = nil
 	} else {
-		// An absent provider phone clears the provider-authoritative verification. Only
-		// the separate test-only marker (and its phone) survives when present.
+		// An absent provider phone clears both the verified flag and the stored number.
 		record.PhoneVerifiedAt = nil
-		if record.TestPhoneVerifiedAt == nil {
-			record.PhoneNumber = ""
-		}
+		record.PhoneNumber = ""
 	}
 	record.FirebaseUID = in.FirebaseUID
 	record.PasswordHash = ""

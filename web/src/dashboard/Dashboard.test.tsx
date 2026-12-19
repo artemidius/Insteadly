@@ -18,7 +18,7 @@ vi.mock('../auth/firebase', () => ({
   signOutFirebase: mocks.signOutFirebase,
 }))
 
-function makeConfig(testPhoneFallback = false): PublicClientConfig {
+function makeConfig(): PublicClientConfig {
   return {
     locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
     default_locale: 'en',
@@ -27,7 +27,6 @@ function makeConfig(testPhoneFallback = false): PublicClientConfig {
       available: true,
       methods: ['password', 'phone'],
       firebase: { project_id: 'demo', api_key: 'public-key', auth_domain: 'demo.test', app_id: 'app-id', emulator_host: null },
-      ...(testPhoneFallback ? { test_phone_fallback: true } : {}),
     },
     legal: { ready: true, required: [] },
     analytics: { provider: 'off', measurement_id: '' },
@@ -338,22 +337,6 @@ describe('Dashboard', () => {
     expect((await screen.findAllByText('Loading…')).length).toBeGreaterThan(0)
     resolveBalance(json({ available: 2, reserved: 0, lots: [] }))
     expect(await screen.findByText('2')).toBeInTheDocument()
-  })
-
-  it('accepts a test-verified phone only while the fallback flag is exposed', async () => {
-    const fallbackUser = {
-      ...testUser,
-      phone_verified: false,
-      phone_number: '+99900000000',
-      phone_test_verified: true,
-    }
-    const fetchMock = renderDashboard(fallbackUser, emptyRoutes, makeConfig(true))
-    expect(await screen.findByText('No call requests yet.')).toBeInTheDocument()
-    expect(await screen.findByText('No upcoming appointments.')).toBeInTheDocument()
-    expect(screen.getAllByText(/Test mode — no SMS was sent/).length).toBeGreaterThan(0)
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/v1/call-requests'))).toBe(true),
-    )
   })
 
   it('shows the verify-email prompt for an unverified address', async () => {

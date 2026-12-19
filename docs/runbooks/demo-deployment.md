@@ -187,10 +187,6 @@ INSTEADLY_FIREBASE_AUTH_DOMAIN=<owner-provided Firebase auth domain>
 INSTEADLY_FIREBASE_APP_ID=<owner-provided Firebase web app id>
 INSTEADLY_FIREBASE_CREDENTIALS_FILE=/etc/insteadly/firebase-adminsdk.json
 
-# Isolation flag: default off. Only meaningful in non-production with firebase mode and
-# the phone method; config refuses it in production.
-INSTEADLY_AUTH_TEST_PHONE_FALLBACK=false
-
 # Owner export works with the provisional policy file while the retention/deletion
 # workers stay off. The artifact is not-owner-reviewed; its periods are placeholders.
 INSTEADLY_RETENTION_POLICY_FILE=<host path to deploy/phase6c/retention-policy.provisional.json>
@@ -202,13 +198,15 @@ Deployment checks and constraints:
 - Deploy the 6B design-system/legal artifact first and verify the public legal pages are
   served. `GET /api/v1/public/client-config` must show `legal.ready=true` before any auth
   screen is usable; never fake reviewed versions.
-- Verify startup logs show `auth.mode=firebase`, `environment=development`,
-  `auth.test_phone_fallback=false` (unless intentionally enabled for a non-production test)
-  and `firebase.credentials_configured=true`. `/healthz` exposes only the sanitized summary.
+- Verify startup logs show `auth.mode=firebase`, `environment=development` and
+  `firebase.credentials_configured=true`. `/healthz` exposes only the sanitized summary.
 - Do not flip `INSTEADLY_ENVIRONMENT=production` yet: production currently refuses test-mode
   call packs and Stage 5 notifications/support. Coordinate the label change with 6D/6F.
-  The production startup gate (legal readiness, zero legacy password users, no emulator, no
-  test-phone fallback) is exercised by Go tests rather than by this deployment.
+  The production startup gate (legal readiness, zero legacy password users, no emulator)
+  is exercised by Go tests rather than by this deployment. The old
+  `INSTEADLY_AUTH_TEST_PHONE_FALLBACK` setting was removed in Stage 7B PR 1; a stale value
+  now fails configuration loading as an unknown variable, so remove it from the host
+  environment before deploying.
 - The Stage 6C export fix sets `INSTEADLY_RETENTION_POLICY_FILE` to the provisional
   `deploy/phase6c/retention-policy.provisional.json` artifact with
   `INSTEADLY_RETENTION_ENABLED=false`. This wires `DataPrivacy` so
@@ -222,7 +220,8 @@ Deployment checks and constraints:
 - Recommended launch methods while providers are blocked: omit `apple` (Firebase reports
   client ID `Insteadly.org` with an empty `appleSignInConfig`) and keep `phone` only for the
   verification path. Live phone sending is blocked by Firebase billing
-  (`BILLING_NOT_ENABLED`); the isolated test fallback is not live phone verification.
+  (`BILLING_NOT_ENABLED`); the Stage 6C test fallback was removed in Stage 7B PR 1 and is
+  not live phone verification.
 - After deployment, re-run the live browser checks for email/password and Google sign-in,
   password reset, email verification, consent recording, reload/session, sign-out, account
   and privacy pages, and record the exact Apple and phone provider errors. Those live
@@ -243,8 +242,6 @@ INSTEADLY_STRIPE_SECRET_KEY=<existing test-mode sk_test_ key>
 INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=<existing separate pack endpoint secret>
 INSTEADLY_HTTP_PUBLIC_URL=https://insteadly.org
 INSTEADLY_CALLS_ENABLED=false
-# Optional for the synthetic non-production test account if SMS verification is blocked:
-INSTEADLY_AUTH_TEST_PHONE_FALLBACK=false
 ```
 
 Do not switch `INSTEADLY_ENVIRONMENT=production`: production refuses both the test pack
@@ -263,9 +260,9 @@ Deployment and browser checks (owner):
   advertising a launched market. No Product/Offer JSON-LD is present.
 - Open the public pricing page in a private browser, choose the 5-call pack, sign in with a
   synthetic test account, and land on `/app/credits?pack=calls-5` with the pack selected.
-  Confirm the server-side phone gate is satisfied through Stage 6C's test-phone fallback
-  (or a genuinely verified test account), not a new bypass. Do not enable the fallback in
-  production.
+  Confirm the server-side phone gate is satisfied by a genuinely provider-verified test
+  account, not a new bypass. The Stage 6C test-phone fallback was removed in Stage 7B PR 1;
+  do not restore it or add a replacement test button.
 - Press Buy once, complete Stripe-hosted **test** Checkout with Stripe's documented test
   card only, and confirm the return `/app/credits?checkout=success&purchase=…`.
 - After the signed webhook verify one paid purchase, one 5-credit lot, one `grant` entry,
@@ -330,17 +327,17 @@ directory record or purchase; Stage 6F below can select the development Resend s
 while production notifications stay refused. Calls complete with a `DEMO-...` confirmation
 reference and `Demo Doctor`.
 
-The documented browser recipe is development-only: Firebase auth, 6C's test-phone
-fallback while SMS is billing-blocked (the test marker is labelled test data and is
-accepted for mock calls only when both `demo.mode=mock` and the 6C flag are on; the real
-call path never accepts it), `catalogue.mode=payment_test`, `call_packs.mode=test` with
-test keys, a public site origin, loopback/local storage, stub providers and
-`demo.mode=mock`. Use a **separate disposable demo data directory/database**: demo writes
-are owner-scoped store data and switching the mode off does not purge or migrate them.
-Never point demo mode at a database/storage directory that may become production data.
-Do not deploy this recipe with `environment=production`.
+The documented browser recipe is development-only: Firebase auth with a genuinely
+provider-verified phone (the Stage 6C test-phone fallback was removed in Stage 7B PR 1;
+real SMS remains billing-blocked), `catalogue.mode=payment_test`, `call_packs.mode=test`
+with test keys, a public site origin, loopback/local storage, stub providers and
+`demo.mode=mock`. The local browser fixture seeds a provider-verified phone claim instead
+of a product test marker. Use a **separate disposable demo data directory/database**:
+demo writes are owner-scoped store data and switching the mode off does not purge or
+migrate them. Never point demo mode at a database/storage directory that may become
+production data. Do not deploy this recipe with `environment=production`.
 
-The first authenticated dashboard visit (with the verified/test phone gate met) calls
+The first authenticated dashboard visit (with the provider-verified phone gate met) calls
 `POST /api/v1/demo/seed` once. The server creates a labelled demo credit grant (not a
 purchase), a completed booked demo request with transcript/appointment/in-app
 notification and a labelled draft call card. The route is 404 outside demo mode and

@@ -541,7 +541,7 @@ adds Firebase identity/status columns and checks, `legal_acceptances`,
 `identity_token_uses` and `account_deletion_requests`. Version 3 is reserved outside this
 branch. Stage 3A adds `0005_directory_call_cards.sql` and Stage 3B adds
 `0006_purchases_credits.sql`; Stage 3B applied `{1,2,4,5,6}`; Stage 4A added `0007`
-and Stage 4B adds `0008_transcript_segments.sql` for the current set
+and Stage 4B adds `0008_transcript_segments.sql` for the set at that point
 `{1,2,4,5,6,7,8}`; version 3 remains absent. The migration runner applies versions independently, so a later reviewed
 version 3 applies after 4. The identity stores and tests
 cover UID-only mapping, email conflict, one-time token races and deletion/session
@@ -691,7 +691,7 @@ Stage 3B adds a separate payment path without changing the legacy order path:
 - Storage: migration `0006_purchases_credits.sql` adds purchases, credit lots, the ledger,
   reservations and processed Stripe events; local storage persists the equivalent state
   under the existing data directory for development/e2e. Owner row locks serialize credit
-  writes per user in Postgres. Stage 3B's applied set was `{1,2,4,5,6}`; Stage 4A added `0007` and Stage 4B adds `0008`, so the current set is `{1,2,4,5,6,7,8}`; version 3 stays
+  writes per user in Postgres. Stage 3B's applied set was `{1,2,4,5,6}`; Stage 4A added `0007` and Stage 4B adds `0008`, so the set at that point is `{1,2,4,5,6,7,8}`; version 3 stays
   absent.
 - Composition: `internal/app` always wires the credit service for reads; pack checkout and
   the pack webhook are wired only when `call_packs.mode=test` in development with the
@@ -815,6 +815,13 @@ remain open. See [runbooks/pilot-readiness.md](runbooks/pilot-readiness.md),
 [runbooks/pilot-smoke.md](runbooks/pilot-smoke.md),
 [runbooks/seo-measurement.md](runbooks/seo-measurement.md) and
 [seo/prompt-baseline.md](seo/prompt-baseline.md).
+
+Stage 6C adds `0012_test_phone_verification.sql` for its isolated test-phone marker. Stage
+7B PR 1 removes that fallback and adds `0013_drop_test_phone_verification.sql`, which clears
+test-only phone numbers that never had provider verification and drops the marker column.
+The removed flag, endpoint, client field and UI are described in
+[docs/identity.md](identity.md). The current applied set is
+`{1,2,4,5,6,7,8,9,10,11,12,13}`; version 3 remains absent.
 
 ## Stage 6F development transactional email
 
