@@ -47,8 +47,8 @@ consumer/tax/credit-term and retention/support gates remain open. Transcript cap
 translator are off by default; no retention deletion/export job, notifications, support
 console or live provider call was added in 4B.
 
-**MVP Stage 5A (notifications and audited support) is in review/open on
-`feat/mvp-phase5a`.** It adds migrations `0009_notifications.sql` and
+**MVP Stage 5A (notifications and audited support) is in review/open as
+[PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a`.** It adds migrations `0009_notifications.sql` and
 `0010_support_audit.sql` (applied set `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent),
 durable notification events/outbox/in-app/preferences, exact call-outcome and credit-expiry
 sweeps, a log/test-fake-only email worker, the notification centre/preferences and

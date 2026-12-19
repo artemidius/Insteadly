@@ -21,7 +21,7 @@
   migration `0008_transcript_segments.sql` merged as
   [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`)** (applied set
   `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete. **Stage 5A notifications +
-  audited support is in review/open on `feat/mvp-phase5a`** (migrations `0009`, `0010`;
+  audited support is in review/open as [PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a`** (migrations `0009`, `0010`;
   applied set `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent). 5B retention/export/delete/
   operations and 5C SEO/pilot remain unimplemented. Real-phone, G3a/b/c, legal/provider,
   live-translation and consumer/tax/credit-term/retention/support gates remain open.
@@ -131,7 +131,7 @@
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
 - **Current chunk:** MVP Phase 4 Stage 5A — notifications/outbox/preferences and audited
-  support read path in review/open on `feat/mvp-phase5a` (migrations 0009/0010). Stage
+  support read path in review/open as [PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a` (migrations 0009/0010). Stage
   4A/4B are merged. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
   capture/translator default off; the real translator requires explicit health-data
   approval. Notifications/email/support default off and are refused in production;
