@@ -35,7 +35,7 @@ the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
 and protocol doc were removed and remain in git history.
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
-appointments) is in review/open on `feat/mvp-phase4a`.** It reuses the existing runner/agent
+appointments) is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`.** It reuses the existing runner/agent
 through a second composition over durable `call_attempts`, adds migration
 `0007_call_requests_scheduling.sql` (applied set `{1,2,4,5,6,7}`; version 3 stays absent),
 credit reserve-before-call plus exact connected-call consume/release, owner cancellation,

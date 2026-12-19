@@ -15,7 +15,7 @@
   merged as PR #30 (`3661e64`); Stage 3B Stripe test-mode packs/credits merged as PR #31
   (`920f51c`). Real Stripe test-mode purchase and full refund were verified after merge
   (dispute evidence remains unrun). **Stage 4A scheduling/calls/credits/outcomes/
-  appointments is in review/open on `feat/mvp-phase4a`** (migration
+  appointments is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`** (migration
   `0007_call_requests_scheduling.sql`; applied set `{1,2,4,5,6,7}`; no version 3). Stage 4B
   live transcript/translation and migration 0008 remain not started; real-phone, G3a/b/c,
   legal/provider and consumer/tax/credit-term gates remain open.
@@ -125,7 +125,7 @@
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
 - **Current chunk:** MVP Phase 3 Stage 4A — scheduling, calls, credit integration,
-  outcomes and appointments is in review/open on `feat/mvp-phase4a`. Stage 4B (live
+  outcomes and appointments is in review/open ([PR #32](https://github.com/artemidius/Insteadly/pull/32)) on `feat/mvp-phase4a`. Stage 4B (live
   translated transcript, translation worker/adapters, transcript storage/SSE/UI,
   migration 0008) is not implemented. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
 - **First action of the next session:** review/merge 4A, then implement 4B separately; keep
