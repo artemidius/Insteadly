@@ -114,7 +114,7 @@ func keywordMatches(token, keyword string) bool {
 
 func messageTokens(message string) []string {
 	fields := strings.FieldsFunc(strings.ToLower(message), func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
 	out := make([]string, 0, len(fields))
 	for _, field := range fields {
