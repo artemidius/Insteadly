@@ -18,7 +18,8 @@
   appointments is merged as [PR #32](https://github.com/artemidius/Insteadly/pull/32)
   (`8bf1034`)** (migration `0007_call_requests_scheduling.sql`; applied set
   `{1,2,4,5,6,7}`; no version 3). **Stage 4B owner-only live translated transcript and
-  migration `0008_transcript_segments.sql` are in review/open on `feat/mvp-phase4b`**
+  migration `0008_transcript_segments.sql` are in review/open as
+  [PR #33](https://github.com/artemidius/Insteadly/pull/33) on `feat/mvp-phase4b`**
   (applied set `{1,2,4,5,6,7,8}`; no version 3); real-phone, G3a/b/c, legal/provider,
   live-translation and consumer/tax/credit-term/retention gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
@@ -188,7 +189,8 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ### 2026-12-19 — MVP Stage 4B implemented and in review/open (Europe/Vienna)
 
-- Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
+- Opened [PR #33](https://github.com/artemidius/Insteadly/pull/33) from `feat/mvp-phase4b`
+  to `main` (in review/open). Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
   + `Translator`/`TranscriptSink` ports, owner-only `internal/core/transcript` service
   (bounded queue/overflow marker, per-request sequence, retention read filter, translation
   lease/retry worker, snapshot-first hub), deterministic test translator fake and

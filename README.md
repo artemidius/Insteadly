@@ -36,8 +36,8 @@ and protocol doc were removed and remain in git history.
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
-`8bf1034`). Stage 4B (owner-only live translated transcript) is in review/open on
-`feat/mvp-phase4b`.** It adds migration
+`8bf1034`). Stage 4B (owner-only live translated transcript) is in review/open as
+[PR #33](https://github.com/artemidius/Insteadly/pull/33) on `feat/mvp-phase4b`.** It adds migration
 `0008_transcript_segments.sql` (applied set `{1,2,4,5,6,7,8}`; version 3 stays absent),
 owner-scoped transcript storage, playback-confirmed assistant/final-STT practice capture, a
 provider-gated translation port with a deterministic test fake, an async translation worker,
