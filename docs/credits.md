@@ -117,14 +117,23 @@ decision, no product tax code is invented, and final tax treatment, Managed Paym
 mode, receipts and consumer terms remain open gates. The shipping catalogue keeps
 `tax_treatment=pending_review`; production checkout stays disabled.
 
-## Test-mode evidence (open gate)
+## Test-mode evidence
 
-The three test-mode Products/Prices were created and verified by the owner before this PR
+The three test-mode Products/Prices were created and verified by the owner before merge
 (one-time EUR, matching the server catalogue) and their non-secret Price IDs are recorded
-in `internal/adapters/catalogue/embedded/catalogue.json`. **This PR did not run a real
-Stripe Checkout purchase, webhook delivery, refund or dispute test.** That gated operator
-run is required for the Phase 2 exit and is reported as unrun/blocked in the PR. No live
-charge, live key, subscription, coupon or card data is used.
+in `internal/adapters/catalogue/embedded/catalogue.json`.
+
+**Operator test-mode purchase/refund run (post-merge, 2026-12-19):** a real Stripe-hosted
+Checkout test purchase completed for the 5-call pack (€3.99): checkout session
+`cs_test_a0vRHEf6wCYaq3QnJDQWedPJi1Cw2i9ol26YnHWzIrpVJjMyE4vuf0paim`, payment intent
+`pi_1UoCNOV05U9fZyxlYMTQzo4u`, purchase `0ab421796077c18fc68ac867fea36a58`. The forwarded
+signed webhook granted exactly one lot of 5 credits and a grant ledger entry; the UI showed
+the purchase paid, receipt and expiry. A full test refund `re_1UoCO6V05U9fZyxlIWZEKi5l`
+(€399) was then created; the forwarded `charge.refunded` webhook marked the purchase/lot
+refunded, reduced available credits to 0 and added the refund ledger entry. No live mode,
+live charge, real card data or real user was used. **Dispute evidence remains unrun, so G4
+is not fully closed; tax/consumer/refund/credit-expiry terms and legal approval remain
+open.**
 
 ### Gated real test-mode fixture runbook (§9.6)
 

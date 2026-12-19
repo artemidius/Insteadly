@@ -10,6 +10,12 @@
 
 ## Status at a glance (update every session)
 
+- **MVP (autonomous run):** Stage 1 public foundation merged as PR #28 (`46c23a4`);
+  Stage 2 Firebase identity merged as PR #29 (`36288b6`); Stage 3A directory/call cards
+  merged as PR #30 (`3661e64`); Stage 3B Stripe test-mode packs/credits merged as PR #31
+  (`920f51c`). Real Stripe test-mode purchase and full refund were verified after merge
+  (dispute evidence remains unrun). Next: Stage 4 scheduling, calls, appointments and live
+  translated transcript.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -56,8 +62,8 @@
   `finish_call` aborted); `TestLiveM0NoPhone` PASS (`outcome=aborted attempts=1 outbound=536
   hangups=1`); `TestLiveM1NoPhone` PASS (`outcome=aborted attempts=1 clears=1
   outbound_frames=203`).
-- **MVP Phase 1 Stage 1 (Phase 1A): code complete, PR review pending** on
-  `feat/mvp-phase1`. Adds the Go SSR public site at `/en/...`, the reviewed English set
+- **MVP Phase 1 Stage 1 (Phase 1A): merged as [PR #28](https://github.com/artemidius/Insteadly/pull/28) (`46c23a4`).**
+  Adds the Go SSR public site at `/en/...`, the reviewed English set
   (`home`, `how-it-works`, `pricing`, `markets`, `safety`) behind the review +
   release-allowlist + origin/host indexability gate, Help/About and legal drafts noindex/
   unlinked, i18n/RTL infrastructure, consent UI + off-by-default public analytics facade,
@@ -72,8 +78,8 @@
   test mode, directory data and the real-phone M0/M1 gates remain open. Stage 1 adds no
   purchase/checkout, Firebase, directory/call-card or call/transcript behavior. See
   `docs/public-site.md` and `docs/plans/mvp-phase1.md`.
-- **MVP Phase 1 Stage 2 (Phase 1B): code complete on `feat/mvp-phase2`; [PR #29](https://github.com/artemidius/Insteadly/pull/29)
-  open.** Adds Firebase Web/Admin identity, server-side ID-token
+- **MVP Phase 1 Stage 2 (Phase 1B): merged as [PR #29](https://github.com/artemidius/Insteadly/pull/29) (`36288b6`).**
+  Adds Firebase Web/Admin identity, server-side ID-token
   verification + one-time hash exchange for the existing opaque session, UID-only user
   mapping, server-authoritative phone sync/verification with a future-route enforcement
   seam, versioned legal acceptance, account/logout/deletion request (immediate provider
@@ -87,8 +93,8 @@
   GA4/deployment gates remain open; no live provider is called by this stage. See
   [docs/identity.md](docs/identity.md). Verification evidence is in the pull request and
   the dated session log below.
-- **MVP Phase 2 Stage 3A (directory/search + call-card form/draft/assistant/confirm): in
-  review/open — [PR #30](https://github.com/artemidius/Insteadly/pull/30).** Adds the directory domain/store/import/search, synthetic test-only
+- **MVP Phase 2 Stage 3A (directory/search + call-card form/draft/assistant/confirm): merged as [PR #30](https://github.com/artemidius/Insteadly/pull/30) (`3661e64`).**
+  Adds the directory domain/store/import/search, synthetic test-only
   fixture, call-card drafts/validation/explicit consent/phone-gated confirmation, confirmed
   `CallRequest` + candidate snapshot/policy, appointment seam, authenticated `/api/v1`
   routes and `/app/search`, `/app/call-cards*`, `/app/requests*` screens, migration
@@ -99,8 +105,8 @@
   credits, Stripe checkout/webhooks, ledger, calls, scheduler or appointment creation is
   added. G1/G2/D6/phone/Firebase/deployment gates remain open. See
   [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
-- **MVP Phase 2 Stage 3B (Stripe test-mode packs, purchases and expiring credits): in
-  review/open — [PR #31](https://github.com/artemidius/Insteadly/pull/31).** Adds a separate pack payment port/adapter/webhook
+- **MVP Phase 2 Stage 3B (Stripe test-mode packs, purchases and expiring credits): merged as [PR #31](https://github.com/artemidius/Insteadly/pull/31) (`920f51c`).**
+  Adds a separate pack payment port/adapter/webhook
   (legacy `Order.MarkPaid` and `/webhooks/payments/stripe` untouched), server-catalogue
   test Price bindings, idempotent one-time Checkout, purchases with one expiring
   per-purchase lot, append-only grant/reserve/consume/release/expire/refund/adjustment
@@ -109,18 +115,17 @@
   `cmd/insteadly-credits` CLI/reconciliation report. Migration
   `0006_purchases_credits` is additive; applied set `{1,2,4,5,6}`; version 3 remains
   absent. Production pack checkout remains disabled (market disabled, tax pending);
-  normal tests use the in-repo fake Stripe server. **G4 real Stripe test-mode
-  purchase/refund evidence is unrun; tax/consumer/refund/credit-expiry terms, legal,
-  production auth, G1/G2, AI provider and real-phone gates remain open.** See
+  normal tests use the in-repo fake Stripe server. **Real Stripe test-mode purchase and
+  full refund evidence were run after merge (purchase `0ab421796077c18fc68ac867fea36a58`,
+  refund `re_1UoCO6V05U9fZyxlIWZEKi5l`); dispute evidence is still unrun. G4 is not fully
+  closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
+  provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** none. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). The
-  remaining work is the real-phone M0/M1 exits and the documented C8 hardening seams.
-- **First action of the next session:** run the real-phone gates with the operator ready —
-  `LIVE_M0_PHONE=1 LIVE_TWILIO=1 LIVE_GIGGY=1 LIVE_DEEPSEEK=1 … make live-test-m0-phone`,
-  then `live-test-m1-phone` — using a current `cloudflared` tunnel and the account's owned
-  Twilio number (the `.env` `TWILIO_PHONE_NUMBER` was stale; the account has one owned
-  number ending 5147). Alternatively pick a C8 hardening seam (durable notification outbox,
-  Postgres/S3 blobs, River, per-clinic windows, CSRF/reset/rate-limit).
+- **Current chunk:** MVP Phase 3 Stage 4 — scheduling, calls, appointments and the live
+  translated transcript. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue).
+- **First action of the next session:** write and implement the Stage 4 plan, preserving
+  the existing call engine and using fake telephony/translation providers; promote the
+  existing real-phone M0/M1 gates when an operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -171,6 +176,40 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-18/19 — MVP Stages 1–3 merged and Stage 3B real Stripe test-mode verification (Europe/Vienna)
+
+- Completed the autonomous team increments: Stage 1 public foundation merged as PR #28
+  (`46c23a4`); Stage 2 Firebase identity/consent/account merged as PR #29 (`36288b6`);
+  Stage 3A directory/call cards merged as PR #30 (`3661e64`); Stage 3B test-mode packs,
+  purchases, expiring lots/ledger and credits UI merged as PR #31 (`920f51c`). The primary
+  checkout's unrelated uncommitted work was never read or modified; every migration
+  assertion uses the exact non-contiguous set and no version-3 file was created.
+- Each stage was implemented and reviewed through the team process; all four CI jobs
+  (lint, race tests, build/smoke, browser/axe) passed on each final PR head. Local
+  verification included `make verify`, `make test-postgres` (Docker/testcontainers), SPA
+  tests/typecheck/build, and `make web-e2e` (48 tests at 3B, including fake-Stripe
+  purchase/refund/chargeback journeys, axe, mobile, synthetic RTL and keyboard coverage).
+- Stage 3B real gated Stripe test-mode run (after review, using the test-scoped credential):
+  test-mode Products/Prices were active, one-time EUR, `livemode=false`; a real
+  Stripe-hosted Checkout purchase completed for the 5-call pack (checkout session
+  `cs_test_a0vRHEf6wCYaq3QnJDQWedPJi1Cw2i9ol26YnHWzIrpVJjMyE4vuf0paim`, payment intent
+  `pi_1UoCNOV05U9fZyxlYMTQzo4u`, purchase `0ab421796077c18fc68ac867fea36a58`). The signed
+  webhook granted exactly one lot/5 credits with a grant ledger entry and receipt; the UI
+  showed `Purchase confirmed`. A full test refund
+  `re_1UoCO6V05U9fZyxlIWZEKi5l` (€399) was forwarded via `charge.refunded`; the purchase/lot
+  became Refunded, available credits 0, and a refund ledger entry appeared. Managed
+  Payments was disabled per test session because the account defaults to it and the test
+  Products have no tax code (final tax/Managed Payments/live setup remains open).
+- The real run exposed and fixed two integration defects before merge: real Stripe
+  reconciliation had relied on an expanded fake shape (now explicitly retrieves
+  PaymentIntent/Charge/Dispute), and the test Checkout needed
+  `managed_payments[enabled]=false`. The Reviewer re-reviewed both. No live mode, live
+  charge, real card data or real user was used. **Dispute evidence is still unrun; G4 is
+  not fully closed.** The Stage 3B real fixture/listener were stopped after use.
+- Next: Stage 4 scheduling, calls, appointments and live translated transcript. Open gates
+  remain legal/identity, G1/G2, tax/consumer/refund/credit-expiry, production
+  auth/deployment, real phone, AI provider/data protection and full Phase 4 deletion.
 
 ### 2026-12-18/19 — MVP Stage 2 (Phase 1B) identity/consent/account session (Europe/Vienna)
 
