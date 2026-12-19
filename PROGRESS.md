@@ -99,6 +99,20 @@
   credits, Stripe checkout/webhooks, ledger, calls, scheduler or appointment creation is
   added. G1/G2/D6/phone/Firebase/deployment gates remain open. See
   [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
+- **MVP Phase 2 Stage 3B (Stripe test-mode packs, purchases and expiring credits): in
+  review/open — [PR #31](https://github.com/artemidius/Insteadly/pull/31).** Adds a separate pack payment port/adapter/webhook
+  (legacy `Order.MarkPaid` and `/webhooks/payments/stripe` untouched), server-catalogue
+  test Price bindings, idempotent one-time Checkout, purchases with one expiring
+  per-purchase lot, append-only grant/reserve/consume/release/expire/refund/adjustment
+  ledger, earliest-expiring-first market-scoped reservations, derived balance/ledger/
+  purchases APIs, `/app/credits` UI, public pricing CTA and the operator-only
+  `cmd/insteadly-credits` CLI/reconciliation report. Migration
+  `0006_purchases_credits` is additive; applied set `{1,2,4,5,6}`; version 3 remains
+  absent. Production pack checkout remains disabled (market disabled, tax pending);
+  normal tests use the in-repo fake Stripe server. **G4 real Stripe test-mode
+  purchase/refund evidence is unrun; tax/consumer/refund/credit-expiry terms, legal,
+  production auth, G1/G2, AI provider and real-phone gates remain open.** See
+  [docs/credits.md](docs/credits.md).
 - **Current chunk:** none. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). The
   remaining work is the real-phone M0/M1 exits and the documented C8 hardening seams.
 - **First action of the next session:** run the real-phone gates with the operator ready —

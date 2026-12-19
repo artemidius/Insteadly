@@ -365,3 +365,94 @@ export interface AssistantDraftResponse {
   follow_up_questions: string[]
   safety: AssistantSafety
 }
+
+// --- Stage 3B: call-pack purchases and expiring credits ---
+
+export interface CreditPack {
+  offer_id: string
+  credits: number
+  price_minor: number
+  currency: string
+  validity_months: number
+  tax_treatment: string
+  version: string
+}
+
+export interface CreditsPacksResponse {
+  packs: CreditPack[]
+  test_mode: boolean
+  checkout_available: boolean
+}
+
+export interface CreditsCheckoutInput {
+  offer_id: string
+  market_id: string
+  idempotency_key: string
+}
+
+export interface CreditsCheckoutResponse {
+  redirect_url: string
+  purchase_id: string
+}
+
+export interface CreditLot {
+  id: string
+  purchase_id?: string
+  source: string
+  offer_id?: string
+  offer_version?: string
+  market_id: string
+  market_timezone: string
+  credits_granted: number
+  available: number
+  reserved: number
+  expires_at: string
+  state: string
+  created_at: string
+}
+
+export interface CreditBalance {
+  available: number
+  reserved: number
+  lots: CreditLot[]
+}
+
+export interface CreditLedgerEntry {
+  id: string
+  lot_id: string
+  purchase_id?: string
+  reservation_id?: string
+  request_id?: string
+  call_id?: string
+  kind: string
+  credits: number
+  created_at: string
+}
+
+export interface CreditLedgerResponse {
+  entries: CreditLedgerEntry[]
+  next_cursor: string
+}
+
+export interface CreditPurchase {
+  id: string
+  status: string
+  offer_id: string
+  offer_version: string
+  market_id: string
+  market_timezone: string
+  credits: number
+  validity_months: number
+  price_minor: number
+  currency: string
+  tax_treatment: string
+  amount_subtotal_minor?: number
+  amount_tax_minor?: number
+  amount_total_minor?: number
+  refunded_amount_minor: number
+  receipt_url?: string
+  dispute_status?: string
+  paid_at?: string
+  created_at: string
+  updated_at: string
+}

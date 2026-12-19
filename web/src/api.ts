@@ -3,6 +3,12 @@ import type {
   AssistantDraftResponse,
   CallCard,
   CallCardConfirmInput,
+  CreditBalance,
+  CreditLedgerResponse,
+  CreditPurchase,
+  CreditsCheckoutInput,
+  CreditsCheckoutResponse,
+  CreditsPacksResponse,
   CallCardFields,
   CallCardRequirements,
   CallRequest,
@@ -239,5 +245,35 @@ export const api = {
 
   getCallRequest(id: string): Promise<CallRequest> {
     return request<CallRequest>(`/api/v1/call-requests/${encodeURIComponent(id)}`)
+  },
+
+  // --- Stage 3B ---
+
+  creditsPacks(marketID: string): Promise<CreditsPacksResponse> {
+    return request<CreditsPacksResponse>(`/api/v1/credits/packs?market_id=${encodeURIComponent(marketID)}`)
+  },
+
+  creditsCheckout(input: CreditsCheckoutInput): Promise<CreditsCheckoutResponse> {
+    return request<CreditsCheckoutResponse>('/api/v1/credits/checkout', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  creditBalance(): Promise<CreditBalance> {
+    return request<CreditBalance>('/api/v1/credits/balance')
+  },
+
+  creditLedger(cursor = ''): Promise<CreditLedgerResponse> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+    return request<CreditLedgerResponse>(`/api/v1/credits/ledger${query}`)
+  },
+
+  creditPurchases(): Promise<CreditPurchase[]> {
+    return request<CreditPurchase[]>('/api/v1/credits/purchases')
+  },
+
+  creditPurchase(id: string): Promise<CreditPurchase> {
+    return request<CreditPurchase>(`/api/v1/credits/purchases/${encodeURIComponent(id)}`)
   },
 }

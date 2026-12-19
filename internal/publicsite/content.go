@@ -126,7 +126,7 @@ var requiredMessageKeys = []string{
 	"market_unavailable", "market_none", "pack_credits", "pack_price", "pack_validity",
 	"validity_month_one", "validity_month_other", "tax_pending_note", "service_not_orderable",
 	"not_found_title", "not_found_body", "not_found_home", "footer_note",
-	"market_city", "market_country", "market_availability",
+	"market_city", "market_country", "market_availability", "credits_cta",
 }
 
 func readJSON(fsys fs.FS, name string, dst any) error {
@@ -481,6 +481,10 @@ func validateBlock(block Block, page *Page, c *Content) error {
 	case "market_table":
 		if page.ID != "markets" {
 			return fmt.Errorf("market_table is only allowed on the markets page")
+		}
+	case "credits_cta":
+		if page.ID != "pricing" {
+			return fmt.Errorf("credits_cta is only allowed on the pricing page")
 		}
 	default:
 		return fmt.Errorf("unknown block type %q", block.Type)

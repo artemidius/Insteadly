@@ -106,6 +106,22 @@ scheduler/appointment-creation behavior is included. All G1/G2/D6/phone/Firebase
 deployment gates remain open. See
 [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
 
+**MVP Phase 2 Stage 3B** (in review/open, [PR #31](https://github.com/artemidius/Insteadly/pull/31), `feat/mvp-phase3b`) adds the separate test-mode
+call-pack payment path: server-catalogue test Price bindings, idempotent one-time Checkout,
+a signed separate pack webhook, purchases with exactly one expiring per-purchase credit
+lot, an append-only grant/reserve/consume/release/expire/refund/adjustment ledger,
+market-scoped reservations with earliest-expiring-first and reservation-before-expiry
+rules, derived owner balances/ledger/purchase APIs, the `/app/credits` purchase UI, the
+public pricing CTA and the operator-only `cmd/insteadly-credits` CLI/reconciliation report.
+Migration `0006_purchases_credits` is additive; the applied set is `{1,2,4,5,6}` and
+version 3 remains absent. Production pack checkout stays disabled because the shipping
+market is disabled and tax treatment is still `pending_review`; normal tests use an
+in-repo fake Stripe server. No calls/scheduler/appointments/subscriptions/live payments
+are added and the legacy `Order.MarkPaid` path is untouched. **This stage does not close
+G4, tax/consumer/refund terms, legal/consumer wording, production auth, G1/G2 or the real
+phone gate; the gated real Stripe test-mode purchase/refund evidence is unrun.** See
+[docs/credits.md](docs/credits.md).
+
 Design of record: [DESIGN.md](DESIGN.md). Chunk plans live in [`plans/`](plans/).
 
 ## Quickstart

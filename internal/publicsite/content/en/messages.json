@@ -37,5 +37,6 @@
   "footer_note": "Insteadly is an AI calling assistant. It is not an emergency service and does not give medical advice.",
   "market_city": "City",
   "market_country": "Country",
-  "market_availability": "Availability"
+  "market_availability": "Availability",
+  "credits_cta": "Buy call credits or sign in"
 }

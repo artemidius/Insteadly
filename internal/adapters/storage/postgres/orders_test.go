@@ -254,14 +254,27 @@ func TestMigrateIdempotent(t *testing.T) {
 		t.Fatalf("pgx.Connect: %v", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	var migrations int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&migrations); err != nil {
-		t.Fatalf("count migrations: %v", err)
+	rows, err := conn.Query(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		t.Fatalf("list migrations: %v", err)
 	}
-	// 0001_orders, 0002_users, Stage 2's 0004_firebase_identity and Stage 3A's
-	// 0005_directory_call_cards (version 3 is reserved).
-	if migrations != 4 {
-		t.Errorf("schema_migrations = %d, want 4", migrations)
+	defer rows.Close()
+	var migrations []int
+	for rows.Next() {
+		var version int
+		if err := rows.Scan(&version); err != nil {
+			t.Fatalf("scan migration: %v", err)
+		}
+		migrations = append(migrations, version)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("migration rows: %v", err)
+	}
+	// 0001_orders, 0002_users, Stage 2's 0004_firebase_identity, Stage 3A's
+	// 0005_directory_call_cards and Stage 3B's 0006_purchases_credits (version 3 is
+	// reserved and absent). Assert the exact applied set, not a count.
+	if !reflect.DeepEqual(migrations, []int{1, 2, 4, 5, 6}) {
+		t.Errorf("schema_migrations = %v, want [1 2 4 5 6]", migrations)
 	}
 }
 

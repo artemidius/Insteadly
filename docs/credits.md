@@ -1,0 +1,200 @@
+# Call-pack purchases and expiring credits (MVP Stage 3B)
+
+Stage 3B implements **test-mode** call-pack checkout, purchases, one expiring credit lot
+per purchase, an append-only credit ledger, reservations, derived balances and operator
+credit operations. It adds no calls, scheduler/runner integration, appointment creation,
+subscriptions, trials, coupons, card-data handling or live payments. The legacy
+`ports.Payments` order path and `Order.MarkPaid` remain unchanged and are never used for
+credit entitlement.
+
+## Configuration and gates
+
+| Env | Default | Contract |
+|---|---|---|
+| `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled` or `test`; there is no `live` value. `test` is refused in production. |
+| `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. Pack mode requires a test-mode `sk_test_…` key; live/restricted-live keys are rejected. |
+| `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET` | empty | Separate pack webhook secret; required in test mode. |
+| `INSTEADLY_HTTP_PUBLIC_URL` | unchanged | Required to derive Checkout success/cancel URLs. |
+
+Checkout additionally requires an active server-catalogue offer with a non-null test
+`stripe_price_id`, final tax treatment (`inclusive`/`exclusive`) and an enabled market with
+all gates true. The shipping seed keeps `tax_treatment=pending_review` and the at-vienna
+market disabled; the test-only catalogue fixture enables the market and final tax
+treatment. The production composition never imports the fixture. Real test-mode Price IDs
+are server-only catalogue data and are never exposed in a public/owner projection.
+
+Normal tests use an in-repo fake Stripe HTTP server and signed synthetic webhooks. No real
+Stripe/Firebase/telephony/LLM network request is made by `make verify`,
+`make test-postgres` or `make web-e2e`.
+
+## Purchase and ledger contracts
+
+- A validated paid Checkout event creates exactly one `purchase` lot and one `grant`
+  ledger entry. Replays and different paid events for the same purchase grant once.
+- Expiry is the exclusive UTC instant from the Stage 1 `validity.ExpiresAt` contract using
+  the provider paid-event instant and the stored market timezone. Credits are market-scoped.
+- Ledger kinds are `grant`, `reserve`, `consume`, `release`, `expire`, `refund` and signed
+  `adjustment`. Balances are derived from the append-only ledger plus lot/purchase state;
+  there is no mutable remaining column.
+- Reserve chooses the earliest-expiring eligible active lot in the request's market and
+  creates one reservation. Expired/refunded lots are never reserve-eligible; a reserved
+  credit may be consumed after lot expiry only by its reservation. Release after expiry or a
+  full refund/lost chargeback appends a paired `expire` entry and never restores
+  availability.
+- An owner-scoped expiry sweep materializes due available credits. The operator CLI can
+  sweep one user or all due users with explicit actor/reason.
+- Full refunds and lost chargebacks revoke unreserved available credits; partial refunds are
+  recorded and flagged on the purchase without automatic credit changes. Chargeback-open
+  records the dispute without revoking credits. The consumer/refund/chargeback policy is a
+  provisional technical default; final terms are an open gate.
+- Checkout is idempotent per user/idempotency key; a reused key for another offer/market is
+  `409`. A purchase has one Stripe Checkout Session; the server never accepts a client
+  price/amount/session.
+- Payment mismatches (currency, amount, provider references, tax treatment) mark the
+  purchase `needs_review` and never grant automatically. Support reconciles.
+- Every ledger write and webhook processing is idempotent; credit writes serialize per user
+  in the store transaction. Postgres uses an owner row lock; local storage uses a single
+  store lock for development/e2e.
+
+## HTTP routes
+
+All credit routes are owner-scoped, same-origin, strict JSON, `Cache-Control: no-store`.
+Auth mode matrix: `off` → `501`, cookie → `404`, Firebase without a session → `401`. A
+missing identity/credits service → `501`/`503`. Checkout requires the server-verified phone.
+See [api.md](api.md) for the full table. The separate pack webhook
+`POST /webhooks/payments/stripe/credits` is mounted only in test pack mode with its own
+Stripe signature; bad signatures are `400`, unknown/ignored events are acknowledged.
+
+No reservation/consume/release HTTP endpoint exists in 3B. Those primitives are called by
+the core service (Phase 3 call lifecycle) and the operator CLI.
+
+## Operator CLI
+
+`cmd/insteadly-credits` uses direct store/DB access and is not mounted in the HTTP app.
+Every write requires explicit `-actor`, `-reason` and `-idempotency-key` (reserve also
+requires a confirmed call request owned by the user; consume/release require the
+reservation id). Commands:
+
+```text
+insteadly-credits grant -user <id> -credits <n> -market <id> -timezone <tz> \
+  -expires-at <RFC3339> -actor <actor> -reason <reason> -idempotency-key <key>
+insteadly-credits adjust -user <id> -lot <id> -credits <signed> -actor <actor> \
+  -reason <reason> -idempotency-key <key>
+insteadly-credits inspect -user <id>
+insteadly-credits expire [-user <id>] -actor <actor> -reason <reason>
+insteadly-credits reserve -user <id> -request <id> -actor <actor> -reason <reason> \
+  -idempotency-key <key>
+insteadly-credits consume -user <id> -reservation <id> [-call <id>] -actor <actor> \
+  -reason <reason> -idempotency-key <key>
+insteadly-credits release -user <id> -reservation <id> -actor <actor> -reason <reason> \
+  -idempotency-key <key>
+insteadly-credits reconcile [-user <id>]
+```
+
+`reconcile` requires test pack mode and compares local purchases with Stripe test-mode
+state; it retrieves the Checkout Session, its PaymentIntent, latest Charge and any
+recorded Dispute individually, so real non-expanded Stripe responses populate refunded
+amount/receipt/dispute status rather than relying on expanded fixtures. When no local
+dispute id is recorded but the provider Charge is disputed, it lists disputes by
+PaymentIntent/Charge and surfaces the provider state, so a missed dispute webhook cannot
+reconcile clean. It never mutates credits. There is no HTTP admin surface. A stronger
+audited support access design, approval workflow and admin console remain Phase 4.
+
+## Migration and rollback
+
+Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
+and contains no Price IDs or card data. The applied set is `{1,2,4,5,6}`; version 3 stays
+absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
+reconciliation and audit (never drop them to roll back evidence). No down migration exists.
+
+## Managed Payments and tax test-mode gate
+
+The Stripe test account has Managed Payments enabled by default, which rejects the
+catalogue test Prices because the Products do not have a final product tax code. The
+test-mode `PackAdapter` therefore sets `managed_payments[enabled]=false` when creating a
+test Checkout Session. This is a **test-mode account workaround only**: it is not a tax
+decision, no product tax code is invented, and final tax treatment, Managed Payments/live
+mode, receipts and consumer terms remain open gates. The shipping catalogue keeps
+`tax_treatment=pending_review`; production checkout stays disabled.
+
+## Test-mode evidence (open gate)
+
+The three test-mode Products/Prices were created and verified by the owner before this PR
+(one-time EUR, matching the server catalogue) and their non-secret Price IDs are recorded
+in `internal/adapters/catalogue/embedded/catalogue.json`. **This PR did not run a real
+Stripe Checkout purchase, webhook delivery, refund or dispute test.** That gated operator
+run is required for the Phase 2 exit and is reported as unrun/blocked in the PR. No live
+charge, live key, subscription, coupon or card data is used.
+
+### Gated real test-mode fixture runbook (§9.6)
+
+The normal Playwright fixture always uses the in-repo fake Stripe server. A **test-only**
+env-gated mode in `internal/httpapi/e2e_account_fixture_test.go` serves the same SPA/API,
+fixture identity/legal/test catalogue and seeded-session endpoint, but constructs the real
+test-mode `PackAdapter` with env-supplied keys and **no fake BaseURL**. The selector is
+`INSTEADLY_E2E_REAL_STRIPE=1` and is read only inside that `*_test.go` process; it is not a
+production config setting (the strict production registry rejects it, and production
+composition cannot select the fixture). Normal `make web-e2e` runs fake/loopback-only.
+
+Required local secrets (never committed, echoed or logged):
+`INSTEADLY_STRIPE_SECRET_KEY=sk_test_...` and
+`INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET`. For `stripe listen` forwarding, use the signing
+secret printed by the CLI (or a test-mode webhook endpoint secret configured for the same
+fixture URL).
+
+```bash
+# Terminal 1 — start the test-only fixture with the real test-mode adapter.
+# Keys come from the local secret environment; do not print them.
+export INSTEADLY_E2E_ACCOUNT_FIXTURE=1
+export INSTEADLY_E2E_ACCOUNT_PORT=18082
+export INSTEADLY_E2E_REAL_STRIPE=1
+# INSTEADLY_STRIPE_SECRET_KEY and INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET must be set
+# in this process (sk_test_... only; the adapter rejects live/restricted-live keys).
+go test -tags webembed ./internal/httpapi \
+  -run '^TestE2EAccountFixtureServer$' -count=1 -timeout 0
+
+# Terminal 2 — forward Stripe test-mode events to the separate pack webhook.
+stripe listen --forward-to 127.0.0.1:18082/webhooks/payments/stripe/credits
+```
+
+Then seed a test-only verified session and open the credits screen:
+
+```text
+http://127.0.0.1:18082/__e2e/seed-session?email=<synthetic-email>&uid=<synthetic-uid>&phone=verified
+http://127.0.0.1:18082/app/credits
+```
+
+Choose a pack, complete the **Stripe-hosted test Checkout** in the browser with Stripe
+test-card data (Stripe handles the card; Insteadly stores no card data), return to
+`/app/credits`, and verify: the purchase is `paid`, exactly one expiring lot and one
+`grant` entry exist, the balance/ledger/expiry show the server values, and replaying the
+same event does not double-grant. The success URL alone never grants.
+
+To exercise the full-refund path, refund the purchase's recorded test PaymentIntent from
+the operator environment (find it in the test fixture purchase record/Stripe test
+Dashboard; never print the key):
+
+```bash
+stripe refunds create --payment-intent pi_test_...
+```
+
+Confirm the signed `charge.refunded` event changes the purchase to `refunded` and revokes
+unreserved available credits in the balance/ledger. The operator reconciliation report can
+be run in a clean environment without the fixture selector:
+
+```bash
+env -u INSTEADLY_E2E_REAL_STRIPE \
+  INSTEADLY_CALL_PACKS_MODE=test \
+  INSTEADLY_STRIPE_SECRET_KEY=sk_test_... \
+  INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=whsec_... \
+  INSTEADLY_HTTP_PUBLIC_URL=http://127.0.0.1:18082 \
+  go run ./cmd/insteadly-credits reconcile
+```
+
+This PR does **not** run the real purchase/refund; the owner runs the gated evidence after
+review. No real Stripe object, charge or card data is created by normal tests.
+
+Open gates that remain open: G4 Stripe test-mode purchase/refund evidence; tax/consumer/
+refund/credit-expiry terms; legal review; production auth/legal identity; G1 call consent;
+G2 real directory; real phone verification provider; AI provider/data-protection approval;
+deployment/secret store/distributed limits. Code completion is not a Phase 2 exit.

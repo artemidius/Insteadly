@@ -202,6 +202,13 @@ var registry = map[string]setter{
 	"INSTEADLY_CALL_CARD_MAX_CREDIT_SPEND": {
 		apply: intSetter(func(c *Config, v int) { c.CallCards.MaxCreditSpend = v }),
 	},
+	"INSTEADLY_CALL_PACKS_MODE": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.Mode = v }),
+	},
+	"INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET": {
+		apply:  strSetter(func(c *Config, v string) { c.CallPacks.StripeCreditsWebhookSecret = v }),
+		secret: true,
+	},
 }
 
 func methodsSetter(fn func(*Config, []string)) func(*Config, string) error {
@@ -299,6 +306,7 @@ func defaults() Config {
 			Timeout:          20 * time.Second,
 		},
 		CallCards: CallCards{MaxCreditSpend: 1},
+		CallPacks: CallPacks{Mode: "disabled"},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
@@ -368,6 +376,8 @@ func load(path string, environ []string) (Config, error) {
 	c.DeepSeek.APIKey = strings.TrimSpace(c.DeepSeek.APIKey)
 	// The model is compared verbatim to a provider id; trim would hide a copy/paste
 	// error, so it is validated with checkNonEmptyTrim instead of normalized here.
+	c.CallPacks.Mode = strings.TrimSpace(c.CallPacks.Mode)
+	c.CallPacks.StripeCreditsWebhookSecret = strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret)
 	c.Notify.Provider = strings.TrimSpace(c.Notify.Provider)
 	c.Notify.Webhook.URL = strings.TrimSpace(c.Notify.Webhook.URL)
 	c.Notify.Webhook.Channel = strings.TrimSpace(c.Notify.Webhook.Channel)

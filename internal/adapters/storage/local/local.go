@@ -43,6 +43,9 @@ type Store struct {
 	// holding callcardMu (never the reverse).
 	directoryMu sync.RWMutex
 	callcardMu  sync.RWMutex
+
+	// creditsMu guards the Stage 3B credit JSON state file.
+	creditsMu sync.RWMutex
 }
 
 // lease is one in-memory scheduler claim held by owner until until.
@@ -57,7 +60,7 @@ func New(dir string) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("local storage: dir is required")
 	}
-	for _, sub := range []string{"orders", "blobs", "directory", "callcard"} {
+	for _, sub := range []string{"orders", "blobs", "directory", "callcard", "credits"} {
 		p := filepath.Join(dir, sub)
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			return nil, fmt.Errorf("local storage: create %s: %w", p, err)

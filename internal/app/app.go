@@ -18,6 +18,7 @@ import (
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/config"
+	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/events"
 	"github.com/artemidius/insteadly/internal/core/intake"
@@ -74,6 +75,12 @@ type App struct {
 	Assistant   *intake.Service
 	CallConsent ports.CallConsentSource
 
+	// Stage 3B credits. Credits reads balances/lots/ledger/purchases and owns the
+	// checkout/webhook service; PackPayments is nil unless call_packs.mode=test in
+	// development with the test-mode gate satisfied.
+	Credits      *corecredits.Service
+	PackPayments ports.CallPackPayments
+
 	// PublicSite is the server-rendered public site (nil for hand-built test Apps).
 	PublicSite *publicsite.Site
 
@@ -97,7 +104,7 @@ func New(cfg config.Config) (*App, error) {
 	log := newLogger(cfg.Log)
 	hub := events.NewHub(events.DefaultBuffer)
 
-	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
+	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
@@ -162,6 +169,26 @@ func New(cfg config.Config) (*App, error) {
 		RateLimitPerHour: cfg.IntakeAssistant.RateLimitPerHour,
 		MaxConcurrent:    cfg.IntakeAssistant.MaxConcurrent,
 		Timeout:          cfg.IntakeAssistant.Timeout,
+	}
+	creditsService := &corecredits.Service{
+		Store: creditStore, Catalogue: catalogueSource, Requests: callCardStore,
+	}
+	var packPayments ports.CallPackPayments
+	if cfg.CallPacks.Mode == "test" {
+		if cfg.Environment == "production" {
+			return nil, fmt.Errorf("call_packs mode test is refused in production")
+		}
+		if err := validatePackPriceBindings(catalogueSource); err != nil {
+			return nil, err
+		}
+		packAdapter, err := buildPackPayments(cfg, log)
+		if err != nil {
+			return nil, fmt.Errorf("pack payments: %w", err)
+		}
+		packPayments = packAdapter
+		creditsService.Payments = packAdapter
+		creditsService.Reconciler = packAdapter
+		creditsService.TestMode = true
 	}
 
 	var (
@@ -282,6 +309,8 @@ func New(cfg config.Config) (*App, error) {
 		CallCards:     callCardService,
 		Assistant:     assistantService,
 		CallConsent:   nil,
+		Credits:       creditsService,
+		PackPayments:  packPayments,
 		PublicSite:    publicSite,
 		notifyWorker:  notifyWorker,
 		storageCloser: storageCloser,
@@ -402,6 +431,24 @@ func validateFirebaseStartupWithLegal(cfg config.Config, legal ports.LegalDocume
 	}
 	if count > 0 {
 		return fmt.Errorf("auth gate: legacy password users remain; resolve them before enabling firebase mode")
+	}
+	return nil
+}
+
+// validatePackPriceBindings fails startup when test-mode pack checkout is enabled but
+// the server catalogue has an enabled offer without a Stripe test Price ID binding.
+func validatePackPriceBindings(source ports.CatalogueSource) error {
+	snapshot, err := source.Snapshot(context.Background())
+	if err != nil {
+		return fmt.Errorf("pack price binding: %w", err)
+	}
+	for _, pack := range snapshot.Packs {
+		if !pack.Enabled {
+			continue
+		}
+		if pack.StripePriceID == nil || strings.TrimSpace(*pack.StripePriceID) == "" {
+			return fmt.Errorf("pack price binding: offer %s has no test-mode Stripe Price ID", pack.OfferID)
+		}
 	}
 	return nil
 }

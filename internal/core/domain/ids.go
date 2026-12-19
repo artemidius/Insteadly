@@ -26,6 +26,24 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// Purchase, credit-lot, ledger and reservation identifiers.
+type PurchaseID string
+type CreditLotID string
+type CreditLedgerEntryID string
+type CreditReservationID string
+
+// NewPurchaseID returns a fresh random purchase identifier.
+func NewPurchaseID() PurchaseID { return PurchaseID(newID()) }
+
+// NewCreditLotID returns a fresh random credit-lot identifier.
+func NewCreditLotID() CreditLotID { return CreditLotID(newID()) }
+
+// NewCreditLedgerEntryID returns a fresh random ledger-entry identifier.
+func NewCreditLedgerEntryID() CreditLedgerEntryID { return CreditLedgerEntryID(newID()) }
+
+// NewCreditReservationID returns a fresh random reservation identifier.
+func NewCreditReservationID() CreditReservationID { return CreditReservationID(newID()) }
+
 // Directory, call-card and request identifiers. They follow the same 32-lowercase-hex
 // convention as OrderID and are deliberately separate types so an order ID can never be
 // passed where a directory/card/request ID is expected.
