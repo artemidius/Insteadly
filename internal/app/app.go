@@ -256,6 +256,14 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("public site: %w", err)
 	}
+	// The production legal gate reads the loaded content and is independent of the
+	// Firebase branch: another auth composition cannot bypass it. Development/demo
+	// content stays provisional and keeps its explicit legal-unavailable states.
+	if cfg.Environment == "production" {
+		if err := publicSite.ValidateProductionLegal(); err != nil {
+			return nil, err
+		}
+	}
 	reviewedLocales := []string{"en"}
 	if site := publicSite; site != nil {
 		locales := site.ReviewedLocales()

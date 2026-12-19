@@ -131,11 +131,33 @@ func TestDraftUpdateConfirmAndIdempotency(t *testing.T) {
 	if len(request.Candidates) != 1 || request.Candidates[0].PracticeSnapshot.Name != "Synthetic Practice One" {
 		t.Fatalf("candidates = %+v", request.Candidates)
 	}
-	if card.Status != domain.CallCardConfirmed || !card.AuthorizationAttested || len(card.ConsentSnapshot) != 2 {
+	if card.Status != domain.CallCardConfirmed || !card.AuthorizationAttested || len(card.ConsentSnapshot) != 3 {
 		t.Errorf("confirmed card = %+v", card)
 	}
-	if len(request.Consents) != 3 || request.Consents[0].DocumentID != domain.AuthorizationConsentDocumentID {
+	wantSnapshot := map[string]string{
+		"call-consent":            "fixture-call-consent-1",
+		"health-data-consent":     "fixture-health-data-consent-1",
+		"call-transcript-consent": "fixture-call-transcript-consent-1",
+	}
+	for _, doc := range card.ConsentSnapshot {
+		if wantSnapshot[doc.DocumentID] == "" || doc.Version != wantSnapshot[doc.DocumentID] {
+			t.Errorf("consent snapshot doc = %+v", doc)
+		}
+		if doc.EffectiveDate != "2026-12-18" || doc.Locale != "en" || doc.AcceptedAt.IsZero() {
+			t.Errorf("consent snapshot metadata = %+v", doc)
+		}
+	}
+	if len(request.Consents) != 4 || request.Consents[0].DocumentID != domain.AuthorizationConsentDocumentID {
 		t.Errorf("consents = %+v", request.Consents)
+	}
+	for _, doc := range request.Consents {
+		if doc.DocumentID == domain.AuthorizationConsentDocumentID {
+			continue
+		}
+		if wantSnapshot[doc.DocumentID] == "" || doc.Version != wantSnapshot[doc.DocumentID] ||
+			doc.EffectiveDate != "2026-12-18" || doc.Locale != "en" || doc.AcceptedAt.IsZero() {
+			t.Errorf("request consent doc = %+v", doc)
+		}
 	}
 
 	again, againCard, err := h.svc.Confirm(ctx, user, created.ID, 2, true, true, accepted, time.Now().UTC())
@@ -194,6 +216,23 @@ func TestConfirmationFailsClosedOnConsentLegalAndValidation(t *testing.T) {
 	if _, _, err := h.svc.Confirm(ctx, user, card.ID, 1, true, true, accepted[:1], time.Now().UTC()); !errors.Is(err, ports.ErrConsentRequired) {
 		t.Errorf("partial consent err = %v", err)
 	}
+	for i, missing := range accepted {
+		others := make([]domain.LegalAcceptance, 0, len(accepted)-1)
+		others = append(others, accepted[:i]...)
+		others = append(others, accepted[i+1:]...)
+		if _, _, err := h.svc.Confirm(ctx, user, card.ID, 1, true, true, others, time.Now().UTC()); !errors.Is(err, ports.ErrConsentRequired) {
+			t.Errorf("missing %s consent err = %v", missing.DocumentID, err)
+		}
+	}
+	stale := append([]domain.LegalAcceptance(nil), accepted...)
+	for i := range stale {
+		if stale[i].DocumentID == "health-data-consent" {
+			stale[i].Version = "fixture-health-data-consent-old"
+		}
+	}
+	if _, _, err := h.svc.Confirm(ctx, user, card.ID, 1, true, true, stale, time.Now().UTC()); !errors.Is(err, ports.ErrConsentRequired) {
+		t.Errorf("stale health consent err = %v", err)
+	}
 	if _, _, err := h.svc.Confirm(ctx, user, card.ID, 1, false, true, accepted, time.Now().UTC()); !errors.Is(err, ports.ErrConsentRequired) {
 		t.Errorf("unreviewed err = %v", err)
 	}
@@ -219,6 +258,53 @@ func TestConfirmationFailsClosedOnConsentLegalAndValidation(t *testing.T) {
 	}
 	if requirements.Legal.Ready || len(requirements.Legal.Required) != 0 || requirements.MaxCreditSpendCap != 1 {
 		t.Errorf("unavailable requirements = %+v", requirements)
+	}
+}
+
+func TestOldConsentSnapshotRemainsHistoricalAndNewConfirmationRequiresCurrentThree(t *testing.T) {
+	h := newHarness(t, true)
+	ctx := context.Background()
+	user := domain.UserID("user-old-consent")
+	oldDocs := []domain.LegalDocumentVersion{
+		{ID: "call-consent", Version: "fixture-call-consent-1", EffectiveDate: "2026-12-18", Title: "Fixture call consent", Path: "/en/legal/call-consent"},
+		{ID: "call-transcript-consent", Version: "fixture-call-transcript-consent-1", EffectiveDate: "2026-12-18", Title: "Fixture call and transcript consent", Path: "/en/legal/call-transcript-consent"},
+	}
+	h.legal.CallDocs = oldDocs
+	card, err := h.svc.Create(ctx, user, specificCard("at-vienna", "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := acceptAll(t, h.legal)
+	if len(accepted) != 2 {
+		t.Fatalf("old acceptances = %d, want the historical two", len(accepted))
+	}
+	request, confirmed, err := h.svc.Confirm(ctx, user, card.ID, 1, true, true, accepted, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("historical Confirm: %v", err)
+	}
+	if len(confirmed.ConsentSnapshot) != 2 || len(request.Consents) != 3 {
+		t.Fatalf("historical snapshot/card consents = %d/%d, want 2/3", len(confirmed.ConsentSnapshot), len(request.Consents))
+	}
+	// The current manifest now has three documents. The old saved snapshot is not
+	// backfilled or rewritten; a new confirmation must accept all three.
+	h.legal.CallDocs = legalfake.New().CallDocs
+	stored, err := h.svc.Get(ctx, user, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.ConsentSnapshot) != 2 {
+		t.Fatalf("old snapshot was backfilled: %+v", stored.ConsentSnapshot)
+	}
+	requests, err := h.svc.ListRequests(ctx, user)
+	if err != nil || len(requests) != 1 || len(requests[0].Consents) != 3 {
+		t.Fatalf("old request snapshot = %+v, %v", requests, err)
+	}
+	next, err := h.svc.Create(ctx, user, specificCard("at-vienna", "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.Confirm(ctx, user, next.ID, 1, true, true, accepted, time.Now().UTC()); !errors.Is(err, ports.ErrConsentRequired) {
+		t.Errorf("new confirmation with old two-document acceptances err = %v", err)
 	}
 }
 

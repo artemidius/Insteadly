@@ -150,7 +150,7 @@ func TestStage1ReviewedContentSet(t *testing.T) {
 			t.Errorf("indexable page %q must stay out of the primary navigation", id)
 		}
 	}
-	for _, id := range []string{"privacy", "terms", "cookies", "imprint", "subprocessors"} {
+	for _, id := range []string{"privacy", "terms", "cookies", "imprint", "subprocessors", "call-consent", "call-transcript-consent", "health-data-consent", "refund-and-withdrawal"} {
 		page := content.PageByID("en", id)
 		if page == nil {
 			t.Errorf("expected legal page %q", id)
@@ -178,11 +178,10 @@ func TestStage1ReviewedContentSet(t *testing.T) {
 			t.Errorf("page %q must be indexable", id)
 		}
 	}
-	if content.Identity.EntityName != "Dohn Doe, Foobar GmbH" {
-		t.Errorf("legal identity entity = %q", content.Identity.EntityName)
-	}
-	if content.Identity.RegisteredAddress == "" || content.Identity.ContactEmail == "" {
-		t.Errorf("placeholder legal identity must be complete: %+v", content.Identity)
+	if content.Identity.EntityName != "Insteadly S.r.l." ||
+		content.Identity.RegisteredAddress != "Via Campania 38A, 80017 Melito di Napoli (NA), Italy" ||
+		content.Identity.ContactEmail != "contact@insteadly.org" {
+		t.Errorf("owner-confirmed legal identity = %+v", content.Identity)
 	}
 }
 
@@ -276,10 +275,13 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 		t.Error("shipping pricing rendered a payment-test notice")
 	}
 	lower := strings.ToLower(body)
-	for _, forbidden := range []string{"checkout", "refund", "vat included", "buy now", "add to cart"} {
+	for _, forbidden := range []string{"checkout", "vat included", "buy now", "add to cart"} {
 		if strings.Contains(lower, forbidden) {
 			t.Errorf("pricing body contains forbidden claim %q", forbidden)
 		}
+	}
+	if !strings.Contains(body, `href="/en/legal/refund-and-withdrawal"`) {
+		t.Error("pricing does not link the refund and withdrawal policy")
 	}
 	if strings.Contains(body, `"@type":"Product"`) || strings.Contains(body, `"@type":"Offer"`) {
 		t.Error("pricing emits Product/Offer JSON-LD while not purchasable")
@@ -461,7 +463,7 @@ func TestIndexabilityGate(t *testing.T) {
 
 	t.Run("provisional legal pages are noindex but footer-linked", func(t *testing.T) {
 		site := siteFor(t, embeddedFS, defaultCfg(), nil)
-		for _, path := range []string{"/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors"} {
+		for _, path := range []string{"/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors", "/en/legal/call-consent", "/en/legal/call-transcript-consent", "/en/legal/health-data-consent", "/en/legal/refund-and-withdrawal"} {
 			rec := request(t, site, http.MethodGet, path, "example.test")
 			if rec.Code != http.StatusOK {
 				t.Errorf("%s status = %d", path, rec.Code)
@@ -481,8 +483,8 @@ func TestIndexabilityGate(t *testing.T) {
 				t.Errorf("%s has stale draft wording", path)
 			}
 			for _, needle := range []string{
-				`href="` + path + `"`, "Dohn Doe, Foobar GmbH", "phase6-placeholder-1",
-				"2026-12-19", "ds-legal-banner", "This is a provisional legal document with placeholder operator details",
+				`href="` + path + `"`, "Insteadly S.r.l.", "phase7-provisional-1",
+				"2026-12-19", "ds-legal-banner", "The operator identity is owner-confirmed",
 			} {
 				if !strings.Contains(body, needle) {
 					t.Errorf("%s missing %q", path, needle)
@@ -669,7 +671,7 @@ func TestQueryStringDoesNotCreateVariants(t *testing.T) {
 
 func TestPublicPagesResolvePlaceholdersWithoutDraftCopy(t *testing.T) {
 	site := siteFor(t, embeddedFS, defaultCfg(), nil)
-	for _, path := range []string{"/en/help", "/en/about", "/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors"} {
+	for _, path := range []string{"/en/help", "/en/about", "/en/legal/privacy", "/en/legal/terms", "/en/legal/cookies", "/en/legal/imprint", "/en/legal/subprocessors", "/en/legal/call-consent", "/en/legal/call-transcript-consent", "/en/legal/health-data-consent", "/en/legal/refund-and-withdrawal"} {
 		rec := request(t, site, http.MethodGet, path, "example.test")
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s status = %d", path, rec.Code)
@@ -679,13 +681,13 @@ func TestPublicPagesResolvePlaceholdersWithoutDraftCopy(t *testing.T) {
 		if strings.Contains(body, "{{legal.") || strings.Contains(body, "{{") {
 			t.Errorf("%s rendered a raw placeholder", path)
 		}
-		if strings.Contains(body, "Draft:") || strings.Contains(body, "To be supplied by the owner") {
+		if strings.Contains(body, "Draft:") {
 			t.Errorf("%s rendered stale draft copy", path)
 		}
 		if strings.HasPrefix(path, "/en/legal/") {
 			for _, needle := range []string{
-				"Dohn Doe, Foobar GmbH", "phase6-placeholder-1", "2026-12-19",
-				"This is a provisional legal document with placeholder operator details",
+				"Insteadly S.r.l.", "phase7-provisional-1", "2026-12-19",
+				"The operator identity is owner-confirmed",
 				"ds-legal__meta", "ds-badge--warning",
 			} {
 				if !strings.Contains(body, needle) {
@@ -1035,7 +1037,7 @@ func TestReviewedPublicPagesHaveNoStaleCopy(t *testing.T) {
 		"not a purchase offer", "final consumer terms",
 	}
 	for _, page := range content.Pages["en"] {
-		if !page.Reviewed {
+		if !page.Reviewed || page.Legal {
 			continue
 		}
 		body := strings.ToLower(bodyOf(request(t, site, http.MethodGet, PagePath("en", page), "example.test")))

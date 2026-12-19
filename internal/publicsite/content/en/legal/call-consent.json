@@ -2,13 +2,13 @@
   "id": "call-consent",
   "slug": "legal/call-consent",
   "locale": "en",
-  "title": "Call consent (provisional)",
+  "title": "Call consent and AI disclosure (provisional)",
   "eyebrow": "Legal",
-  "description": "Provisional consent for an AI-assisted appointment call. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "description": "Provisional consent for an AI-assisted appointment call. Counsel review and the clinic-side consent review are still pending; this is not final legal or compliance approval.",
   "reviewed": true,
   "provisional": true,
   "updated": "2026-12-19",
-  "version": "phase6-placeholder-1",
+  "version": "phase7-provisional-1",
   "effective_date": "2026-12-19",
   "actions": [
     {
@@ -22,40 +22,143 @@
       "type": "provisional_notice"
     },
     {
+      "type": "paragraph",
+      "text": "This consent is requested before a call request is placed. It is separate from the Terms of Service, the Privacy Policy, the Health Data Consent and the Call Transcript Consent. The call is placed only after you complete the confirmations in the app."
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Terms of Service",
+          "page": "terms"
+        },
+        {
+          "label": "Privacy Policy",
+          "page": "privacy"
+        },
+        {
+          "label": "Health Data Consent",
+          "page": "health-data-consent"
+        },
+        {
+          "label": "Call Transcript Consent",
+          "page": "call-transcript-consent"
+        }
+      ]
+    },
+    {
       "type": "heading",
       "level": 2,
-      "text": "The AI assistant"
+      "text": "1. What you authorise"
     },
     {
       "type": "paragraph",
-      "text": "The appointment call is made by an automated AI assistant, not by a person. The assistant identifies itself as an AI at the start of the call. It works only from the call card you reviewed and confirmed and does not give medical advice."
+      "text": "You authorise Insteadly S.r.l. (Via Campania 38A, 80017 Melito di Napoli (NA), Italy) to use an automated AI voice assistant to telephone the practice(s) specified or selected through the Service for the purpose of requesting the appointment described in your confirmed call card."
+    },
+    {
+      "type": "paragraph",
+      "text": "You confirm that:"
+    },
+    {
+      "type": "list",
+      "items": [
+        "you are the account holder or are otherwise authorised to make the request;",
+        "you are authorised to provide the patient's data and to request an appointment for the patient, including where the patient is a child and you are their legal representative;",
+        "the information in the call card is accurate to the best of your knowledge;",
+        "you have read the limits of the Service and will not use it for an emergency."
+      ]
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "Your authority to request the call"
+      "text": "2. AI assistant"
     },
     {
       "type": "paragraph",
-      "text": "By confirming a call card you confirm that you are authorised to request an appointment for the patient named on the card. You can choose one practice or ask Insteadly to try a suitable practice. A specific practice is never selected by the assistant; the service resolves candidates deterministically."
+      "text": "The call is made by an automated AI assistant, not a human. The assistant identifies itself as an AI at the start of the call and explains the purpose of the call. It uses only the approved call card and does not provide medical advice. It does not diagnose, treat, triage or make clinical decisions. It represents the appointment request you confirmed."
+    },
+    {
+      "type": "paragraph",
+      "text": "The assistant may need to navigate ordinary phone menus (for example, using keypad tones), wait for a person and retry within the Service's limits. Calls may be recorded or transcribed only as described in the Transcript Consent and applicable law. The practice may ask the assistant to stop or end the call."
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "How the call is handled"
+      "text": "3. What the practice is told"
     },
     {
       "type": "paragraph",
-      "text": "Insteadly calls the selected practice, or one of the resolved candidate practices for an any-suitable request, to ask for an appointment based on the details you confirmed. Calls are attempted only after your explicit confirmation, and the outcome is shown to you in your account."
+      "text": "Before transcription/recording, the assistant must disclose that the call is handled by an AI assistant and explain how the call is processed. The production call script must include the approved wording equivalent to:"
+    },
+    {
+      "type": "paragraph",
+      "text": "“Hello, this is an AI assistant calling on behalf of a patient to ask about an appointment. This call is transcribed by an AI service so the patient can follow it. If you do not consent to transcription, please tell me; I can end the call or, where available, continue without transcription. You can ask me to stop at any time.”"
+    },
+    {
+      "type": "paragraph",
+      "text": "The final wording must be reviewed for the launch market and the call language. The practice's refusal to transcription/recording must be respected: do not transcribe/record without the required consent. The call may be ended, or continued without transcription where the Service can do so safely. The practice may also have its own recording policy."
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "Responsibility"
+      "text": "4. Calls, attempts and outcomes"
     },
     {
       "type": "paragraph",
-      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+      "text": "Calls are attempted only after your explicit confirmation and within the Service's time, duration, retry, credit and per-practice limits. An appointment is recorded only when the practice confirms it. A request, callback, “no availability” response, failed call or voicemail is not a booked appointment. We do not guarantee that a practice will answer, accept the request, have availability or keep an appointment. You must verify the appointment directly with the practice."
+    },
+    {
+      "type": "paragraph",
+      "text": "A practice may see the caller ID we use. The Service may be blocked by a practice or its telephone system. We may stop a call, request or retry when reasonably necessary for safety, abuse prevention, compliance or provider limits."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "5. What you consent to"
+    },
+    {
+      "type": "paragraph",
+      "text": "By confirming this consent in the app, you:"
+    },
+    {
+      "type": "list",
+      "items": [
+        "authorise the AI-assisted call to the selected or resolved practice(s);",
+        "confirm that you understand the AI is not a person and is not a medical professional;",
+        "confirm that you will not use the Service for emergencies or for medical advice;",
+        "acknowledge that the practice decides whether to offer an appointment;",
+        "agree to the processing described in the Privacy Policy, the Health Data Consent and the Transcript Consent."
+      ]
+    },
+    {
+      "type": "paragraph",
+      "text": "You can withdraw this consent before a call is started by cancelling the request in the app or contacting us. If the call has already started, you can end your use of the Service, but we may not be able to stop an in-progress call immediately. We will not place future calls after you withdraw consent. Withdrawal does not affect processing already carried out."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "6. Legal responsibilities"
+    },
+    {
+      "type": "paragraph",
+      "text": "We process data as controller for the Service under the Privacy Policy. The practice is an independent controller for its own patient records, decisions and care. Our Service does not create a doctor-patient relationship between you and Insteadly."
+    },
+    {
+      "type": "paragraph",
+      "text": "Contact: contact@insteadly.org"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly S.r.l. Via Campania 38A, 80017 Melito di Napoli (NA), Italy"
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Refund and Withdrawal Policy",
+          "page": "refund-and-withdrawal"
+        }
+      ]
     }
   ]
 }

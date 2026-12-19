@@ -68,6 +68,20 @@
       "type": "notice",
       "variant": "info",
       "text": "The app uses the same live catalogue when you choose a pack, so the credits, price and validity you see there match this page."
+    },
+    {
+      "type": "notice",
+      "variant": "info",
+      "text": "If you are a consumer, you have a 14-day right to withdraw from a call-pack purchase. The Refund and Withdrawal Policy explains how to withdraw, how refunds are calculated and the model withdrawal form. You can read it without an account."
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Refund and withdrawal policy",
+          "page": "refund-and-withdrawal"
+        }
+      ]
     }
   ]
 }

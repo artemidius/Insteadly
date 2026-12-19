@@ -4,15 +4,15 @@
   "locale": "en",
   "title": "Call transcript consent (provisional)",
   "eyebrow": "Legal",
-  "description": "Provisional consent for call transcript capture and owner access. Placeholder operator details are used; this is not final legal or compliance approval.",
+  "description": "Provisional consent for transcription, translation and transcript storage. Counsel review and the final provider/retention settings are still pending; this is not final legal or compliance approval.",
   "reviewed": true,
   "provisional": true,
   "updated": "2026-12-19",
-  "version": "phase6-placeholder-1",
+  "version": "phase7-provisional-1",
   "effective_date": "2026-12-19",
   "actions": [
     {
-      "label": "Get help with transcript consent",
+      "label": "Get help with call consent",
       "page": "help",
       "variant": "secondary"
     }
@@ -22,40 +22,123 @@
       "type": "provisional_notice"
     },
     {
-      "type": "heading",
-      "level": 2,
-      "text": "Transcript capture"
-    },
-    {
       "type": "paragraph",
-      "text": "An appointment call may be transcribed so you can read what the assistant and the practice said. The transcript shows the assistant's utterances and the practice's speech. Call audio is not recorded or stored by this consent scope."
+      "text": "This separate consent is requested before a call is transcribed and translated. It does not replace the Call Consent and AI Disclosure, the Health Data Consent or the Privacy Policy."
     },
     {
-      "type": "heading",
-      "level": 2,
-      "text": "Who can read the transcript"
-    },
-    {
-      "type": "paragraph",
-      "text": "Only the account owner who confirmed the call card can read the transcript in the application. The transcript is never placed in a public page, a URL or analytics, and it is shown only for a consented, verified request."
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Retention"
-    },
-    {
-      "type": "paragraph",
-      "text": "Transcripts are kept for the retention period configured for the service and are then deleted. You can ask about access, correction, export or deletion using the contact address below."
+      "type": "links",
+      "links": [
+        {
+          "label": "Call Consent and AI Disclosure",
+          "page": "call-consent"
+        },
+        {
+          "label": "Health Data Consent",
+          "page": "health-data-consent"
+        }
+      ]
     },
     {
       "type": "heading",
       "level": 2,
-      "text": "Responsibility"
+      "text": "1. What we do"
     },
     {
       "type": "paragraph",
-      "text": "{{legal.entity_name}}, {{legal.registered_address}}. Contact: {{legal.contact_email}}."
+      "text": "During an appointment call, the AI assistant and the practice speak. We use automated speech-to-text to turn the conversation into text, and optionally an automated translator to show you a machine translation in your language. The transcript can be shown live in your account and after the call. The current Service does not store call audio in our own systems. Audio is processed for the live call and transcription. If we later enable audio recording or storage, we will provide a separate notice and obtain any required consent first."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "2. What you consent to"
+    },
+    {
+      "type": "paragraph",
+      "text": "You consent to:"
+    },
+    {
+      "type": "list",
+      "items": [
+        "the real-time processing of the call audio by us and our speech providers to produce the transcript;",
+        "the storage of the transcript and translation in your account for the period described in the Privacy Policy;",
+        "the processing of health and other special-category data contained in the call and transcript for the purpose of providing the Service you requested (see the Health Data Consent);",
+        "displaying the transcript to the account owner and, where necessary and permitted by policy, to authorised support staff for support and security."
+      ]
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Health Data Consent",
+          "page": "health-data-consent"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "text": "You understand that the transcript and translation are machine outputs and may be incomplete or inaccurate. They are not a clinical record, medical advice or a substitute for advice from a healthcare professional. You should confirm the appointment and any important information directly with the practice."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "3. Who can read the transcript"
+    },
+    {
+      "type": "paragraph",
+      "text": "The transcript is available only to the account owner who confirmed the call card, unless you authorise support access or we need to access it for security, abuse, legal or operational reasons under the Privacy Policy. Support access is subject to least-privilege and audit controls. We do not place transcript content in public pages, URLs or optional analytics."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "4. The practice's consent"
+    },
+    {
+      "type": "paragraph",
+      "text": "The assistant must tell the practice that the call is handled by an AI and that the call may be transcribed before transcription begins. The practice can refuse. If the practice does not consent, we must not transcribe/record the call; the call may be ended or, where possible, continued without transcription. The practice may have its own recording policy. We do not rely on your consent in place of the practice's consent where the law requires the practice's consent."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "5. Retention and deletion"
+    },
+    {
+      "type": "paragraph",
+      "text": "The transcript and translation are retained under the Privacy Policy and the provider contracts—currently a maximum of 12 months after the last call/request activity unless you delete them sooner or a longer legal/financial hold applies. Call audio is not retained by us in the current Service. Some providers may process audio in real time under their contracts; we require appropriate retention and security limits."
+    },
+    {
+      "type": "paragraph",
+      "text": "You can request access, correction, export or deletion of the transcript by contacting contact@insteadly.org or using the account privacy controls. Financial and legal records may be retained where required by law even after deletion of the transcript."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "6. Withdrawal of consent"
+    },
+    {
+      "type": "paragraph",
+      "text": "You can withdraw this consent at any time by contacting us or updating the available account controls. Withdrawal stops future transcription/processing, but does not affect processing already carried out, and we may be unable to provide a call or transcript that requires the processing. Where the law requires, we will seek your consent again for a future call or transcript."
+    },
+    {
+      "type": "paragraph",
+      "text": "You can ask us to delete the transcript before the retention period ends. We may need to keep limited records for legal, financial, security or dispute purposes."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "7. Contact"
+    },
+    {
+      "type": "paragraph",
+      "text": "Insteadly S.r.l. Via Campania 38A, 80017 Melito di Napoli (NA), Italy contact@insteadly.org"
+    },
+    {
+      "type": "links",
+      "links": [
+        {
+          "label": "Refund and Withdrawal Policy",
+          "page": "refund-and-withdrawal"
+        }
+      ]
     }
   ]
 }

@@ -103,8 +103,8 @@ func TestStage3ADirectoryImportAndCallCardConfirm(t *testing.T) {
 	if len(request.Candidates) != 1 || request.Candidates[0].PracticeSnapshot.Name != "Synthetic Practice One" {
 		t.Errorf("candidates = %+v", request.Candidates)
 	}
-	if len(request.Consents) != 3 {
-		t.Errorf("consents = %d, want 3", len(request.Consents))
+	if len(request.Consents) != 4 {
+		t.Errorf("consents = %d, want 4", len(request.Consents))
 	}
 	again, _, err := cardSvc.Confirm(ctx, user.ID, card.ID, 1, true, true, accepted, now)
 	if err != nil || again.ID != request.ID {

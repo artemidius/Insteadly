@@ -3,6 +3,7 @@ package publicsite
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
@@ -108,6 +109,104 @@ func (s *Site) AnalyticsBootstrap() (provider, measurementID string) {
 func (s *Site) LegalReady() bool {
 	_, err := s.RequiredLegalDocuments(context.Background(), s.DefaultLocaleCode())
 	return err == nil
+}
+
+// ValidateProductionLegal is the strict, read-only production startup gate. It requires
+// the complete legal identity and every legal page in every reviewed locale to be final:
+// reviewed, versioned, effective-dated, not provisional and free of unresolved tokens.
+// The account-creation and call-consent required sets must contain only such pages.
+// Development and demo content may remain provisional; this method is not called there.
+func (s *Site) ValidateProductionLegal() error {
+	if s == nil || s.content == nil {
+		return fmt.Errorf("production legal gate: content unavailable")
+	}
+	c := s.content
+	var issues []string
+	if err := c.Identity.IdentityComplete(); err != nil {
+		issues = append(issues, err.Error())
+	}
+	for _, loc := range c.Locales {
+		if !loc.Reviewed {
+			continue
+		}
+		for _, id := range sortedPageIDs(c.Pages[loc.Code]) {
+			page := c.Pages[loc.Code][id]
+			if page == nil || !page.Legal {
+				continue
+			}
+			if issue := finalLegalPageIssue(page, c.Identity); issue != "" {
+				issues = append(issues, fmt.Sprintf("%s/%s: %s", loc.Code, id, issue))
+			}
+		}
+	}
+	for _, scope := range []struct {
+		name string
+		docs map[string][]string
+	}{
+		{"account-creation required set", c.RequiredLegal},
+		{"call-consent required set", c.CallConsentRequired},
+	} {
+		locales := make([]string, 0, len(scope.docs))
+		for locale := range scope.docs {
+			locales = append(locales, locale)
+		}
+		sort.Strings(locales)
+		for _, locale := range locales {
+			for _, id := range scope.docs[locale] {
+				page := c.Pages[locale][id]
+				if page == nil {
+					issues = append(issues, fmt.Sprintf("%s %s/%s: unknown page", scope.name, locale, id))
+					continue
+				}
+				if issue := finalLegalPageIssue(page, c.Identity); issue != "" {
+					issues = append(issues, fmt.Sprintf("%s %s/%s: %s", scope.name, locale, id, issue))
+				}
+			}
+		}
+	}
+	if len(issues) > 0 {
+		return fmt.Errorf("production legal gate: %s", strings.Join(issues, "; "))
+	}
+	return nil
+}
+
+func sortedPageIDs(pages map[string]*Page) []string {
+	ids := make([]string, 0, len(pages))
+	for id := range pages {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func finalLegalPageIssue(page *Page, identity LegalIdentity) string {
+	switch {
+	case !page.Legal:
+		return "not a legal page"
+	case page.Provisional:
+		return "provisional"
+	case !page.Reviewed:
+		return "not reviewed"
+	case strings.TrimSpace(page.Version) == "":
+		return "missing version"
+	case strings.TrimSpace(page.EffectiveDate) == "":
+		return "missing effective date"
+	}
+	content := &Content{Identity: identity}
+	final := &Page{Legal: true, Reviewed: true, Provisional: false}
+	texts := []string{page.Title, page.TitleAccent, page.Eyebrow, page.Lead, page.Description}
+	for _, action := range page.Actions {
+		texts = append(texts, action.Label)
+	}
+	for _, block := range page.Blocks {
+		texts = append(texts, blockTexts(block)...)
+	}
+	for _, text := range texts {
+		if err := validateTokens(text, final, content); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
 }
 
 func (s *Site) String() string {

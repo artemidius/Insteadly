@@ -31,6 +31,7 @@ const requirements = {
     ready: true,
     required: [
       { document_id: 'call-consent', version: 'fixture-call-consent-1', effective_date: '2026-12-18', title: 'Fixture call consent', path: '/en/legal/call-consent' },
+      { document_id: 'health-data-consent', version: 'fixture-health-data-consent-1', effective_date: '2026-12-18', title: 'Fixture health data consent', path: '/en/legal/health-data-consent' },
       { document_id: 'call-transcript-consent', version: 'fixture-call-transcript-consent-1', effective_date: '2026-12-18', title: 'Fixture call and transcript consent', path: '/en/legal/call-transcript-consent' },
     ],
   },
@@ -97,17 +98,20 @@ describe('CallCardDetailPage confirmation', () => {
     const review = await screen.findByLabelText('I reviewed this call card revision.')
     const authorize = await screen.findByLabelText('I am authorized to request this call.')
     const consent = await screen.findByLabelText(/I accept Fixture call consent/)
+    const health = await screen.findByLabelText(/I accept Fixture health data consent/)
     const transcript = await screen.findByLabelText(/I accept Fixture call and transcript consent/)
     expect(review).not.toBeChecked()
     expect(authorize).not.toBeChecked()
     expect(consent).not.toBeChecked()
+    expect(health).not.toBeChecked()
     expect(transcript).not.toBeChecked()
     expect(confirmButton).toBeDisabled()
     fireEvent.click(review)
     fireEvent.click(authorize)
     fireEvent.click(consent)
-    expect(confirmButton).toBeDisabled()
     fireEvent.click(transcript)
+    expect(confirmButton).toBeDisabled()
+    fireEvent.click(health)
     await waitFor(() => expect(confirmButton).toBeEnabled())
     fireEvent.click(confirmButton)
     await waitFor(() => expect(window.location.pathname).toBe('/app/requests/request1'))
@@ -119,6 +123,11 @@ describe('CallCardDetailPage confirmation', () => {
     expect(body.reviewed).toBe(true)
     expect(body.authorized_to_book).toBe(true)
     expect(body.expected_revision).toBe(2)
-    expect(body.accepted_consent).toHaveLength(2)
+    expect(body.accepted_consent).toHaveLength(3)
+    expect(body.accepted_consent).toEqual(expect.arrayContaining([
+      { document_id: 'call-consent', version: 'fixture-call-consent-1' },
+      { document_id: 'health-data-consent', version: 'fixture-health-data-consent-1' },
+      { document_id: 'call-transcript-consent', version: 'fixture-call-transcript-consent-1' },
+    ]))
   })
 })

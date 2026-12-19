@@ -57,7 +57,8 @@ test('demo seed, search, assistant, provisional consent, live transcript, booked
 
   await page.getByLabel('I reviewed this call card revision.').check()
   await page.getByLabel('I am authorized to request this call.').check()
-  await page.getByLabel(/I accept Call consent \(provisional\)/).check()
+  await page.getByLabel(/I accept Call consent and AI disclosure \(provisional\)/).check()
+  await page.getByLabel(/I accept Health data consent \(provisional\)/).check()
   await page.getByLabel(/I accept Call transcript consent \(provisional\)/).check()
   await page.getByRole('button', { name: 'Review and confirm' }).click()
   await expect(page).toHaveURL(/\/app\/requests\/[a-f0-9]{32}$/)

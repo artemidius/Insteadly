@@ -56,6 +56,7 @@ test('synthetic search, card draft, assistant proposal, explicit confirm and req
   await page.getByLabel('I reviewed this call card revision.').check()
   await page.getByLabel('I am authorized to request this call.').check()
   await page.getByLabel(/I accept Fixture call consent/).check()
+  await page.getByLabel(/I accept Fixture health data consent/).check()
   await page.getByLabel(/I accept Fixture call and transcript consent/).check()
   await page.getByRole('button', { name: 'Review and confirm' }).click()
   await expect(page).toHaveURL(/\/app\/requests\/[a-f0-9]{32}$/)

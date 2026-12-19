@@ -9,8 +9,9 @@ import (
 )
 
 // Source returns a reviewed fixture privacy + terms set and, separately, a fixture
-// call/transcript consent set. The call-consent documents are clearly named fixture
-// versions and exist only in this test fake; the shipping call-consent scope is absent.
+// call/health-data/transcript consent set. The call-consent documents are clearly named
+// fixture versions and exist only in this test fake; the shipping call-consent scope is
+// absent.
 type Source struct {
 	Docs     []domain.LegalDocumentVersion
 	CallDocs []domain.LegalDocumentVersion
@@ -41,6 +42,13 @@ func New() *Source {
 			EffectiveDate: "2026-12-18",
 			Title:         "Fixture call consent",
 			Path:          "/en/legal/call-consent",
+		},
+		{
+			ID:            "health-data-consent",
+			Version:       "fixture-health-data-consent-1",
+			EffectiveDate: "2026-12-18",
+			Title:         "Fixture health data consent",
+			Path:          "/en/legal/health-data-consent",
 		},
 		{
 			ID:            "call-transcript-consent",
