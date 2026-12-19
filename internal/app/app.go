@@ -15,9 +15,11 @@ import (
 	"sync"
 	"time"
 
+	callsdemo "github.com/artemidius/insteadly/internal/adapters/calls/demo"
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	intakedemo "github.com/artemidius/insteadly/internal/adapters/intake/demo"
+	translatordemo "github.com/artemidius/insteadly/internal/adapters/translator/demo"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
@@ -26,6 +28,7 @@ import (
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/directory"
+	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/events"
 	"github.com/artemidius/insteadly/internal/core/intake"
 	"github.com/artemidius/insteadly/internal/core/metrics"
@@ -115,6 +118,10 @@ type App struct {
 	Assistant   *intake.Service
 	CallConsent ports.CallConsentSource
 
+	// DemoSeeder is the per-user idempotent first-run seeder, wired only in demo.mode=mock.
+	// It creates data through the real services; the HTTP route is registered only then.
+	DemoSeeder *DemoSeeder
+
 	// Stage 3B credits. Credits reads balances/lots/ledger/purchases and owns the
 	// checkout/webhook service; PackPayments is nil unless call_packs.mode=test in
 	// development with the test-mode gate satisfied.
@@ -152,6 +159,9 @@ func New(cfg config.Config) (*App, error) {
 		return nil, err
 	}
 	demoMock := demoModeEnabled(cfg)
+	if demoMock {
+		cfg = applyDemoRuntimeConfig(cfg)
+	}
 	catalogueMode, err := validateCatalogueComposition(cfg)
 	if err != nil {
 		return nil, err
@@ -225,6 +235,9 @@ func New(cfg config.Config) (*App, error) {
 	translatorPort, err := buildTranslator(cfg.Translator, cfg.OpenAI, cfg.DeepSeek)
 	if err != nil {
 		return nil, fmt.Errorf("translator: %w", err)
+	}
+	if demoMock {
+		translatorPort = translatordemo.New()
 	}
 
 	catalogueSource, err := buildCatalogue(catalogueMode)
@@ -446,6 +459,7 @@ func New(cfg config.Config) (*App, error) {
 			MaxAttemptsPerPractice24h:     cfg.Calls.MaxAttemptsPerPractice24h,
 			WindowHorizonDays:             cfg.Calls.WindowHorizonDays,
 			CreditRetry:                   cfg.Calls.CreditRetry,
+			IgnoreCallWindows:             demoMock,
 		},
 		Profiles: parseCallProfiles(cfg.Calls.LanguageProfilesJSON),
 		Log:      log,
@@ -455,7 +469,18 @@ func New(cfg config.Config) (*App, error) {
 	}
 	var callsAgent *agent.Agent
 	var callsRunner *runner.Runner
-	if cfg.Calls.Enabled {
+	if demoMock {
+		// The demo call path is structurally non-dialling: the mock runner has no
+		// telephony, STT, TTS, dialogue or recorder dependency. No real CallsAgent or
+		// CallsRunner is constructed in the mode.
+		var transcriptSink ports.TranscriptSink
+		if transcriptService != nil {
+			transcriptSink = transcriptService
+		}
+		callsService.Runner = callsdemo.New(callsdemo.Config{
+			Attempts: callFactory.CallAttemptStore(), Transcript: transcriptSink, Pacing: callsdemo.DemoPacing,
+		})
+	} else if cfg.Calls.Enabled {
 		attemptStore := callFactory.CallAttemptStore()
 		var transcriptSink ports.TranscriptSink
 		if transcriptService != nil {
@@ -476,6 +501,17 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("calls runner: %w", err)
 		}
 		callsService.Runner = callsRunner
+	}
+	callsService.AllowTestPhone = demoAllowTestPhone(cfg)
+	if demoMock {
+		// The durable dialing switch is enabled only alongside the mock runner. With no
+		// real runner and only stub providers the switch cannot place a real call.
+		if err := callFactory.CallStore().WriteCallControl(context.Background(), domain.CallControl{
+			DialingEnabled: true, Actor: "demo-seeder", Reason: "demo.mode=mock mock calls only",
+			UpdatedAt: time.Now().UTC(),
+		}); err != nil {
+			return nil, fmt.Errorf("demo call control: %w", err)
+		}
 	}
 
 	windowsJSON := cfg.Scheduler.WindowsJSON
@@ -509,7 +545,12 @@ func New(cfg config.Config) (*App, error) {
 
 	var notificationsService *notifications.Service
 	if cfg.Notifications.Enabled {
-		policy, err := notifications.LoadPolicy(cfg.Notifications.PolicyFile)
+		var policy notifications.Policy
+		if demoMock && strings.TrimSpace(cfg.Notifications.PolicyFile) == "" {
+			policy, err = notifications.ParsePolicy([]byte(demoNotificationPolicyJSON))
+		} else {
+			policy, err = notifications.LoadPolicy(cfg.Notifications.PolicyFile)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("notifications: %w", err)
 		}
@@ -590,7 +631,7 @@ func New(cfg config.Config) (*App, error) {
 			supportService.Metrics = metricsRegistry
 		}
 	}
-	return &App{
+	application := &App{
 		Config:        cfg,
 		Storage:       storage,
 		Telephony:     telephony,
@@ -626,7 +667,11 @@ func New(cfg config.Config) (*App, error) {
 		PublicSite:    publicSite,
 		notifyWorker:  notifyWorker,
 		storageCloser: storageCloser,
-	}, nil
+	}
+	if demoMock {
+		application.DemoSeeder = NewDemoSeeder(application)
+	}
+	return application, nil
 }
 
 // Start begins the notify worker (when configured) and the scheduler (when enabled). It
@@ -922,7 +967,7 @@ func validateCatalogueComposition(cfg config.Config) (string, error) {
 		if strings.TrimSpace(cfg.HTTP.PublicURL) == "" {
 			return "", fmt.Errorf("catalogue mode payment_test requires http.public_url")
 		}
-		if cfg.Calls.Enabled {
+		if cfg.Calls.Enabled && strings.TrimSpace(cfg.Demo.Mode) != "mock" {
 			return "", fmt.Errorf("catalogue mode payment_test is refused while calls are enabled")
 		}
 		return mode, nil

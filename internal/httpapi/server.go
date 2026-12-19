@@ -134,6 +134,14 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchases))))
 	mux.HandleFunc("GET /api/v1/credits/purchases/{id}", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchase))))
 
+	// Stage 6E first-run demo seed: only registered in demo.mode=mock. It shares the
+	// call-card session + verified-phone gate and has no client-supplied body/ids/amounts.
+	if a.app != nil && a.app.DemoSeeder != nil && a.cfg.Demo.Mode == "mock" {
+		mux.HandleFunc("POST /api/v1/demo/seed", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.demoSeed))))
+	} else {
+		mux.HandleFunc("POST /api/v1/demo/seed", notFound)
+	}
+
 	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
 	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.rateLimited("account", a.identitySync))))
 	// Stage 6C isolated test-only phone fallback: hidden with a 404 unless the

@@ -42,6 +42,9 @@ type Config struct {
 	MaxAttemptsPerPractice24h     int
 	WindowHorizonDays             int
 	CreditRetry                   time.Duration
+	// IgnoreCallWindows is set only by the demo composition so a mock call can complete
+	// on any day/time. The shipping and real call paths keep practice/preference windows.
+	IgnoreCallWindows bool
 }
 
 // ApplyDefaults fills zero values with the documented Stage 4A defaults.

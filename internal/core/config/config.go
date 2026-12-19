@@ -290,8 +290,9 @@ type Catalogue struct {
 
 // Demo selects the dev-only mock customer-flow composition. Mode "off" is the default:
 // the shipping product is composed. "mock" is development-only, requires the 6D
-// payment_test catalogue and refuses real providers. It is never a production selector
-// and it never enables calls in Stage 6E1.
+// payment_test catalogue and refuses real providers. It is never a production selector.
+// The mode forces the mock call runner, scheduler, transcript and in-app notifications
+// at composition; no second catalogue or real provider is selectable.
 type Demo struct {
 	Mode string // "off" | "mock"
 }
@@ -918,9 +919,10 @@ func (c Config) validateCallPacks() error {
 
 // validateDemo enforces the dev-only mock customer-flow boundary. The mode is a single
 // selector: it requires 6D's payment_test catalogue (no second catalogue exists), refuses
-// production, refuses calls in 6E1 and refuses every real provider so a misplaced
-// credential cannot produce real egress while the UI promises mock data. Non-mock
-// configs are unchanged.
+// production and refuses every real provider so a misplaced credential cannot produce
+// real egress while the UI promises mock data. Calls are forced by the composition, not
+// refused here; the mock runner is the only call path in the mode. Non-mock configs are
+// unchanged.
 func (c Config) validateDemo() error {
 	mode := strings.TrimSpace(c.Demo.Mode)
 	if mode == "" {
@@ -941,9 +943,6 @@ func (c Config) validateDemo() error {
 	}
 	if strings.TrimSpace(c.Catalogue.Mode) != "payment_test" {
 		return fmt.Errorf("config: demo.mode=mock requires catalogue.mode=payment_test (Stage 6D payment-test catalogue)")
-	}
-	if c.Calls.Enabled {
-		return fmt.Errorf("config: demo.mode=mock does not enable calls in Stage 6E1; calls.enabled must be false")
 	}
 	if c.Telephony.Provider != "stub" {
 		return fmt.Errorf("config: demo.mode=mock refuses a real telephony provider %q (use stub)", c.Telephony.Provider)
@@ -999,8 +998,8 @@ func (c Config) validateCatalogue() error {
 	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
 		return fmt.Errorf("config: catalogue.mode=payment_test requires http.public_url")
 	}
-	if c.Calls.Enabled {
-		return fmt.Errorf("config: catalogue.mode=payment_test is refused while calls.enabled is true")
+	if c.Calls.Enabled && strings.TrimSpace(c.Demo.Mode) != "mock" {
+		return fmt.Errorf("config: catalogue.mode=payment_test is refused while calls are enabled")
 	}
 	return nil
 }

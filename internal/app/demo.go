@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	directorydemo "github.com/artemidius/insteadly/internal/adapters/directory/demo"
 	"github.com/artemidius/insteadly/internal/core/config"
@@ -21,8 +22,9 @@ func demoModeEnabled(cfg config.Config) bool {
 
 // validateDemoComposition independently refuses an unsafe demo composition. It is
 // defence in depth for hand-built configs: config.Validate applies the same rules. The
-// mode requires 6D's payment_test catalogue and refuses production, calls (Stage 6E1)
-// and every real provider, so a misplaced credential cannot produce real egress.
+// mode requires 6D's payment_test catalogue and refuses production and every real
+// provider, so a misplaced credential cannot produce real egress. Calls are forced onto
+// the mock runner by the composition rather than refused.
 func validateDemoComposition(cfg config.Config) error {
 	mode := strings.TrimSpace(cfg.Demo.Mode)
 	switch mode {
@@ -41,9 +43,6 @@ func validateDemoComposition(cfg config.Config) error {
 	}
 	if strings.TrimSpace(cfg.Catalogue.Mode) != "payment_test" {
 		return fmt.Errorf("demo.mode=mock requires catalogue.mode=payment_test (Stage 6D payment-test catalogue)")
-	}
-	if cfg.Calls.Enabled {
-		return fmt.Errorf("demo.mode=mock does not enable calls in Stage 6E1; calls.enabled must be false")
 	}
 	for _, provider := range []struct {
 		name  string
@@ -65,6 +64,36 @@ func validateDemoComposition(cfg config.Config) error {
 		return fmt.Errorf("demo.mode=mock refuses the external intake provider %q (the deterministic demo assistant is used)", cfg.IntakeAssistant.Provider)
 	}
 	return nil
+}
+
+// demoTranscriptRetention is the short, demo-only transcript retention. It is not a
+// production retention policy and is discarded with the demo data store.
+const demoTranscriptRetention = 24 * time.Hour
+
+// applyDemoRuntimeConfig forces the mock call composition. The mode, not a growing set
+// of switches, selects the mock runner, real scheduler, transcript capture with the demo
+// retention and the in-app notification service.
+func applyDemoRuntimeConfig(cfg config.Config) config.Config {
+	cfg.Calls.Enabled = true
+	if cfg.Calls.Tick <= 0 || cfg.Calls.Tick > time.Second {
+		cfg.Calls.Tick = time.Second
+	}
+	cfg.Transcript.Enabled = true
+	if cfg.Transcript.Retention <= 0 || cfg.Transcript.Retention > demoTranscriptRetention {
+		cfg.Transcript.Retention = demoTranscriptRetention
+	}
+	if !cfg.Notifications.Enabled {
+		cfg.Notifications.Enabled = true
+	}
+	return cfg
+}
+
+// demoAllowTestPhone is the explicit "test-verified phone may use mock calls, never real
+// calls" rule. The isolated marker is accepted by the call scheduler only when demo mode
+// is on, 6C's non-production fallback flag is on and Firebase auth owns the marker.
+func demoAllowTestPhone(cfg config.Config) bool {
+	return demoModeEnabled(cfg) && cfg.Auth.TestPhoneFallback && cfg.Auth.Mode == "firebase" &&
+		cfg.Environment != "production"
 }
 
 // newDemoDirectory builds the labelled demo directory reader. AllowSynthetic is set by

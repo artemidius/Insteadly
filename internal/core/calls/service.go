@@ -65,6 +65,10 @@ type Service struct {
 	Runner       Runner
 	Restrictions ports.AccountRestrictionReader
 	Metrics      *metrics.Registry
+	// AllowTestPhone accepts 6C's isolated test-only phone marker. Only the demo
+	// composition sets it, and only when 6C's fallback flag is enabled. The real call
+	// path leaves it false, so the test marker can never authorize a real call.
+	AllowTestPhone bool
 
 	Events   *StatusHub
 	Registry *ActiveRegistry

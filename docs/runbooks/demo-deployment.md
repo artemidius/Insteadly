@@ -311,3 +311,36 @@ The previous placeholder and vhost are preserved in
 and reload nginx. Do not delete the new binary/data until the owner decides. The demo uses
 local storage and no live data; the production rollout still needs its own backup/restore
 and cutover plan.
+
+
+## Stage 6E mock customer flows (development/demo only)
+
+`INSTEADLY_DEMO_MODE=mock` selects the production-importable demo composition; `off` is
+the shipping default. The mode is refused in production by config and app composition,
+requires 6D's `catalogue.mode=payment_test` (with its own test Stripe/webhook/public-URL
+guards), refuses real telephony/STT/TTS/dialogue/translator/intake providers, and forces
+the non-dialling mock call runner, the real call scheduler, transcript capture with a 24h
+demo retention, the demo translator and checked-in in-app-only notifications. No email
+sender, Resend, real dialing, audio recording, real directory record or purchase is
+created. Calls complete with a `DEMO-...` confirmation reference and `Demo Doctor`.
+
+The documented browser recipe is development-only: Firebase auth, 6C's test-phone
+fallback while SMS is billing-blocked (the test marker is labelled test data and is
+accepted for mock calls only when both `demo.mode=mock` and the 6C flag are on; the real
+call path never accepts it), `catalogue.mode=payment_test`, `call_packs.mode=test` with
+test keys, a public site origin, loopback/local storage, stub providers and
+`demo.mode=mock`. Use a **separate disposable demo data directory/database**: demo writes
+are owner-scoped store data and switching the mode off does not purge or migrate them.
+Never point demo mode at a database/storage directory that may become production data.
+Do not deploy this recipe with `environment=production`.
+
+The first authenticated dashboard visit (with the verified/test phone gate met) calls
+`POST /api/v1/demo/seed` once. The server creates a labelled demo credit grant (not a
+purchase), a completed booked demo request with transcript/appointment/in-app
+notification and a labelled draft call card. The route is 404 outside demo mode and
+requires the account session plus the shared phone predicate. Seeding and the browser
+fixtures are loopback-only; evidence is in `docs/evidence/phase6e/`.
+
+Shipping/default behavior is unchanged: `demo.mode=off` keeps `AllowSynthetic=false`, no
+call-consent scope, no calls runner and no demo seeder; production still refuses demo
+mode.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -253,7 +254,10 @@ func (s *Service) prepareRequest(ctx context.Context, req domain.CallRequest) {
 		return
 	}
 	brief := callBrief(card, req, practice, profile, marketTimezone)
-	next, ok := NextAllowed(now, practice, brief, s.Config.WindowHorizonDays)
+	next, ok := now, true
+	if !s.Config.IgnoreCallWindows {
+		next, ok = NextAllowed(now, practice, brief, s.Config.WindowHorizonDays)
+	}
 	if !ok {
 		s.completeWithoutAttempt(ctx, req, "no_call_window")
 		return
@@ -387,7 +391,8 @@ func (s *Service) dialingGate(ctx context.Context, req domain.CallRequest, card 
 		return Profile{}, "call_service_unavailable", false
 	}
 	user, err := s.Users.GetUser(ctx, req.UserID)
-	if err != nil || !user.PhoneVerified || strings.TrimSpace(user.PhoneNumber) == "" {
+	if err != nil || strings.TrimSpace(user.PhoneNumber) == "" ||
+		!auth.PhoneVerifiedForCall(user, s.AllowTestPhone) {
 		return Profile{}, "phone_verification_required", false
 	}
 	if !consentCurrent(ctx, s.Consent, req, card.Locale) {
@@ -637,7 +642,8 @@ func (s *Service) runScheduled(ctx context.Context, req domain.CallRequest) {
 	}
 	brief := callBrief(card, req, practice, persistedProfile, marketTimezone)
 	// Recheck the allowed window immediately before dialing; a reservation is held.
-	if !AllowedNow(now, practice, brief) {
+	// The demo composition explicitly skips this check so mock calls run any day/time.
+	if !s.Config.IgnoreCallWindows && !AllowedNow(now, practice, brief) {
 		next, ok := NextAllowed(now, practice, brief, s.Config.WindowHorizonDays)
 		if !ok {
 			s.cancelPreDialAttempt(ctx, req, "no_call_window")

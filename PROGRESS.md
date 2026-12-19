@@ -63,6 +63,20 @@
   live provider verification, Stripe/mock-data/Resend/final-legal work is claimed. Live
   email/Google, Apple configuration and phone billing remain owner/deployment checks
   recorded in `docs/evidence/phase6c/`.
+- **Phase 6 Stage 6E1 (demo directory/search, call cards + assistant, provisional call consent):**
+  merged as [PR #44](https://github.com/artemidius/Insteadly/pull/44) (`cd2ee51`). Adds
+  `INSTEADLY_DEMO_MODE` (`off`/`mock`, production-refused), the labelled demo directory,
+  deterministic demo assistant, separate provisional call/transcript consent scope and the
+  persistent Demo data notice. 6E1 deliberately kept calls off.
+- **Phase 6 Stage 6E2 (mock calls/transcript/outcomes/appointments + first-run demo):**
+  implemented on `phase6/mock-flows-2`; PR open. Adds the non-dialling mock runner
+  (attempt store + transcript sink only), deterministic demo translator, forced mock
+  call composition (real scheduler/transcript/appointment/credit/notification
+  finalisation), the demo-only 6C test-phone gate, live transcript SSE reuse, the
+  idempotent owner-scoped `POST /api/v1/demo/seed`, dashboard seed-once/retry, the demo
+  Playwright fixture/spec and `docs/evidence/phase6e/`. Shipping composition stays
+  fail-closed; no Resend/email, real provider, host deployment or final legal claim is
+  made.
 - **Phase 6 Stage 6D (Stripe test-mode purchase, credits, receipts and purchase history):**
   implemented on `phase6/payments-test`; [PR #43](https://github.com/artemidius/Insteadly/pull/43)
   open; live deployment is an owner action. Adds

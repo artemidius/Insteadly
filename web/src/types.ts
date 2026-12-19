@@ -132,6 +132,14 @@ export interface ClientDemoConfig {
   mode: 'off' | 'mock'
 }
 
+export interface DemoSeedResult {
+  request_id?: string
+  call_id?: string
+  appointment_id?: string
+  draft_card_id?: string
+  already_seeded: boolean
+}
+
 export interface PublicClientConfig {
   locales: ClientLocale[]
   default_locale: string
