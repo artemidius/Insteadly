@@ -45,9 +45,19 @@ func TestSupportCLIBootstrapGrantNoSelfTTLCeilingAndAudit(t *testing.T) {
 		t.Fatalf("bootstrap output = %q", out.String())
 	}
 	out.Reset()
+	if err := run([]string{"operator", "add", "-user", string(agent), "-role", "privacy_admin",
+		"-actor", "owner", "-reason", "late bootstrap", "-bootstrap"}, &out, &errBuf); err == nil {
+		t.Fatal("bootstrap succeeded after an operator already existed")
+	}
 	if err := run([]string{"operator", "add", "-user", string(agent), "-role", "support_agent",
 		"-actor", string(admin), "-reason", "synthetic staff"}, &out, &errBuf); err != nil {
 		t.Fatalf("add agent: %v", err)
+	}
+	if err := run([]string{"operator", "revoke", "-user", string(admin), "-actor", string(agent), "-reason", "non-admin revoke"}, &out, &errBuf); err == nil {
+		t.Fatal("non-admin revoke succeeded")
+	}
+	if err := run([]string{"operator", "revoke", "-user", string(agent), "-actor", string(admin), "-reason", "bootstrap flag", "-bootstrap"}, &out, &errBuf); err == nil {
+		t.Fatal("operator revoke accepted a bootstrap flag")
 	}
 	// Self-grant is denied.
 	if err := run([]string{"grant", "create", "-operator", string(admin), "-subject-type", "call_request",
@@ -98,6 +108,16 @@ func TestSupportCLIBootstrapGrantNoSelfTTLCeilingAndAudit(t *testing.T) {
 		if strings.Contains(event.ReasonCode, "synthetic") {
 			t.Errorf("free-text reason stored in audit: %+v", event)
 		}
+	}
+}
+
+func TestSupportCLIRejectsAboveCeilingTTLConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("INSTEADLY_STORAGE_LOCAL_DIR", dir)
+	t.Setenv("INSTEADLY_SUPPORT_MAX_GRANT_TTL", "25h")
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"grant", "list", "-actor", "any"}, &out, &errBuf); err == nil {
+		t.Fatal("CLI accepted a grant TTL ceiling above 24h")
 	}
 }
 

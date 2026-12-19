@@ -155,14 +155,20 @@ sender exists solely in tests and is never config-selectable. Enabling email als
 `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY`, and a configured
 `INSTEADLY_PUBLIC_SITE_ORIGIN` for generic links. The log sender performs no network I/O.
 `INSTEADLY_CREDIT_EXPIRY_INTERVAL` (default `0`/off) wires the existing periodic
-`ExpireDueAll`; when off, no expiry/reminder is claimed. Enabling either feature in
-`production` is refused by config/composition until the owner/provider/legal gates close.
+`ExpireDueAll` and gates **both** `credit_expired` and `credit_expiring` derivation; when
+off, neither is claimed even if a reviewed reminder lead exists. Source watermarks are
+initialized at enablement time before the first `ExpireDueAll`, and a lot whose expiry
+predates enablement is treated as historical (its expiry ledger fact is skipped rather
+than notified). Enabling either feature in `production` is refused by
+config/composition until the owner/provider/legal gates close.
 
 Email delivery is durable at-least-once: claim with a one-minute lease, max 5 attempts,
 exponential backoff from one minute capped at six hours, a stable per-message idempotency
 key, and terminal `failed`/`suppressed`/`cancelled` states. Send-time re-checks cover
 account status, verified email, preference and suppression. A crash after provider
-acceptance leaves the row retryable with the same key; the fake deduplicates. An internal
+acceptance leaves the row retryable with the same key; the fake deduplicates. Both local
+and Postgres stores reclaim an expired `sending` row and terminalize it as `failed` once
+max attempts are exhausted (not left stuck). An internal
 `ApplyEmailFeedback(providerMessageID, bounce|complaint)` records a keyed suppression and
 future sends for that hash are suppressed. **No live provider feedback webhook is added.**
 
@@ -178,18 +184,22 @@ unverified accounts, and absence of content in templates/logs/state.
 allowlist (`support_operators`); a privacy admin creates scoped, expiring grants in
 `support_access_grants` for a **different** active staff actor. No self-grant, no free-text
 user search, no bulk export, no HTTP write/admin portal. `INSTEADLY_SUPPORT_MAX_GRANT_TTL`
-(default `1h`, bounded `1s..24h`) is a hard ceiling, not a legal retention period.
-Production staff accounts/credentials/provisioning remain an owner gate; support is refused
-in production.
+(default `1h`, positive and at most 24h) is a hard ceiling enforced **always**, including
+when support is disabled and in the CLI; it is not a legal retention period. Production
+staff accounts/credentials/provisioning remain an owner gate; support is refused in
+production.
 
 Reads are metadata (call-request diagnostic with no card/patient/reason/practice/doctor/
 transcript text), credit-scoped purchase/lot views, or an explicit transcript-scoped view.
 Cross-subject/wrong-scope/expired/revoked/inactive-staff/unknown are safe 404s. Every
-authenticated allowed **or denied** read appends a content-free `operator_audit_events` row
-in the same service step; if audit cannot be written the read fails closed with no content.
+authenticated allowed **or denied** read — including `/support/me`, `/support/grants` and
+non-staff audit-list denials — appends a content-free `operator_audit_events` row in the
+same service step; if audit cannot be written the read fails closed with no content.
 Audit is insert/list only; Postgres has an UPDATE/DELETE trigger, and the local adapter
 writes an append-only JSONL file. Audit IDs are not FKs to subjects/users so rows survive
 account deletion. Audit retention is an open policy gate; no period is invented.
 `cmd/insteadly-support` provides `operator add|revoke` and `grant create|revoke|list`
-(actor/reason required; bootstrap only for the first privacy admin), with no raw health
-data in output.
+(actor/reason required). Bootstrap is initial-only: it works only for the first privacy
+admin while no `support_operators` row exists, never after any operator/admin state exists,
+and never bypasses the privacy-admin requirement for revoke. Output contains no raw health
+data.

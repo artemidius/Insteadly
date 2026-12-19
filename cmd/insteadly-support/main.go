@@ -76,6 +76,9 @@ func openService() (*support.Service, io.Closer, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("configuration: %w", err)
 	}
+	if cfg.Support.MaxGrantTTL <= 0 || cfg.Support.MaxGrantTTL > support.HardMaxGrantTTL {
+		return nil, nil, errors.New("support grant TTL ceiling must be positive and at most 24h")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var (
@@ -115,7 +118,7 @@ func runOperatorAdd(args []string, stdout, stderr io.Writer) error {
 	role := fs.String("role", "", "support_agent or privacy_admin (required)")
 	actor := fs.String("actor", "", "authorized privacy-admin actor id (required unless -bootstrap)")
 	reason := fs.String("reason", "", "audit reason (required)")
-	bootstrap := fs.Bool("bootstrap", false, "allow the first privacy admin when none exists")
+	bootstrap := fs.Bool("bootstrap", false, "allow only the first privacy admin when no operators exist")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -138,9 +141,8 @@ func runOperatorAdd(args []string, stdout, stderr io.Writer) error {
 func runOperatorRevoke(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("operator revoke", stderr)
 	user := fs.String("user", "", "target user id (required)")
-	actor := fs.String("actor", "", "authorized privacy-admin actor id (required unless -bootstrap)")
+	actor := fs.String("actor", "", "active privacy-admin actor id (required)")
 	reason := fs.String("reason", "", "audit reason (required)")
-	bootstrap := fs.Bool("bootstrap", false, "allow the first privacy admin when none exists")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -150,7 +152,7 @@ func runOperatorRevoke(args []string, stdout, stderr io.Writer) error {
 	}
 	defer func() { _ = closer.Close() }()
 	if err := svc.RevokeOperator(context.Background(), domain.UserID(strings.TrimSpace(*actor)),
-		domain.UserID(strings.TrimSpace(*user)), strings.TrimSpace(*actor), strings.TrimSpace(*reason), *bootstrap); err != nil {
+		domain.UserID(strings.TrimSpace(*user)), strings.TrimSpace(*actor), strings.TrimSpace(*reason)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "operator %s status=revoked\n", strings.TrimSpace(*user))

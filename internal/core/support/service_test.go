@@ -297,7 +297,7 @@ func TestSupportAuthorizationAuditAndProjection(t *testing.T) {
 	if _, err := f.svc.CallRequestTranscript(ctx, admin2, "request-1"); !errors.Is(err, support.ErrDenied) {
 		t.Fatalf("privacy admin without transcript grant err = %v", err)
 	}
-	if err := f.svc.RevokeOperator(ctx, f.admin, f.agent, "admin-1", "synthetic revocation", false); err != nil {
+	if err := f.svc.RevokeOperator(ctx, f.admin, f.agent, "admin-1", "synthetic revocation"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.CallRequestView(ctx, f.agent, "request-1"); !errors.Is(err, support.ErrDenied) {
@@ -316,6 +316,21 @@ func TestSupportDenialsGrantRulesAndAuditFailureFailClosed(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	f.bootstrapAndStaff(t)
+
+	// Bootstrap is initial-only: it fails once any operator row exists, and it cannot be
+	// used to create a non-admin or to bypass the privacy-admin requirement for revoke.
+	admin2 := domain.UserID("admin-2")
+	if err := f.svc.AddOperator(ctx, support.OperatorInput{ActorID: f.admin, TargetID: admin2,
+		Role: domain.SupportRolePrivacyAdmin, Actor: "owner", Reason: "second bootstrap", Bootstrap: true}); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("repeat bootstrap err = %v, want denied", err)
+	}
+	if err := f.svc.AddOperator(ctx, support.OperatorInput{ActorID: f.agent, TargetID: admin2,
+		Role: domain.SupportRoleSupportAgent, Actor: "agent", Reason: "bootstrap agent", Bootstrap: true}); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("bootstrap agent err = %v, want denied", err)
+	}
+	if err := f.svc.RevokeOperator(ctx, f.agent, f.admin, "agent-1", "agent revoke attempt"); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("non-admin revoke err = %v, want denied", err)
+	}
 
 	// No self-grant and no TTL above the hard ceiling.
 	if _, err := f.svc.CreateGrant(ctx, support.GrantInput{
@@ -368,6 +383,119 @@ func TestSupportDenialsGrantRulesAndAuditFailureFailClosed(t *testing.T) {
 	}
 	if len(f.store.audit) != before+1 {
 		t.Fatal("audit list read was not itself audited")
+	}
+}
+
+func TestSupportBootstrapIsNotAvailableAfterAdminRevocationAndHardCapAlwaysApplies(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := f.svc.AddOperator(ctx, support.OperatorInput{ActorID: f.admin, TargetID: f.admin,
+		Role: domain.SupportRolePrivacyAdmin, Actor: "owner", Reason: "synthetic bootstrap", Bootstrap: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.RevokeOperator(ctx, f.admin, f.admin, "admin-1", "synthetic self revoke"); err != nil {
+		t.Fatal(err)
+	}
+	// Even though no active admin remains, an operator row exists so bootstrap is closed.
+	if err := f.svc.AddOperator(ctx, support.OperatorInput{ActorID: domain.UserID("owner-1"), TargetID: domain.UserID("admin-2"),
+		Role: domain.SupportRolePrivacyAdmin, Actor: "owner", Reason: "late bootstrap", Bootstrap: true}); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("bootstrap after operator rows err = %v, want denied", err)
+	}
+	// A misconfigured service ceiling above 24h is still capped by the hard ceiling.
+	f2 := newFixture(t)
+	f2.bootstrapAndStaff(t)
+	f2.svc.MaxGrantTTL = 30 * time.Hour
+	if _, err := f2.svc.CreateGrant(ctx, support.GrantInput{
+		ActorID: f2.admin, OperatorID: f2.agent, SubjectType: domain.SupportSubjectCallRequest,
+		SubjectID: "request-1", Scope: domain.SupportScopeMetadata, TicketRef: "t", Reason: "r",
+		ExpiresAt: f2.now.Add(25 * time.Hour),
+	}); !errors.Is(err, ports.ErrInvalidInput) {
+		t.Fatalf("above hard TTL ceiling err = %v, want invalid input", err)
+	}
+	if _, err := f2.svc.CreateGrant(ctx, support.GrantInput{
+		ActorID: f2.admin, OperatorID: f2.agent, SubjectType: domain.SupportSubjectCallRequest,
+		SubjectID: "request-1", Scope: domain.SupportScopeMetadata, TicketRef: "t", Reason: "r",
+		ExpiresAt: f2.now.Add(24 * time.Hour),
+	}); err != nil {
+		t.Fatalf("exactly-at-ceiling grant: %v", err)
+	}
+	// Disabled/zero configured ceiling fails closed.
+	f2.svc.MaxGrantTTL = 0
+	if _, err := f2.svc.CreateGrant(ctx, support.GrantInput{
+		ActorID: f2.admin, OperatorID: f2.agent, SubjectType: domain.SupportSubjectCallRequest,
+		SubjectID: "request-1", Scope: domain.SupportScopeMetadata, TicketRef: "t", Reason: "r",
+		ExpiresAt: f2.now.Add(time.Minute),
+	}); !errors.Is(err, support.ErrUnavailable) {
+		t.Fatalf("zero ceiling err = %v, want unavailable", err)
+	}
+}
+
+func TestSupportAllowlistReadsAndAuditDenialsAreAudited(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.bootstrapAndStaff(t)
+	before := len(f.store.audit)
+	if _, err := f.svc.Me(ctx, f.agent); err != nil {
+		t.Fatalf("Me: %v", err)
+	}
+	if _, err := f.svc.Grants(ctx, f.agent); err != nil {
+		t.Fatalf("Grants: %v", err)
+	}
+	if len(f.store.audit) != before+2 {
+		t.Fatalf("allowlist reads audited = %d, want 2", len(f.store.audit)-before)
+	}
+	for _, want := range []struct{ action, outcome string }{
+		{"support.me.read", "allowed"}, {"support.grants.read", "allowed"},
+	} {
+		found := false
+		for _, event := range f.store.audit[before:] {
+			if event.Action == want.action && event.Outcome == want.outcome && event.ActorUserID == f.agent {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing audit %s/%s", want.action, want.outcome)
+		}
+	}
+	nonStaff := domain.UserID("owner-1")
+	if _, err := f.svc.Me(ctx, nonStaff); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("non-staff Me err = %v", err)
+	}
+	if _, err := f.svc.Grants(ctx, nonStaff); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("non-staff Grants err = %v", err)
+	}
+	if _, _, err := f.svc.Audit(ctx, nonStaff, 50, ""); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("non-staff Audit err = %v", err)
+	}
+	for _, want := range []string{"support.me.read", "support.grants.read", "support.audit.read"} {
+		found := false
+		for _, event := range f.store.audit[before+2:] {
+			if event.Action == want && event.Outcome == "denied" && event.ActorUserID == nonStaff {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing denial audit %s", want)
+		}
+	}
+	// Revoked staff denials are audited with the revoked reason.
+	if err := f.svc.RevokeOperator(ctx, f.admin, f.agent, "admin-1", "synthetic revocation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Me(ctx, f.agent); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("revoked Me err = %v", err)
+	}
+	last := f.store.audit[len(f.store.audit)-1]
+	if last.Action != "support.me.read" || last.ReasonCode != "operator_revoked" {
+		t.Fatalf("revoked denial audit = %+v", last)
+	}
+	// Audit write failure fails the allowlist read closed.
+	f.store.failAudit = true
+	if me, err := f.svc.Me(ctx, f.agent); err == nil {
+		t.Fatalf("audit failure returned Me: %+v", me)
+	}
+	if grants, err := f.svc.Grants(ctx, f.admin); err == nil {
+		t.Fatalf("audit failure returned Grants: %+v", grants)
 	}
 }
 

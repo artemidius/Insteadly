@@ -17,6 +17,10 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
+// HardMaxGrantTTL is the absolute grant TTL ceiling. It is enforced even when the
+// configured ceiling is invalid or support is disabled; it is not a legal period.
+const HardMaxGrantTTL = 24 * time.Hour
+
 var (
 	// ErrDenied is a safe denial; HTTP maps it to not found.
 	ErrDenied = errors.New("support: access denied")
@@ -56,9 +60,37 @@ func (s *Service) Grants(ctx context.Context, actorID domain.UserID) ([]domain.S
 	}
 	op, err := s.requireOperator(ctx, actorID)
 	if err != nil {
+		return nil, s.operatorReadDenied(ctx, actorID, "support.grants.read", "support", "", err)
+	}
+	grants, err := s.Store.ListSupportGrantsForOperator(ctx, op.UserID)
+	if err != nil {
 		return nil, err
 	}
-	return s.Store.ListSupportGrantsForOperator(ctx, op.UserID)
+	if err := s.appendAudit(ctx, auditEvent{
+		ActorID: actorID, Action: "support.grants.read", SubjectType: "support", Outcome: "allowed", ReasonCode: "operator_active",
+	}); err != nil {
+		return nil, err
+	}
+	return grants, nil
+}
+
+// operatorReadDenied audits an authenticated operator-gate denial for the allowlist
+// endpoints. It fails closed if the denial row cannot be written.
+func (s *Service) operatorReadDenied(ctx context.Context, actorID domain.UserID, action, subjectType, subjectID string, cause error) error {
+	if !errors.Is(cause, ErrDenied) {
+		return cause
+	}
+	reason := "not_staff"
+	if op, err := s.Store.GetSupportOperator(ctx, actorID); err == nil && op.Status != domain.SupportStatusActive {
+		reason = "operator_revoked"
+	}
+	if err := s.appendAudit(ctx, auditEvent{
+		ActorID: actorID, Action: action, SubjectType: subjectType, SubjectID: subjectID,
+		Outcome: "denied", ReasonCode: reason,
+	}); err != nil {
+		return err
+	}
+	return cause
 }
 
 func (s *Service) requireOperator(ctx context.Context, actorID domain.UserID) (domain.SupportOperator, error) {
@@ -82,7 +114,7 @@ func (s *Service) Me(ctx context.Context, actorID domain.UserID) (Me, error) {
 	}
 	op, err := s.requireOperator(ctx, actorID)
 	if err != nil {
-		return Me{}, err
+		return Me{}, s.operatorReadDenied(ctx, actorID, "support.me.read", "support", "", err)
 	}
 	grants, err := s.Store.ListSupportGrantsForOperator(ctx, op.UserID)
 	if err != nil {
@@ -94,6 +126,11 @@ func (s *Service) Me(ctx context.Context, actorID domain.UserID) (Me, error) {
 		if g.RevokedAt == nil && g.ExpiresAt.After(now) {
 			active = append(active, g)
 		}
+	}
+	if err := s.appendAudit(ctx, auditEvent{
+		ActorID: actorID, Action: "support.me.read", SubjectType: "support", Outcome: "allowed", ReasonCode: "operator_active",
+	}); err != nil {
+		return Me{}, err
 	}
 	return Me{Role: op.Role, Grants: active}, nil
 }
@@ -510,7 +547,7 @@ func (s *Service) Audit(ctx context.Context, actorID domain.UserID, limit int, c
 	}
 	op, err := s.requireOperator(ctx, actorID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", s.operatorReadDenied(ctx, actorID, "support.audit.read", "audit", "", err)
 	}
 	if op.Role != domain.SupportRolePrivacyAdmin {
 		if err := s.deny(ctx, actorID, domain.SupportGrant{}, "support.audit.read", "audit", "", "role_not_allowed"); err != nil {
@@ -732,8 +769,8 @@ type OperatorInput struct {
 }
 
 // AddOperator creates or reactivates a staff allowlist entry. Bootstrap is allowed only
-// when no active privacy admin exists; otherwise the actor must be an active privacy
-// admin. Production provisioning remains an owner gate.
+// for the first privacy admin when no support_operators rows exist at all; otherwise the
+// actor must be an active privacy admin. Production provisioning remains an owner gate.
 func (s *Service) AddOperator(ctx context.Context, in OperatorInput) error {
 	if s == nil || s.Store == nil || s.Users == nil {
 		return ErrUnavailable
@@ -744,20 +781,16 @@ func (s *Service) AddOperator(ctx context.Context, in OperatorInput) error {
 	if in.Role != domain.SupportRoleSupportAgent && in.Role != domain.SupportRolePrivacyAdmin {
 		return ports.ErrInvalidInput
 	}
-	if !in.Bootstrap {
-		if err := s.requirePrivacyAdmin(ctx, in.ActorID); err != nil {
-			return err
-		}
-	} else {
+	if in.Bootstrap {
 		operators, err := s.Store.ListSupportOperators(ctx)
 		if err != nil {
 			return err
 		}
-		for _, op := range operators {
-			if op.Role == domain.SupportRolePrivacyAdmin && op.Status == domain.SupportStatusActive {
-				return ErrDenied
-			}
+		if len(operators) != 0 || in.Role != domain.SupportRolePrivacyAdmin {
+			return ErrDenied
 		}
+	} else if err := s.requirePrivacyAdmin(ctx, in.ActorID); err != nil {
+		return err
 	}
 	if _, err := s.Users.GetUser(ctx, in.TargetID); err != nil {
 		return err
@@ -778,19 +811,17 @@ func (s *Service) AddOperator(ctx context.Context, in OperatorInput) error {
 	})
 }
 
-// RevokeOperator marks an allowlist entry revoked. The actor must be an active privacy
-// admin (or the bootstrap path when no admin exists).
-func (s *Service) RevokeOperator(ctx context.Context, actorID, targetID domain.UserID, actor, reason string, bootstrap bool) error {
+// RevokeOperator marks an allowlist entry revoked. The actor must always be an active
+// privacy admin; there is no bootstrap bypass for revocation.
+func (s *Service) RevokeOperator(ctx context.Context, actorID, targetID domain.UserID, actor, reason string) error {
 	if s == nil || s.Store == nil {
 		return ErrUnavailable
 	}
 	if targetID == "" || strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
 		return ports.ErrInvalidInput
 	}
-	if !bootstrap {
-		if err := s.requirePrivacyAdmin(ctx, actorID); err != nil {
-			return err
-		}
+	if err := s.requirePrivacyAdmin(ctx, actorID); err != nil {
+		return err
 	}
 	op, err := s.Store.GetSupportOperator(ctx, targetID)
 	if err != nil {
@@ -861,7 +892,14 @@ func (s *Service) CreateGrant(ctx context.Context, in GrantInput) (domain.Suppor
 	if !in.ExpiresAt.After(now) {
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
-	if s.MaxGrantTTL <= 0 || in.ExpiresAt.After(now.Add(s.MaxGrantTTL)) {
+	if s.MaxGrantTTL <= 0 {
+		return domain.SupportGrant{}, ErrUnavailable
+	}
+	ceiling := s.MaxGrantTTL
+	if ceiling > HardMaxGrantTTL {
+		ceiling = HardMaxGrantTTL
+	}
+	if in.ExpiresAt.After(now.Add(ceiling)) {
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
 	op, err := s.Store.GetSupportOperator(ctx, in.OperatorID)

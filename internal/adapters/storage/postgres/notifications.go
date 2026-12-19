@@ -155,7 +155,31 @@ func (s *Store) MarkInAppNotificationRead(ctx context.Context, userID domain.Use
 }
 
 func (s *Store) ClaimEmailOutbox(ctx context.Context, now, leaseUntil time.Time, owner string, limit, maxAttempts int) ([]domain.EmailOutboxItem, error) {
-	rows, err := s.pool.Query(ctx, `
+	if limit <= 0 {
+		limit = 20
+	}
+	if maxAttempts <= 0 {
+		maxAttempts = 5
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Terminalize due/lease-expired rows that already consumed the last attempt. This
+	// mirrors the local adapter so a crash while "sending" at max attempts cannot leave
+	// a permanently stuck row.
+	if _, err := tx.Exec(ctx, `
+		UPDATE notification_email_outbox
+		SET state='failed', last_error_class='attempts_exhausted',
+		    lease_owner='', lease_until=NULL, updated_at=$1
+		WHERE attempts >= $2 AND (
+			(state IN ('pending','retry') AND next_attempt_at <= $1)
+			OR (state = 'sending' AND lease_until IS NOT NULL AND lease_until <= $1)
+		)`, now.UTC(), maxAttempts); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
 		WITH candidates AS (
 			SELECT id FROM notification_email_outbox
 			WHERE attempts < $5 AND (
@@ -176,7 +200,6 @@ func (s *Store) ClaimEmailOutbox(ctx context.Context, now, leaseUntil time.Time,
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	items := make([]domain.EmailOutboxItem, 0, limit)
 	for rows.Next() {
 		var item domain.EmailOutboxItem
@@ -184,11 +207,20 @@ func (s *Store) ClaimEmailOutbox(ctx context.Context, now, leaseUntil time.Time,
 			&item.Attempts, &item.NextAttemptAt, &item.LeaseOwner, &item.LeaseUntil,
 			&item.LastErrorClass, &item.ProviderMessageID, &item.RecipientHash,
 			&item.CreatedAt, &item.UpdatedAt, &item.SentAt); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 func (s *Store) updateEmail(ctx context.Context, id, owner, query string, args ...any) error {

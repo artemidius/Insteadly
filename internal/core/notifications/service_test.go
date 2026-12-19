@@ -84,6 +84,22 @@ func (f *fakeSource) addCall(fact domain.CallOutcomeFact) {
 	f.callFacts = append(f.callFacts, fact)
 }
 
+type fakeExpiry struct {
+	mu       sync.Mutex
+	onExpire func()
+	calls    int
+}
+
+func (f *fakeExpiry) ExpireDueAll(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.onExpire != nil {
+		f.onExpire()
+	}
+	return 0, nil
+}
+
 func syntheticPolicy(lead time.Duration) notifications.Policy {
 	return notifications.Policy{
 		Version: "synthetic-test-policy-1",
@@ -443,6 +459,8 @@ func TestEmailNeverSentToUnverifiedOrOptedOutAccount(t *testing.T) {
 func TestCreditExpiryRemindersPreferencesAndReviewedLocale(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, nil, 48*time.Hour)
+	h.svc.Expiry = &fakeExpiry{}
+	h.svc.ExpiryInterval = time.Minute
 	user := h.verifiedUser("uid-credit", "credit@example.test")
 	if err := h.svc.SweepFacts(ctx); err != nil {
 		t.Fatal(err)
@@ -497,6 +515,8 @@ func TestCreditExpiryRemindersPreferencesAndReviewedLocale(t *testing.T) {
 	}
 	// No lead means no reminders.
 	noLead := newHarness(t, nil, 0)
+	noLead.svc.Expiry = &fakeExpiry{}
+	noLead.svc.ExpiryInterval = time.Minute
 	user2 := noLead.verifiedUser("uid-no-lead", "nolead@example.test")
 	if err := noLead.svc.SweepFacts(ctx); err != nil {
 		t.Fatal(err)
@@ -508,6 +528,94 @@ func TestCreditExpiryRemindersPreferencesAndReviewedLocale(t *testing.T) {
 	page, _ = noLead.svc.List(ctx, user2.ID, 50, "")
 	if len(page.Notifications) != 0 {
 		t.Fatalf("reminder emitted without a reviewed lead: %+v", page.Notifications)
+	}
+}
+
+func TestCreditSweepsAreGatedByExpiryInterval(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, nil, 48*time.Hour)
+	user := h.verifiedUser("uid-gated", "gated@example.test")
+	// A fake expiry exists but the interval is off: no expiry fact or reminder may be
+	// derived even though source facts and a reviewed reminder lead exist.
+	h.svc.Expiry = &fakeExpiry{}
+	h.svc.ExpiryInterval = 0
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.source.expFacts = []domain.CreditExpiryFact{{
+		LedgerEntryID: "gated-ledger", LotID: "gated-lot", UserID: user.ID,
+		ExpiresAt: h.now.Add(-time.Hour), Credits: 1, OccurredAt: h.now.Add(time.Second),
+	}}
+	h.source.reminders = []domain.CreditReminderFact{{
+		LotID: "gated-reminder", UserID: user.ID, ExpiresAt: h.now.Add(24 * time.Hour), Available: 1,
+	}}
+	h.now = h.now.Add(2 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SweepFacts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := h.svc.List(ctx, user.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Notifications) != 0 {
+		t.Fatalf("expiry interval off derived credit notifications: %+v", page.Notifications)
+	}
+	if calls := h.svc.Expiry.(*fakeExpiry).calls; calls != 0 {
+		t.Fatalf("ExpireDueAll called %d times with interval off", calls)
+	}
+}
+
+func TestFirstEnableInitializesWatermarksBeforeExpiryAndSkipsPreEnableLots(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, nil, 48*time.Hour)
+	user := h.verifiedUser("uid-first-enable", "first-enable@example.test")
+	expiry := &fakeExpiry{}
+	h.svc.Expiry = expiry
+	h.svc.ExpiryInterval = time.Minute
+	enableTime := h.now
+	expiry.onExpire = func() {
+		// Watermarks must exist at enablement time before the first ExpireDueAll runs.
+		for _, source := range []string{"call_outcome", "credit_expired", "credit_expiry_enabled"} {
+			wm, ok, err := h.store.GetSourceWatermark(ctx, source)
+			if err != nil || !ok || !wm.At.Equal(enableTime) {
+				t.Errorf("watermark %s before first expiry = %+v, ok=%v, err=%v", source, wm, ok, err)
+			}
+		}
+		// This materializes an expiry entry for a lot that expired before enablement,
+		// exactly as ExpireDueAll would for historical due lots.
+		h.source.expFacts = append(h.source.expFacts, domain.CreditExpiryFact{
+			LedgerEntryID: "pre-enable-ledger", LotID: "pre-enable-lot", UserID: user.ID,
+			ExpiresAt: enableTime.Add(-time.Hour), Credits: 3, OccurredAt: enableTime,
+		})
+	}
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := h.svc.List(ctx, user.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Notifications) != 0 {
+		t.Fatalf("pre-enable expired lot became a notification: %+v", page.Notifications)
+	}
+	// A lot that expires after enablement still produces its own event on a later pass.
+	h.source.expFacts = append(h.source.expFacts, domain.CreditExpiryFact{
+		LedgerEntryID: "post-enable-ledger", LotID: "post-enable-lot", UserID: user.ID,
+		ExpiresAt: enableTime.Add(24 * time.Hour), Credits: 2, OccurredAt: enableTime.Add(time.Second),
+	})
+	h.now = enableTime.Add(2 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err = h.svc.List(ctx, user.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Notifications) != 1 || page.Notifications[0].SubjectID != "post-enable-lot" {
+		t.Fatalf("post-enable expiry notifications = %+v", page.Notifications)
 	}
 }
 

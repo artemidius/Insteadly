@@ -294,3 +294,36 @@ func TestLocalSupportStateAndAppendOnlyAudit(t *testing.T) {
 		t.Fatalf("audit file lines = %+v", lines)
 	}
 }
+
+func TestLocalOutboxTerminalizesExpiredSendingAtMaxAttempts(t *testing.T) {
+	ctx := context.Background()
+	store := newLocalTestStore(t)
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := store.EnqueueNotification(ctx, domain.NotificationEvent{
+		ID: domain.NewNotificationEventID(), UserID: "u-max", Kind: domain.NotificationCallOutcome,
+		SubjectType: domain.NotificationSubjectCallRequest, SubjectID: "request-max",
+		Outcome: domain.NotifyOutcomeBooked, OccurredAt: now, CreatedAt: now,
+		DedupeKey: "call_outcome:request-max",
+	}, ports.NotificationChannels{Email: true}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 5; attempt++ {
+		items, err := store.ClaimEmailOutbox(ctx, now, now.Add(time.Minute), "crash-worker", 10, 5)
+		if err != nil || len(items) != 1 || items[0].Attempts != attempt {
+			t.Fatalf("claim %d = %+v, %v", attempt, items, err)
+		}
+		// Crash: never mark the claimed row and let the lease expire.
+		now = now.Add(2 * time.Minute)
+	}
+	items, err := store.ClaimEmailOutbox(ctx, now, now.Add(time.Minute), "crash-worker", 10, 5)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("claim after max attempts = %+v, %v", items, err)
+	}
+	counts, err := store.EmailOutboxCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts[domain.EmailFailed] != 1 || counts[domain.EmailSending] != 0 {
+		t.Fatalf("counts after max attempts = %+v", counts)
+	}
+}

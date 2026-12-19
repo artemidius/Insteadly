@@ -296,7 +296,7 @@ ignored.
 | `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` | — | **secret**; required for keyed bounce/suppression hashing when email is enabled |
 | `INSTEADLY_CREDIT_EXPIRY_INTERVAL` | `0` | `0` = off; positive wires the existing periodic `ExpireDueAll` before notification derivation |
 | `INSTEADLY_SUPPORT_ENABLED` | `false` | Stage 5A audited support read path; requires Firebase auth mode; refused in production |
-| `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling (positive, at most 24h); not a legal period |
+| `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling enforced always (positive, at most 24h; CLI included); not a legal period |
 
 Stage 4B uses the `INSTEADLY_CALL_TRANSCRIPT_*` prefix for its new gate so enabling the
 call-request transcript cannot silently activate the legacy C7 post-call recording

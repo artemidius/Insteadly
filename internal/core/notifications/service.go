@@ -29,6 +29,9 @@ const (
 	DispatcherLease   = time.Minute
 	sourceCallFacts   = "call_outcome"
 	sourceCreditFacts = "credit_expired"
+	// sourceCreditEnabled stores the enablement time used to exclude lots whose expiry
+	// predates notifications. It is a cursor, not a notification source.
+	sourceCreditEnabled = "credit_expiry_enabled"
 )
 
 // ExpiryExpirer is the narrow existing credit-expiry surface wired only when a
@@ -206,11 +209,6 @@ func (s *Service) RunOnce(ctx context.Context) error {
 		return errors.New("notifications: service is not configured")
 	}
 	now := s.now()
-	if s.Expiry != nil && s.ExpiryInterval > 0 {
-		if _, err := s.Expiry.ExpireDueAll(ctx); err != nil {
-			return fmt.Errorf("credit expiry sweep: %w", err)
-		}
-	}
 	owner := s.workerID()
 	claimed, err := s.Store.ClaimNotificationDispatchLease(ctx, owner, now, now.Add(DispatcherLease))
 	if err != nil {
@@ -222,25 +220,44 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	defer func() {
 		_ = s.Store.ReleaseNotificationDispatchLease(context.Background(), owner)
 	}()
+	// Every source cursor is initialized at enablement time before any expiry
+	// materialization so historical terminal requests/lots are never notified.
 	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
 		return err
 	}
-	if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
-		return err
+	if s.creditExpiryEnabled() {
+		if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
+			return err
+		}
+		if err := s.initWatermark(ctx, sourceCreditEnabled, now); err != nil {
+			return err
+		}
+		if _, err := s.Expiry.ExpireDueAll(ctx); err != nil {
+			return fmt.Errorf("credit expiry sweep: %w", err)
+		}
 	}
 	if err := s.sweepCallFacts(ctx, now); err != nil {
 		return err
 	}
-	if err := s.sweepCreditFacts(ctx, now); err != nil {
-		return err
-	}
-	if err := s.sweepReminders(ctx, now); err != nil {
-		return err
+	if s.creditExpiryEnabled() {
+		if err := s.sweepCreditFacts(ctx, now); err != nil {
+			return err
+		}
+		if err := s.sweepReminders(ctx, now); err != nil {
+			return err
+		}
 	}
 	if _, err := s.deliverDue(ctx, now); err != nil {
 		return err
 	}
 	return nil
+}
+
+// creditExpiryEnabled gates both credit_expired and reminder derivation. A periodic
+// expiry interval is required; without it no expiry fact is claimed even when a
+// reviewed reminder lead is present.
+func (s *Service) creditExpiryEnabled() bool {
+	return s != nil && s.Expiry != nil && s.ExpiryInterval > 0
 }
 
 func (s *Service) workerID() string {
@@ -271,16 +288,24 @@ func (s *Service) SweepFacts(ctx context.Context) error {
 	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
 		return err
 	}
-	if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
-		return err
+	if s.creditExpiryEnabled() {
+		if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
+			return err
+		}
+		if err := s.initWatermark(ctx, sourceCreditEnabled, now); err != nil {
+			return err
+		}
 	}
 	if err := s.sweepCallFacts(ctx, now); err != nil {
 		return err
 	}
-	if err := s.sweepCreditFacts(ctx, now); err != nil {
-		return err
+	if s.creditExpiryEnabled() {
+		if err := s.sweepCreditFacts(ctx, now); err != nil {
+			return err
+		}
+		return s.sweepReminders(ctx, now)
 	}
-	return s.sweepReminders(ctx, now)
+	return nil
 }
 
 func (s *Service) sweepCallFacts(ctx context.Context, now time.Time) error {
@@ -326,11 +351,23 @@ func (s *Service) sweepCreditFacts(ctx context.Context, now time.Time) error {
 	if !ok {
 		return nil
 	}
+	cutoff, hasCutoff, err := s.Store.GetSourceWatermark(ctx, sourceCreditEnabled)
+	if err != nil {
+		return err
+	}
 	facts, err := s.Source.ListCreditExpiryFacts(ctx, wm.At, wm.ID, now, 100)
 	if err != nil {
 		return err
 	}
 	for _, fact := range facts {
+		if hasCutoff && !fact.ExpiresAt.After(cutoff.At) {
+			// The lot expired before notifications were enabled; it is an old historical
+			// fact, never a new notification. The cursor still advances past it.
+			if err := s.Store.SetSourceWatermark(ctx, sourceCreditFacts, fact.OccurredAt, fact.LedgerEntryID); err != nil {
+				return err
+			}
+			continue
+		}
 		expires := fact.ExpiresAt
 		event := domain.NotificationEvent{
 			ID: domain.NewNotificationEventID(), UserID: fact.UserID,

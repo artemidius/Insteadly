@@ -30,9 +30,26 @@ func TestSupportRoutesDisabledAndNonStaff(t *testing.T) {
 		t.Fatalf("disabled support = %d, headers %v", resp.StatusCode, resp.Header)
 	}
 	attachSupport(t, a, store)
-	resp = doWithCookie(t, ts, http.MethodGet, "/api/v1/support/me", "", cookie)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("non-staff support/me = %d", resp.StatusCode)
+	for _, path := range []string{"/api/v1/support/me", "/api/v1/support/grants", "/api/v1/support/audit"} {
+		resp = doWithCookie(t, ts, http.MethodGet, path, "", cookie)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("non-staff %s = %d", path, resp.StatusCode)
+		}
+	}
+	events, _, err := store.ListOperatorAudit(context.Background(), 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"support.me.read", "support.grants.read", "support.audit.read"} {
+		found := false
+		for _, event := range events {
+			if event.Action == want && event.Outcome == "denied" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing non-staff denial audit %s: %+v", want, events)
+		}
 	}
 	// No support write route and no free-text user search route exist.
 	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/support/grants", `{}`, cookie)
@@ -112,7 +129,9 @@ func TestSupportHTTPSessionAllowlistGrantsAuditAndRoleSeparation(t *testing.T) {
 	}
 	auditBody := readBody(t, resp)
 	if !strings.Contains(auditBody, `"action":"support.audit.read"`) ||
-		!strings.Contains(auditBody, `"outcome":"denied"`) {
+		!strings.Contains(auditBody, `"outcome":"denied"`) ||
+		!strings.Contains(auditBody, `"action":"support.me.read"`) ||
+		!strings.Contains(auditBody, `"action":"support.grants.read"`) {
 		t.Fatalf("audit = %s", auditBody)
 	}
 	if strings.Contains(auditBody, "support-admin@example.test") || strings.Contains(auditBody, "synthetic reason") {

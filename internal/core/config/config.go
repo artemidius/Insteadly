@@ -530,16 +530,16 @@ func (c Config) validateNotifications() error {
 // validateSupport fails closed: support requires the existing Firebase session mode and
 // a bounded positive grant TTL ceiling.
 func (c Config) validateSupport() error {
+	// The grant TTL ceiling is a hard cap regardless of enablement: the support CLI
+	// reads this value even when the HTTP support path is disabled.
+	if c.Support.MaxGrantTTL <= 0 || c.Support.MaxGrantTTL > 24*time.Hour {
+		return fmt.Errorf("config: support.max_grant_ttl: must be positive and at most 24h")
+	}
 	if c.Environment == "production" && c.Support.Enabled {
 		return fmt.Errorf("config: support is refused in production (production staff/credentials remain an owner gate)")
 	}
-	if c.Support.Enabled {
-		if c.Auth.Mode != "firebase" {
-			return fmt.Errorf("config: support.enabled requires auth.mode=firebase")
-		}
-		if c.Support.MaxGrantTTL <= 0 || c.Support.MaxGrantTTL > 24*time.Hour {
-			return fmt.Errorf("config: support.max_grant_ttl: must be positive and at most 24h")
-		}
+	if c.Support.Enabled && c.Auth.Mode != "firebase" {
+		return fmt.Errorf("config: support.enabled requires auth.mode=firebase")
 	}
 	return nil
 }
