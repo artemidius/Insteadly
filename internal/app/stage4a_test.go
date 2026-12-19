@@ -1244,3 +1244,111 @@ func TestStage4AStoreFinalizeFailureLeavesRecoverablePlan(t *testing.T) {
 		t.Fatalf("release ledger entries = %d, want 1", n)
 	}
 }
+
+type barrierPendingStore struct {
+	ports.CallStore
+	mu         sync.Mutex
+	arrived    int
+	ready      chan struct{}
+	violations int
+}
+
+func newBarrierPendingStore(base ports.CallStore) *barrierPendingStore {
+	return &barrierPendingStore{CallStore: base, ready: make(chan struct{})}
+}
+
+func (s *barrierPendingStore) ListPendingFinalizationAttempts(ctx context.Context) ([]domain.CallAttempt, error) {
+	attempts, err := s.CallStore.ListPendingFinalizationAttempts(ctx)
+	s.mu.Lock()
+	s.arrived++
+	if s.arrived == 2 {
+		close(s.ready)
+	}
+	ready := s.ready
+	s.mu.Unlock()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return attempts, err
+}
+
+func (s *barrierPendingStore) UpdateAttempt(ctx context.Context, id domain.CallID, fn func(*domain.CallAttempt) error) (domain.CallAttempt, error) {
+	before, err := s.GetAttempt(ctx, id)
+	if err != nil {
+		return domain.CallAttempt{}, err
+	}
+	after, err := s.CallStore.UpdateAttempt(ctx, id, fn)
+	s.mu.Lock()
+	if err == nil && before.FinalizationState == "finalized" && after.FinalizationState == "crediting" {
+		s.violations++
+	}
+	s.mu.Unlock()
+	return after, err
+}
+
+func TestStage4AConcurrentDuplicateFinalizationIsIdempotent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	start := time.Now().UTC().Add(24 * time.Hour)
+	end := start.Add(30 * time.Minute)
+	finishConnectedAttempt(t, h, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
+		DateTime: start, EndsAt: &end, Doctor: "Dr Synthetic", Practice: "Synthetic Practice One", ConfirmationCode: "RACE-FINAL-CONF",
+	}})
+	h.service.Store = newBarrierPendingStore(h.store.CallStore())
+	goCh := make(chan struct{})
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-goCh
+			errs <- h.service.RunOnce(ctx)
+		}()
+	}
+	close(goCh)
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent RunOnce: %v", err)
+		}
+	}
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+		detail.Request.Outcome.Kind != domain.OutcomeBooked {
+		t.Fatalf("request = %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 || detail.Attempts[0].FinalizationState != "finalized" {
+		t.Fatalf("attempt = %+v", detail.Attempts)
+	}
+	if detail.Appointment == nil {
+		t.Fatal("booked appointment missing after duplicate finalization")
+	}
+	pending, err := h.store.CallStore().ListPendingFinalizationAttempts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("stuck crediting attempts: %+v", pending)
+	}
+	guard := h.service.Store.(*barrierPendingStore)
+	guard.mu.Lock()
+	violations := guard.violations
+	guard.mu.Unlock()
+	if violations != 0 {
+		t.Fatalf("finalized attempt transitioned back to crediting %d times", violations)
+	}
+	if n := ledgerKindCount(t, h, h.request.ID, domain.CreditConsume); n != 1 {
+		t.Fatalf("consume ledger entries = %d, want 1", n)
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 1 || balance.Reserved != 0 {
+		t.Fatalf("balance = %+v err=%v", balance, err)
+	}
+	appointments, err := h.store.CallStore().ListAppointments(ctx, h.user.ID)
+	if err != nil || len(appointments) != 1 {
+		t.Fatalf("appointments = %+v err=%v", appointments, err)
+	}
+}

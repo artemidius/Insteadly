@@ -733,7 +733,7 @@ func (s *Service) runScheduled(ctx context.Context, req domain.CallRequest) {
 	}); err != nil {
 		return
 	}
-	if err := s.finalizeAttempt(ctx, attempt, attempt.RunnerError); err != nil {
+	if err := s.finalizeAttempt(ctx, attempt); err != nil {
 		s.Log.Warn("calls: finalization deferred", "request_id", req.ID, "attempt_id", attempt.ID)
 	}
 }
@@ -868,7 +868,7 @@ func (s *Service) recoverCancelledAttempt(ctx context.Context, attempt domain.Ca
 	if err != nil {
 		return
 	}
-	if err := s.finalizeAttempt(ctx, updated, false); err != nil {
+	if err := s.finalizeAttempt(ctx, updated); err != nil {
 		s.Log.Warn("calls: cancelled-attempt recovery finalization deferred", "request_id", attempt.RequestID, "attempt_id", attempt.ID)
 	}
 }
@@ -879,7 +879,7 @@ func (s *Service) recoverAttempt(ctx context.Context, attempt domain.CallAttempt
 		return
 	}
 	if attempt.FinalizationState == "crediting" {
-		if err := s.finalizeAttempt(ctx, attempt, attempt.RunnerError); err != nil {
+		if err := s.finalizeAttempt(ctx, attempt); err != nil {
 			s.Log.Warn("calls: crediting finalization deferred", "request_id", attempt.RequestID, "attempt_id", attempt.ID)
 		}
 		return
@@ -892,7 +892,7 @@ func (s *Service) recoverAttempt(ctx context.Context, attempt domain.CallAttempt
 	}
 	switch attempt.Status {
 	case domain.AttemptFinished:
-		if err := s.finalizeAttempt(ctx, attempt, attempt.RunnerError); err != nil {
+		if err := s.finalizeAttempt(ctx, attempt); err != nil {
 			s.Log.Warn("calls: finished-attempt finalization deferred", "request_id", attempt.RequestID, "attempt_id", attempt.ID)
 		}
 		return
@@ -1006,7 +1006,7 @@ func (s *Service) recoverAttempt(ctx context.Context, attempt domain.CallAttempt
 		}); err != nil {
 			return
 		}
-		if err := s.finalizeAttempt(ctx, attempt, runnerError); err != nil {
+		if err := s.finalizeAttempt(ctx, attempt); err != nil {
 			s.Log.Warn("calls: recovery finalization deferred", "request_id", req.ID, "attempt_id", attempt.ID)
 		}
 	}

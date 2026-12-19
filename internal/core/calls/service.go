@@ -394,12 +394,29 @@ func appointmentFromAttempt(req domain.CallRequest, attempt domain.CallAttempt, 
 
 // finalizeAttempt applies the exact credit rule and the request/candidate terminal or
 // retry transaction. It is idempotent across crash/retry through deterministic keys.
-func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttempt, runnerError bool) error {
-	if attempt.FinalizationState == "crediting" {
-		return s.finalizeCreditingAttempt(ctx, attempt)
-	}
-	var plan domain.AttemptFinalization
+func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttempt) error {
+	var plan *domain.AttemptFinalization
 	err := s.Credits.WithCreditTx(ctx, attempt.UserID, func(tx ports.CreditTx) error {
+		latest, err := s.Store.GetAttempt(ctx, attempt.ID)
+		if err != nil {
+			return err
+		}
+		switch latest.FinalizationState {
+		case "finalized":
+			return nil
+		case "crediting":
+			if latest.FinalizationPlan == nil {
+				return fmt.Errorf("calls: attempt %s has no finalization plan", attempt.ID)
+			}
+			p := *latest.FinalizationPlan
+			plan = &p
+			return s.applyFinalizationCredit(ctx, tx, latest, p, p.RequestOutcome, latest.ConnectedAt != nil)
+		}
+		// The caller's snapshot may be stale after a concurrent worker/recovery pass. The
+		// re-read above happens under the credit user lock; only a still-pending attempt may
+		// enter the crediting transition.
+		attempt = latest
+		runnerError := latest.RunnerError
 		req, err := s.Store.GetCallRequest(ctx, attempt.UserID, attempt.RequestID)
 		if err != nil {
 			return err
@@ -468,7 +485,7 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 		if terminalByRetry {
 			outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: retryStatus, Detail: "no further call attempt is allowed"}
 		}
-		plan = domain.AttemptFinalization{
+		p := domain.AttemptFinalization{
 			AttemptID: attempt.ID, RequestID: attempt.RequestID, UserID: attempt.UserID,
 			CandidateID: attempt.CandidateID, Now: s.now(), ConsumeCredit: consume,
 		}
@@ -486,20 +503,23 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 			if appointment != nil {
 				appointment.CandidateID = &attempt.CandidateID
 			}
-			plan.CandidateStatus = candidateStatus
-			plan.RequestStatus = domain.RequestCompleted
-			plan.RequestOutcome = outcome
-			plan.Appointment = appointment
+			p.CandidateStatus = candidateStatus
+			p.RequestStatus = domain.RequestCompleted
+			p.RequestOutcome = outcome
+			p.Appointment = appointment
 		} else {
-			plan.CandidateStatus = retryCandidateStatus
-			plan.RequestStatus = domain.RequestNeedsCredits
-			plan.NextAttemptAt = &retryNext
-			plan.BlockedReason = retryStatus
+			p.CandidateStatus = retryCandidateStatus
+			p.RequestStatus = domain.RequestNeedsCredits
+			p.NextAttemptAt = &retryNext
+			p.BlockedReason = retryStatus
 		}
 		// Persist the decision and credit choice before touching the ledger. A crash from
 		// here on leaves a durable crediting plan for recovery to finish.
-		planCopy := plan
+		planCopy := p
 		if _, err := s.Store.UpdateAttempt(ctx, attempt.ID, func(a *domain.CallAttempt) error {
+			if a.FinalizationState != "pending" && a.FinalizationState != "" {
+				return ports.ErrConflict
+			}
 			a.Outcome = outcome
 			a.RunnerError = runnerError
 			a.FinalizationPlan = &planCopy
@@ -508,40 +528,19 @@ func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttemp
 		}); err != nil {
 			return err
 		}
-		return s.applyFinalizationCredit(ctx, tx, attempt, plan, outcome, connected)
+		plan = &p
+		return s.applyFinalizationCredit(ctx, tx, attempt, p, outcome, connected)
 	})
 	if err != nil {
 		return err
 	}
+	if plan == nil {
+		return nil
+	}
 	// The credit transaction has committed. Only now may the request/attempt be
 	// finalized. If this write fails, the crediting plan stays recoverable and the
 	// idempotent credit keys prevent a second consume/release.
-	updated, err := s.Store.FinalizeAttempt(ctx, plan)
-	if err != nil {
-		return err
-	}
-	s.publish(updated)
-	return nil
-}
-
-func (s *Service) finalizeCreditingAttempt(ctx context.Context, attempt domain.CallAttempt) error {
-	latest, err := s.Store.GetAttempt(ctx, attempt.ID)
-	if err != nil {
-		return err
-	}
-	if latest.FinalizationPlan == nil {
-		return fmt.Errorf("calls: attempt %s has no finalization plan", attempt.ID)
-	}
-	plan := *latest.FinalizationPlan
-	if latest.FinalizationState != "crediting" {
-		return nil
-	}
-	if err := s.Credits.WithCreditTx(ctx, latest.UserID, func(tx ports.CreditTx) error {
-		return s.applyFinalizationCredit(ctx, tx, latest, plan, plan.RequestOutcome, latest.ConnectedAt != nil)
-	}); err != nil {
-		return err
-	}
-	updated, err := s.Store.FinalizeAttempt(ctx, plan)
+	updated, err := s.Store.FinalizeAttempt(ctx, *plan)
 	if err != nil {
 		return err
 	}
