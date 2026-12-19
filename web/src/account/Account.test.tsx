@@ -163,64 +163,7 @@ describe('Account', () => {
     expect(screen.queryByText('Current legal versions are accepted.')).not.toBeInTheDocument()
   })
 
-  it('does not treat a test marker as verified when the fallback flag is off', async () => {
-    mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
-    renderAccount(
-      user({ phone_verified: false, phone_number: '+99900000000', phone_test_verified: true }),
-      (url, init) => {
-        if (url.endsWith('/api/v1/account/identity-sync') && init?.method === 'POST') {
-          return json({ user: user({ phone_verified: false }) })
-        }
-        return json({ error: { code: 'not_found', message: 'missing' } }, 404)
-      },
-    )
-    await screen.findByRole('heading', { name: 'Account' })
-    expect(screen.getByLabelText('Phone number')).toBeInTheDocument()
-    expect(screen.queryByText('+99900000000 · Test mode — no SMS was sent')).not.toBeInTheDocument()
-  })
-
-  it('records a test phone without setting real verification only when the fallback is enabled', async () => {
-    const configWithFallback = { ...baseConfig, auth: { ...baseConfig.auth, test_phone_fallback: true } }
-    const unverified = user({ phone_verified: false })
-    const testVerified = user({
-      phone_number: '+99900000000',
-      phone_verified: false,
-      phone_test_verified: true,
-    })
-    mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
-    mocks.sendPhoneLinkCode.mockRejectedValueOnce({ code: 'auth/billing-not-enabled' })
-    const fetchMock = renderAccount(
-      unverified,
-      (url, init) => {
-        if (url.endsWith('/api/v1/account/identity-sync') && init?.method === 'POST') return json({ user: unverified })
-        if (url.endsWith('/api/v1/account/test-phone-verification') && init?.method === 'POST') {
-          return json({ user: testVerified })
-        }
-        return json({ error: { code: 'not_found', message: 'missing' } }, 404)
-      },
-      configWithFallback,
-    )
-    const phone = await screen.findByLabelText('Phone number')
-    fireEvent.change(phone, { target: { value: '+99900000000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Phone verification is unavailable: the SMS provider reports BILLING_NOT_ENABLED',
-    )
-    expect(mocks.sendPhoneLinkCode).toHaveBeenCalled()
-    expect(screen.getByText('Test mode — no SMS is sent')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send verification code' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Verify test phone without SMS' }))
-    await waitFor(() =>
-      expect(screen.getAllByText('+99900000000 · Test mode — no SMS was sent').length).toBeGreaterThan(0),
-    )
-    const testCall = fetchMock.mock.calls.find(([url]) =>
-      String(url).endsWith('/api/v1/account/test-phone-verification'),
-    )
-    expect(JSON.parse(String((testCall?.[1] as RequestInit).body))).toEqual({ phone: '+99900000000' })
-    expect(mocks.trackConsentEvent).not.toHaveBeenCalled()
-  })
-
-  it('shows the phone quota failure and no test panel when the fallback is off', async () => {
+  it('shows the phone quota failure without substituting a test marker', async () => {
     mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
     mocks.sendPhoneLinkCode.mockRejectedValueOnce({ code: 'auth/quota-exceeded' })
     const unverified = user({ phone_verified: false })
@@ -233,7 +176,6 @@ describe('Account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Phone verification is temporarily unavailable.')
     expect(screen.queryByText('Phone verified.')).not.toBeInTheDocument()
-    expect(screen.queryByText('Test mode — no SMS is sent')).not.toBeInTheDocument()
   })
 
   it('verifies a real provider phone and emits phone_verified only for the real path', async () => {

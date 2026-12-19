@@ -78,7 +78,6 @@ function installFetch(
     packs?: (typeof serverPack)[]
     markets?: { id: string; city: string; available: boolean }[]
     phoneVerified?: boolean
-    testPhoneFallback?: boolean
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -87,7 +86,7 @@ function installFetch(
       return json({
         locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
         default_locale: 'en',
-        auth: { mode: 'firebase', available: true, methods: ['password'], test_phone_fallback: options.testPhoneFallback ?? false, firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
+        auth: { mode: 'firebase', available: true, methods: ['password'], firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
         legal: { ready: false, required: [] },
         analytics: { provider: 'off', measurement_id: '' },
       })

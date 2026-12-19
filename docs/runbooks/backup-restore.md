@@ -30,7 +30,7 @@ make test-backup-restore
 
 This starts synthetic local Postgres containers, migrates the source, inserts synthetic
 rows, dumps through `pg-backup.sh`, restores through `pg-restore.sh` into a fresh database,
-and verifies the exact migration set `{1,2,4,5,6,7,8,9,10,11}` and synthetic row counts.
+and verifies the exact migration set `{1,2,4,5,6,7,8,9,10,11,12,13}` and synthetic row counts.
 It also checks that restore without `--confirm` is refused, a missing env DSN fails
 closed, and no script output contains the DSN/password. It uses no production credentials
 or data.
@@ -43,7 +43,7 @@ SELECT count(*) FROM users;
 -- Add the owner-approved row-count/sample checks for the relevant tables.
 ```
 
-Expected: migrations `1,2,4,5,6,7,8,9,10,11` (version 3 absent); synthetic row counts match
+Expected: migrations `1,2,4,5,6,7,8,9,10,11,12,13` (version 3 absent); synthetic row counts match
 the source snapshot.
 
 ## Production gates (open)

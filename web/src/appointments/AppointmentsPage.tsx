@@ -11,8 +11,8 @@ import type { Appointment } from '../types'
 export function AppointmentsPage() {
   const { t, formatDateTime } = useI18n()
   const { navigate } = useRouter()
-  const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const { user } = useAuth()
+  const phoneReady = phoneRequirementMet(user)
   const [appointments, setAppointments] = useState<Appointment[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

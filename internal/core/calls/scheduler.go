@@ -391,8 +391,7 @@ func (s *Service) dialingGate(ctx context.Context, req domain.CallRequest, card 
 		return Profile{}, "call_service_unavailable", false
 	}
 	user, err := s.Users.GetUser(ctx, req.UserID)
-	if err != nil || strings.TrimSpace(user.PhoneNumber) == "" ||
-		!auth.PhoneVerifiedForCall(user, s.AllowTestPhone) {
+	if err != nil || strings.TrimSpace(user.PhoneNumber) == "" || !auth.PhoneVerifiedForCall(user) {
 		return Profile{}, "phone_verification_required", false
 	}
 	if !consentCurrent(ctx, s.Consent, req, card.Locale) {

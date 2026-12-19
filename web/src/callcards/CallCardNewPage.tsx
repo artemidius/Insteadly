@@ -12,8 +12,8 @@ import { CallCardForm } from './CallCardForm'
 export function CallCardNewPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
-  const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const { user } = useAuth()
+  const phoneReady = phoneRequirementMet(user)
   const params = useMemo(() => new URLSearchParams(window.location.search), [])
   const practiceID = params.get('practice')
   const marketID = params.get('market') ?? ''

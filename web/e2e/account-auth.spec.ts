@@ -157,6 +157,48 @@ test('seeded account shows server identity, fixture legal records, logout, and n
   await expect(page).toHaveURL(/\/app\/sign-in$/)
 })
 
+test('links a provider-verified phone through the real Firebase phone flow', async ({ page }) => {
+  await page.addInitScript(() => {
+    const callbacks = new Map<number, (token: string) => void>()
+    ;(window as unknown as { grecaptcha: unknown }).grecaptcha = {
+      render: (_container: unknown, params: { callback?: (token: string) => void }) => {
+        if (params.callback) callbacks.set(1, params.callback)
+        return 1
+      },
+      getResponse: () => '',
+      execute: (id: number) => {
+        const callback = callbacks.get(id)
+        if (callback) window.setTimeout(() => callback('e2e-recaptcha-token'), 0)
+      },
+      reset: () => undefined,
+    }
+  })
+  await installFirebaseMock(page)
+  const email = uniqueEmail('phone')
+  const query = new URLSearchParams({ email, uid: uidFor(email) })
+  await page.goto(`/__e2e/seed-session?${query.toString()}`)
+  await expect(page).toHaveURL(/\/app\/account$/)
+  await expect(page.getByRole('heading', { name: 'Confirm your identity' })).toBeVisible()
+  await page.getByLabel('Password').fill('password123')
+  await page.getByRole('button', { name: 'Confirm identity' }).click()
+
+  const phone = page.getByLabel('Phone number')
+  await expect(phone).toBeVisible()
+  await phone.fill('+99900000000')
+  await page.getByRole('button', { name: 'Send verification code' }).click()
+  const code = page.getByLabel('Verification code', { exact: true })
+  await expect(code).toBeVisible()
+  await code.fill('123456')
+  await page.getByRole('button', { name: 'Verify phone' }).click()
+
+  await expect(page.getByText('+99900000000 · Verified').first()).toBeVisible()
+  await expect(page.getByText(/Test mode — no SMS/)).toHaveCount(0)
+  const me = await page.request.get(`${ACCOUNT}/api/v1/auth/me`)
+  const body = (await me.json()) as { user: { phone_number?: string; phone_verified: boolean } }
+  expect(body.user.phone_number).toBe('+99900000000')
+  expect(body.user.phone_verified).toBe(true)
+})
+
 test('deletion requires confirmation and reauthentication, then removes sign-in', async ({ page }) => {
   await installFirebaseMock(page)
   const email = uniqueEmail('delete')

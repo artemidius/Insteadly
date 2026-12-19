@@ -198,35 +198,6 @@ func TestStage6EDemoCompositionRefusesUnsafeConfigs(t *testing.T) {
 	}
 }
 
-func TestStage6EDemoModeDoesNotEnableTestPhoneFallback(t *testing.T) {
-	// 6C's phone gate stays the only verification predicate; demo mode adds no second
-	// fallback and does not turn the isolated test-phone marker on by itself.
-	a := newTestApp(t, demoConfig(t))
-	if a.Config.Auth.TestPhoneFallback {
-		t.Error("demo mode must not enable 6C's test-phone fallback implicitly")
-	}
-}
-
-func TestStage6EDemoTestPhoneGateIsNarrow(t *testing.T) {
-	base := demoConfig(t)
-	base.Auth.Mode = "firebase"
-	base.Auth.TestPhoneFallback = true
-	if !demoAllowTestPhone(base) {
-		t.Fatal("demo mode with 6C's test-phone fallback must allow the test marker in mock calls")
-	}
-	shipping := testConfig(t)
-	shipping.Auth.Mode = "firebase"
-	shipping.Auth.TestPhoneFallback = true
-	if demoAllowTestPhone(shipping) {
-		t.Error("the real call path must never accept the test-phone marker")
-	}
-	noFallback := base
-	noFallback.Auth.TestPhoneFallback = false
-	if demoAllowTestPhone(noFallback) {
-		t.Error("demo mode must not enable the test-phone marker without 6C's flag")
-	}
-}
-
 func TestStage6EDemoSeedCreatesLabelledDataIdempotently(t *testing.T) {
 	ctx := context.Background()
 	a := newTestApp(t, demoConfig(t))
@@ -326,7 +297,7 @@ func TestStage6EDemoSeedCreatesLabelledDataIdempotently(t *testing.T) {
 
 // TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity uses the test-only identity
 // provider seam to exercise the production app.New demo composition with Firebase auth
-// and 6C's isolated test-phone fallback. It proves the documented demo recipe reaches a
+// and a provider-verified phone claim. It proves the documented demo recipe reaches a
 // completed booked request, transcript, appointment and in-app notification without any
 // real credential, provider or network call.
 func TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity(t *testing.T) {
@@ -344,6 +315,7 @@ func TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity(t *testing.T) {
 		now := time.Now()
 		return domain.VerifiedIdentity{
 			UID: "demo-app-new-uid", Email: "demo-app-new@example.test", EmailVerified: true,
+			PhoneNumber:    "+99900000000",
 			SignInProvider: "password", AuthTime: now, IssuedAt: now, ExpiresAt: now.Add(time.Hour),
 		}, nil
 	})
@@ -351,7 +323,7 @@ func TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity(t *testing.T) {
 	cfg.Environment = "development"
 	cfg.Auth = config.Auth{
 		Mode: "firebase", SessionTTL: time.Hour, CookieName: "insteadly_session",
-		BcryptCost: 12, Methods: []string{"password", "phone"}, TestPhoneFallback: true,
+		BcryptCost: 12, Methods: []string{"password", "phone"},
 	}
 	cfg.Firebase = config.Firebase{
 		ProjectID: "demo-insteadly", APIKey: "public-test-key",
@@ -361,9 +333,6 @@ func TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity(t *testing.T) {
 	a.Start(ctx)
 	if a.DemoSeeder == nil || a.Calls == nil || a.Calls.Runner == nil || a.Transcript == nil || a.Notifications == nil {
 		t.Fatal("demo composition is incomplete")
-	}
-	if !a.Calls.AllowTestPhone {
-		t.Fatal("demo mode with Firebase and 6C's fallback must allow the test marker")
 	}
 	docs, err := a.Legal.RequiredLegalDocuments(ctx, "en")
 	if err != nil {
@@ -377,15 +346,12 @@ func TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("identity exchange: %v", err)
 	}
-	if _, err := a.Identity.VerifyTestPhone(ctx, user.ID, "+99900000002"); err != nil {
-		t.Fatalf("test phone marker: %v", err)
-	}
 	stored, err := a.Calls.Users.GetUser(ctx, user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stored.PhoneTestVerified || stored.PhoneVerified {
-		t.Fatalf("test phone marker state = phone_verified:%v phone_test_verified:%v", stored.PhoneVerified, stored.PhoneTestVerified)
+	if !stored.PhoneVerified || stored.PhoneNumber != "+99900000000" {
+		t.Fatalf("provider phone state = phone_verified:%v phone_number:%q", stored.PhoneVerified, stored.PhoneNumber)
 	}
 	result, err := a.DemoSeeder.Seed(ctx, user.ID)
 	if err != nil {
@@ -409,7 +375,7 @@ func TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity(t *testing.T) {
 	}
 }
 
-func TestStage6ENonDemoCallCompositionNeverAllowsTestMarker(t *testing.T) {
+func TestStage6ENonDemoCallCompositionRequiresProviderPhone(t *testing.T) {
 	ctx := context.Background()
 	provider := idfake.New()
 	old := identityProviderBuilder
@@ -418,23 +384,23 @@ func TestStage6ENonDemoCallCompositionNeverAllowsTestMarker(t *testing.T) {
 	}
 	t.Cleanup(func() { identityProviderBuilder = old })
 	provider.SetTokenResolver(func(raw string) (domain.VerifiedIdentity, error) {
-		if raw != "non-demo-identity-token" {
+		if raw != "non-demo-identity-token" && raw != "non-demo-phone-token" {
 			return domain.VerifiedIdentity{}, ports.ErrIdentityTokenInvalid
 		}
 		now := time.Now()
-		return domain.VerifiedIdentity{
+		identity := domain.VerifiedIdentity{
 			UID: "non-demo-uid", Email: "non-demo@example.test", EmailVerified: true,
 			SignInProvider: "password", AuthTime: now, IssuedAt: now, ExpiresAt: now.Add(time.Hour),
-		}, nil
+		}
+		if raw == "non-demo-phone-token" {
+			identity.PhoneNumber = "+99900000000"
+		}
+		return identity, nil
 	})
 	cfg := firebaseAppConfig(t)
 	cfg.Environment = "development"
-	cfg.Auth.TestPhoneFallback = true
 	cfg.Calls.Enabled = true
 	a := newTestApp(t, cfg)
-	if a.Calls.AllowTestPhone {
-		t.Fatal("non-demo call composition must never allow the test marker")
-	}
 	if _, ok := a.Calls.Runner.(*callsdemo.Runner); ok {
 		t.Fatal("non-demo call composition must not use the mock runner")
 	}
@@ -446,19 +412,19 @@ func TestStage6ENonDemoCallCompositionNeverAllowsTestMarker(t *testing.T) {
 	for _, doc := range docs {
 		accepted = append(accepted, domain.LegalDocumentVersion{ID: doc.ID, Version: doc.Version})
 	}
-	user, _, _, err := a.Identity.Exchange(ctx, "non-demo-identity-token", accepted)
+	unverified, _, _, err := a.Identity.Exchange(ctx, "non-demo-identity-token", accepted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Identity.VerifyTestPhone(ctx, user.ID, "+99900000002"); err != nil {
-		t.Fatal(err)
+	if err := a.Identity.RequireVerifiedPhone(unverified); err == nil {
+		t.Fatal("unverified account passed the phone gate")
 	}
-	stored, err := a.Calls.Users.GetUser(ctx, user.ID)
+	verified, _, _, err := a.Identity.Exchange(ctx, "non-demo-phone-token", accepted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stored.PhoneTestVerified || stored.PhoneVerified {
-		t.Fatalf("marker state = phone_verified:%v phone_test_verified:%v", stored.PhoneVerified, stored.PhoneTestVerified)
+	if err := a.Identity.RequireVerifiedPhone(verified); err != nil {
+		t.Fatalf("provider-verified account failed the phone gate: %v", err)
 	}
 }
 

@@ -38,7 +38,7 @@ export function CallCardDetailPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
   const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const phoneReady = phoneRequirementMet(user)
   const demoMode = config?.demo?.mode === 'mock'
   const [card, setCard] = useState<CallCard | null>(null)
   const [requirements, setRequirements] = useState<CallCardRequirements | null>(null)

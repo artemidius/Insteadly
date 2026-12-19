@@ -11,8 +11,8 @@ import type { CallCard, CallCardRequirements } from '../types'
 export function CallCardListPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
-  const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const { user } = useAuth()
+  const phoneReady = phoneRequirementMet(user)
   const [cards, setCards] = useState<CallCard[]>([])
   const [requirements, setRequirements] = useState<CallCardRequirements | null>(null)
   const [loading, setLoading] = useState(true)

@@ -40,8 +40,8 @@ function appointmentTime(locale: string, value: string, timeZone: string): strin
 export function RequestDetailPage() {
   const { t, locale, formatDateTime } = useI18n()
   const { navigate } = useRouter()
-  const { user, config } = useAuth()
-  const phoneReady = phoneRequirementMet(user, config)
+  const { user } = useAuth()
+  const phoneReady = phoneRequirementMet(user)
   const [request, setRequest] = useState<CallRequest | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

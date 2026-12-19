@@ -93,9 +93,6 @@ var registry = map[string]setter{
 	},
 	"INSTEADLY_AUTH_MODE":    {apply: strSetter(func(c *Config, v string) { c.Auth.Mode = v })},
 	"INSTEADLY_AUTH_METHODS": {apply: methodsSetter(func(c *Config, v []string) { c.Auth.Methods = v })},
-	"INSTEADLY_AUTH_TEST_PHONE_FALLBACK": {
-		apply: boolSetter(func(c *Config, v bool) { c.Auth.TestPhoneFallback = v }),
-	},
 	"INSTEADLY_FIREBASE_PROJECT_ID": {
 		apply: strSetter(func(c *Config, v string) { c.Firebase.ProjectID = v }),
 	},

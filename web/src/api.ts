@@ -133,20 +133,10 @@ export const api = {
     return body.user
   },
 
-  // Isolated, non-production test-only phone fallback. The server answers 404 when the
-  // flag is off or auth mode is not Firebase.
   // Demo-only first-run seed. The server returns 404 outside demo.mode=mock and requires
   // the account session plus the verified-phone gate.
   demoSeed(): Promise<DemoSeedResult> {
     return request<DemoSeedResult>('/api/v1/demo/seed', { method: 'POST' })
-  },
-
-  async testPhoneVerification(phone: string): Promise<User> {
-    const body = await request<{ user: User }>('/api/v1/account/test-phone-verification', {
-      method: 'POST',
-      body: JSON.stringify({ phone }),
-    })
-    return body.user
   },
 
   consents(): Promise<ConsentsResponse> {

@@ -225,12 +225,11 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Dialogue:    config.Dialogue{Provider: "stub"},
 		Storage:     config.Storage{Provider: "local", Local: config.Local{Dir: t.TempDir()}},
 		Auth: config.Auth{
-			Mode:              "firebase",
-			SessionTTL:        time.Hour,
-			CookieName:        "insteadly_session",
-			BcryptCost:        4,
-			Methods:           []string{"password", "phone"},
-			TestPhoneFallback: demoMode || os.Getenv("INSTEADLY_E2E_TEST_PHONE_FALLBACK") == "1",
+			Mode:       "firebase",
+			SessionTTL: time.Hour,
+			CookieName: "insteadly_session",
+			BcryptCost: 4,
+			Methods:    []string{"password", "phone"},
 		},
 		Firebase: config.Firebase{
 			ProjectID:  "demo-insteadly",
@@ -275,7 +274,6 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	provider := idfake.New()
 	provider.SetTokenResolver(e2eVerifyToken)
 	identity := coreauth.NewFirebaseService(store, store, provider, legal, cfg.Auth.SessionTTL)
-	identity.ConfigureTestPhoneFallback(cfg.Auth.TestPhoneFallback, cfg.Environment)
 	// Test-only 3A composition. The default fixture uses the synthetic test dataset,
 	// fixture catalogue and fake assistant. The separate demo fixture (INSTEADLY_E2E_DEMO)
 	// shares the production-importable demo directory, assistant, mock runner and
@@ -426,8 +424,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Runner: callsRunner,
 		Events: calls.NewStatusHub(32), Registry: calls.NewActiveRegistry(),
 		Clock: clockNow, Profiles: calls.DefaultProfiles(),
-		Config:         calls.Config{Tick: 100 * time.Millisecond, IgnoreCallWindows: demoMode},
-		AllowTestPhone: demoMode && cfg.Auth.TestPhoneFallback,
+		Config: calls.Config{Tick: 100 * time.Millisecond, IgnoreCallWindows: demoMode},
 	}
 	// Test-only Stage 5A composition. Both fixtures use an in-memory fake sender (no
 	// network, never config-selectable), so the notification page reports email
@@ -1165,20 +1162,10 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		for _, doc := range docs {
 			accepted = append(accepted, domain.LegalDocumentVersion{ID: doc.ID, Version: doc.Version})
 		}
-		exchangedUser, session, _, err := identity.Exchange(r.Context(), makeE2EToken(claims), accepted)
+		_, session, _, err := identity.Exchange(r.Context(), makeE2EToken(claims), accepted)
 		if err != nil {
 			http.Error(w, "seed exchange failed: "+err.Error(), http.StatusInternalServerError)
 			return
-		}
-		if query.Get("phone") == "test" {
-			if !cfg.Auth.TestPhoneFallback || demoMode == false {
-				http.Error(w, "test phone marker is only available in the demo fixture", http.StatusBadRequest)
-				return
-			}
-			if _, err := identity.VerifyTestPhone(r.Context(), exchangedUser.ID, "+99900000002"); err != nil {
-				http.Error(w, "seed test phone failed: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     cfg.Auth.CookieName,

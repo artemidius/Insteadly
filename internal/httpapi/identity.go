@@ -29,11 +29,10 @@ type clientFirebaseConfig struct {
 }
 
 type clientAuthConfig struct {
-	Mode              string                `json:"mode"`
-	Available         bool                  `json:"available"`
-	Methods           []string              `json:"methods"`
-	Firebase          *clientFirebaseConfig `json:"firebase,omitempty"`
-	TestPhoneFallback bool                  `json:"test_phone_fallback,omitempty"`
+	Mode      string                `json:"mode"`
+	Available bool                  `json:"available"`
+	Methods   []string              `json:"methods"`
+	Firebase  *clientFirebaseConfig `json:"firebase,omitempty"`
 }
 
 type clientLegalConfig struct {
@@ -154,9 +153,6 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			config.Auth.Available = true
 			config.Auth.Firebase = fb
-			if cfg.Auth.TestPhoneFallback && cfg.Environment != "production" {
-				config.Auth.TestPhoneFallback = true
-			}
 		}
 	case "cookie":
 		config.Auth.Available = a.app != nil && a.app.Auth != nil
@@ -241,58 +237,6 @@ func (a *API) identitySync(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := a.app.Identity.SyncIdentity(r.Context(), user.ID, req.IDToken)
 	if err != nil {
-		a.writeIdentityError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, userEnvelope{User: updated})
-}
-
-type testPhoneVerificationRequest struct {
-	Phone string `json:"phone"`
-}
-
-// testPhoneFallbackEnabled reports whether the isolated, non-production test-only phone
-// fallback may be used. The endpoint is otherwise an ordinary 404.
-func (a *API) testPhoneFallbackEnabled() bool {
-	return a.authMode() == "firebase" && a.cfg.Auth.TestPhoneFallback &&
-		a.cfg.Environment != "production" && a.app != nil && a.app.Identity != nil
-}
-
-// requireTestPhoneFallback hides the endpoint entirely unless the test-only fallback is
-// enabled and auth mode is Firebase.
-func (a *API) requireTestPhoneFallback(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.testPhoneFallbackEnabled() {
-			writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
-			return
-		}
-		next(w, r)
-	}
-}
-
-// accountTestPhoneVerification records a test-only phone marker. It is isolated from the
-// provider path and never sets phone_verified.
-func (a *API) accountTestPhoneVerification(w http.ResponseWriter, r *http.Request) {
-	user, ok := currentUser(r)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
-		return
-	}
-	if !a.testPhoneFallbackEnabled() {
-		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
-		return
-	}
-	var req testPhoneVerificationRequest
-	if !a.decodeStrictJSON(w, r, &req) {
-		return
-	}
-	updated, err := a.app.Identity.VerifyTestPhone(r.Context(), user.ID, req.Phone)
-	if err != nil {
-		var validation *coreauth.ValidationError
-		if errors.As(err, &validation) {
-			writeError(w, http.StatusBadRequest, "bad_request", validation.Error())
-			return
-		}
 		a.writeIdentityError(w, r, err)
 		return
 	}

@@ -330,7 +330,6 @@ ignored.
 | `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires `auth.mode=firebase` |
 | `INSTEADLY_AUTH_MODE` | `off` | `off` (C5 unauthenticated API), legacy dev/test `cookie`, or `firebase` |
 | `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode; omit `apple` while its provider configuration is incomplete |
-| `INSTEADLY_AUTH_TEST_PHONE_FALLBACK` | `false` | isolated test-only phone marker; requires firebase mode + `phone` method; refused in production; default off; never sets provider verification or authorizes a real call |
 | `INSTEADLY_AUTH_SESSION_TTL` | `24h` | session lifetime; also the cookie `Max-Age` |
 | `INSTEADLY_AUTH_COOKIE_NAME` | `insteadly_session` | 1–64 letters/digits/`_`/`-` |
 | `INSTEADLY_AUTH_BCRYPT_COST` | `12` | bcrypt cost, 4–31 (not built in firebase mode) |

@@ -37,7 +37,7 @@ rmdir "$dir"
 ```
 
 Expected migration reporting: for Postgres, the embedded set
-`{1,2,4,5,6,7,8,9,10,11}` exactly, with version 3 absent; for local storage the report
+`{1,2,4,5,6,7,8,9,10,11,12,13}` exactly, with version 3 absent; for local storage the report
 marks migrations not applicable. Never point this command at production just to "check"
 a live provider — external gates require the owner sign-offs below.
 

@@ -134,9 +134,4 @@ func TestProductionRequiresReviewedLegalAndNoLegacyPasswords(t *testing.T) {
 		!strings.Contains(err.Error(), "legal gate") {
 		t.Fatalf("legal guard err = %v", err)
 	}
-	cfg.Auth.TestPhoneFallback = true
-	if err := validateFirebaseStartupWithLegal(cfg, legal, "en", store); err == nil ||
-		!strings.Contains(err.Error(), "test phone fallback") {
-		t.Fatalf("production test phone fallback err = %v", err)
-	}
 }

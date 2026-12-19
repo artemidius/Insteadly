@@ -4,6 +4,13 @@
 **Environment:** development/test only. No host deployment, no production flip and no live
 provider verification were performed in this pass.
 
+> **Stage 7B PR 1 update (2026-12-19):** the isolated test-phone fallback was removed from
+> the product: the config flag, client field, `POST /api/v1/account/test-phone-verification`,
+> `phone_test_verified` field, UI panel and `test_phone_verified_at` marker are gone;
+> migration `0013_drop_test_phone_verification.sql` clears test-only phone numbers and drops
+> the 0012 marker column. The 6C statements below remain as history and are not a current
+> contract.
+
 ## Commands and results
 
 | Command | Result |

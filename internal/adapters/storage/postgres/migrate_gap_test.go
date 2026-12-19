@@ -47,7 +47,7 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		"0004_firebase_identity.sql", "0005_directory_call_cards.sql", "0006_purchases_credits.sql",
 		"0007_call_requests_scheduling.sql", "0008_transcript_segments.sql",
 		"0009_notifications.sql", "0010_support_audit.sql", "0011_retention_deletion.sql",
-		"0012_test_phone_verification.sql",
+		"0012_test_phone_verification.sql", "0013_drop_test_phone_verification.sql",
 	} {
 		stage1 = withoutMigration(stage1, name)
 	}
@@ -101,15 +101,15 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	if got := versions(); !reflect.DeepEqual(got, []int{1, 2}) {
 		t.Fatalf("after stage 1 = %v, want [1 2]", got)
 	}
-	stage5a := withoutMigration(withoutMigration(full, "0011_retention_deletion.sql"), "0012_test_phone_verification.sql")
+	stage5a := withoutMigration(withoutMigration(withoutMigration(full, "0011_retention_deletion.sql"), "0012_test_phone_verification.sql"), "0013_drop_test_phone_verification.sql")
 	run(stage5a)
 	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10}) {
 		t.Fatalf("after Stage 5A = %v, want [1 2 4 5 6 7 8 9 10]", got)
 	}
-	// Applying 5B's 0011 and 6C's 0012 changes only new state; 4 keeps its applied_at.
+	// Applying 5B's 0011, 6C's 0012 and 7B's 0013 changes only new state; 4 keeps its applied_at.
 	run(full)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12}) {
-		t.Fatalf("after Stage 5B/6C = %v, want [1 2 4 5 6 7 8 9 10 11 12]", got)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}) {
+		t.Fatalf("after Stage 5B/6C/7B = %v, want [1 2 4 5 6 7 8 9 10 11 12 13]", got)
 	}
 	var appliedAt4 time.Time
 	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&appliedAt4); err != nil {
@@ -122,8 +122,8 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		Data: []byte("CREATE TABLE synthetic_three (id integer);"),
 	}
 	run(withSynthetic)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) {
-		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5 6 7 8 9 10 11 12]", got)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}) {
+		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5 6 7 8 9 10 11 12 13]", got)
 	}
 	var after time.Time
 	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&after); err != nil {
@@ -140,6 +140,120 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	}
 	if !syntheticExists {
 		t.Error("synthetic version 3 SQL was not applied")
+	}
+}
+
+// TestMigration0013ClearsTestOnlyPhonesAndDropsColumn applies the schema through 0012,
+// seeds provider and test-only phone rows, then applies 0013 alone. It proves the
+// test-only phone number is cleared before the marker column is dropped while provider
+// verification and its phone survive.
+func TestMigration0013ClearsTestOnlyPhonesAndDropsColumn(t *testing.T) {
+	dsn := os.Getenv("INSTEADLY_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("postgres test DSN is only set by the package TestMain")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgx.Connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	schema := fmt.Sprintf("stage7b_0013_%d", time.Now().UnixNano())
+	quoted := pgx.Identifier{schema}.Sanitize()
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+quoted+" CASCADE")
+	})
+
+	full, err := migrationMap(migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before0013 := withoutMigration(full, "0013_drop_test_phone_verification.sql")
+	run := func(fsys fs.FS) {
+		t.Helper()
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+quoted); err != nil {
+			t.Fatalf("set search_path: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+			version integer PRIMARY KEY,
+			applied_at timestamptz NOT NULL DEFAULT now()
+		)`); err != nil {
+			t.Fatalf("create schema_migrations: %v", err)
+		}
+		if err := applyMigrations(ctx, tx, fsys, nil); err != nil {
+			t.Fatalf("applyMigrations: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+	run(before0013)
+	if _, err := conn.Exec(ctx, "SET search_path TO "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO users
+		(id, email, created_at, firebase_uid, auth_source, status, email_verified, phone_number, phone_verified_at, test_phone_verified_at)
+		VALUES
+		('testonly', 'test-only@example.test', now(), 'uid-testonly', 'firebase', 'active', true, '+99900000002', NULL, now()),
+		('verified', 'verified@example.test', now(), 'uid-verified', 'firebase', 'active', true, '+43000000001', now(), now()),
+		('unmarked', 'unmarked@example.test', now(), 'uid-unmarked', 'firebase', 'active', true, '+43000000002', NULL, NULL)`); err != nil {
+		t.Fatalf("seed users: %v", err)
+	}
+	run(full)
+
+	var markerColumnExists bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		WHERE table_schema=$1 AND table_name='users' AND column_name='test_phone_verified_at')`, schema).Scan(&markerColumnExists); err != nil {
+		t.Fatal(err)
+	}
+	if markerColumnExists {
+		t.Error("test_phone_verified_at column still exists after 0013")
+	}
+	rows, err := conn.Query(ctx, `SELECT id, phone_number, phone_verified_at IS NOT NULL FROM users ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]struct {
+		phone    string
+		verified bool
+	}{}
+	for rows.Next() {
+		var id string
+		var phone *string
+		var verified bool
+		if err := rows.Scan(&id, &phone, &verified); err != nil {
+			t.Fatal(err)
+		}
+		value := ""
+		if phone != nil {
+			value = *phone
+		}
+		got[id] = struct {
+			phone    string
+			verified bool
+		}{phone: value, verified: verified}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if entry := got["testonly"]; entry.phone != "" || entry.verified {
+		t.Errorf("test-only phone survived 0013: %+v", entry)
+	}
+	if entry := got["verified"]; entry.phone != "+43000000001" || !entry.verified {
+		t.Errorf("provider-verified phone changed by 0013: %+v", entry)
+	}
+	if entry := got["unmarked"]; entry.phone != "+43000000002" || entry.verified {
+		t.Errorf("unmarked row changed by 0013: %+v", entry)
 	}
 }
 
