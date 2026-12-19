@@ -1,12 +1,14 @@
 import { useEffect, type ReactNode } from 'react'
 
 import { Account } from './account/Account'
+import { PrivacyPage } from './account/PrivacyPage'
 import { initializeConsentAnalytics } from './analytics'
+import { AuthLayout } from './auth/AuthLayout'
 import { FirebaseSignIn } from './auth/FirebaseSignIn'
 import { FirebaseSignUp } from './auth/FirebaseSignUp'
+import { ForgotPassword } from './auth/ForgotPassword'
+import { VerifyEmail } from './auth/VerifyEmail'
 import { Consent } from './auth/Consent'
-import { Login } from './auth/Login'
-import { Register } from './auth/Register'
 import { useAuth } from './auth/AuthProvider'
 import { CallCardDetailPage } from './callcards/CallCardDetailPage'
 import { CallCardListPage } from './callcards/CallCardListPage'
@@ -20,7 +22,8 @@ import { SearchPage } from './directory/SearchPage'
 import { RequestDetailPage } from './requests/RequestDetailPage'
 import { RequestsPage } from './requests/RequestsPage'
 import { I18nProvider, useI18n } from './i18n'
-import { RouterProvider, pathWithReturn, returnPathFromSearch, signInPath, useRouter } from './router'
+import { RouterProvider, returnPathFromSearch, signInPath, useRouter } from './router'
+import { AppShell } from './shell/AppShell'
 
 function Redirect({ to, replace = true }: { to: string; replace?: boolean }) {
   const { navigate } = useRouter()
@@ -42,15 +45,14 @@ function FocusOnRoute() {
   return null
 }
 
-function Disabled() {
+function UnsupportedMode({ mode }: { mode: 'off' | 'cookie' }) {
   const { t } = useI18n()
+  const title = mode === 'off' ? t('disabled_title') : t('legacy_unavailable_title')
+  const body = mode === 'off' ? t('disabled_body') : t('legacy_unavailable_body')
   return (
-    <main className="centered">
-      <section className="auth-form">
-        <h1>{t('disabled_title')}</h1>
-        <p>{t('disabled_body')}</p>
-      </section>
-    </main>
+    <AuthLayout title={title}>
+      <p className="muted">{body}</p>
+    </AuthLayout>
   )
 }
 
@@ -58,89 +60,52 @@ function NotFound() {
   const { t } = useI18n()
   const { navigate } = useRouter()
   return (
-    <main className="centered">
-      <section className="auth-form">
-        <h1>{t('not_found_title')}</h1>
-        <p>{t('not_found_body')}</p>
-        <button type="button" onClick={() => navigate('/app/')}>
-          {t('not_found_link')}
-        </button>
-      </section>
-    </main>
+    <AuthLayout title={t('not_found_title')}>
+      <p className="muted">{t('not_found_body')}</p>
+      <button type="button" className="ds-button ds-button--secondary" onClick={() => navigate('/app/')}>
+        {t('not_found_link')}
+      </button>
+    </AuthLayout>
   )
 }
 
 function SignInRoute() {
   const { config, user } = useAuth()
-  const { search, navigate } = useRouter()
+  const { search } = useRouter()
   const returnTo = returnPathFromSearch(search)
   if (user) return <Redirect to={returnTo ?? '/app/'} />
   if (!config) return null
-  if (config.auth.mode === 'off') return <Disabled />
-  if (config.auth.mode === 'cookie') {
-    return (
-      <main className="centered">
-        <Login onSwitch={() => navigate(pathWithReturn('/app/sign-up', returnTo))} />
-      </main>
-    )
-  }
+  if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
   return <FirebaseSignIn />
 }
 
 function SignUpRoute() {
   const { config, user } = useAuth()
-  const { search, navigate } = useRouter()
+  const { search } = useRouter()
   const returnTo = returnPathFromSearch(search)
   if (user) return <Redirect to={returnTo ?? '/app/'} />
   if (!config) return null
-  if (config.auth.mode === 'off') return <Disabled />
-  if (config.auth.mode === 'cookie') {
-    return (
-      <main className="centered">
-        <Register onSwitch={() => navigate(pathWithReturn('/app/sign-in', returnTo))} />
-      </main>
-    )
-  }
+  if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
   return <FirebaseSignUp />
 }
 
-function AuthRequired({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
-  const { path, search } = useRouter()
-  if (!user) {
-    return <Redirect to={signInPath(`${path}${search}`)} />
-  }
-  return <>{children}</>
-}
-
-function AccountRoute() {
-  const { config, user } = useAuth()
-  if (!config) return null
-  if (!user) return <Redirect to={signInPath('/app/account')} />
-  if (config.auth.mode !== 'firebase') return <Redirect to="/app/" />
-  return <Account />
-}
-
+// Customer app routes require a Firebase account session and render inside the app
+// shell. Non-Firebase/legacy modes stay explicit fail-closed screens.
 function FirebaseRequired({ children }: { children: ReactNode }) {
   const { config, user } = useAuth()
-  const { path, search, navigate } = useRouter()
-  const { t } = useI18n()
+  const { path, search } = useRouter()
   if (!config) return null
-  if (config.auth.mode !== 'firebase') {
-    return (
-      <main className="centered">
-        <section className="auth-form">
-          <h1>{t('firebase_required_title')}</h1>
-          <p>{t('firebase_required_body')}</p>
-          <button type="button" onClick={() => navigate('/app/')}>
-            {t('back_to_app')}
-          </button>
-        </section>
-      </main>
-    )
-  }
+  if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
   if (!user) return <Redirect to={signInPath(`${path}${search}`)} />
   return <>{children}</>
+}
+
+function CustomerRoute({ children }: { children: ReactNode }) {
+  return (
+    <FirebaseRequired>
+      <AppShell>{children}</AppShell>
+    </FirebaseRequired>
+  )
 }
 
 function CallCardRoute() {
@@ -161,9 +126,25 @@ function RequestRoute() {
 function ConsentRoute() {
   const { config, user, pendingIdentity } = useAuth()
   if (!config) return null
-  if (config.auth.mode !== 'firebase') return <Redirect to="/app/" />
+  if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
   if (user && !pendingIdentity) return <Redirect to="/app/account" />
   return <Consent />
+}
+
+function VerifyEmailRoute() {
+  const { config, user } = useAuth()
+  const { path, search } = useRouter()
+  if (!config) return null
+  if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
+  if (!user) return <Redirect to={signInPath(`${path}${search}`)} />
+  return <VerifyEmail />
+}
+
+function AuthOnlyRoute({ children }: { children: ReactNode }) {
+  const { config } = useAuth()
+  if (!config) return null
+  if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
+  return <>{children}</>
 }
 
 function Routes() {
@@ -172,48 +153,69 @@ function Routes() {
   const authMode = config?.auth.mode
   if (path === '/app/sign-in') return <SignInRoute />
   if (path === '/app/sign-up') return <SignUpRoute />
+  if (path === '/app/forgot-password') {
+    return (
+      <AuthOnlyRoute>
+        <ForgotPassword />
+      </AuthOnlyRoute>
+    )
+  }
   if (path === '/app/consent') return <ConsentRoute />
-  if (path === '/app/account') return <AccountRoute />
+  if (path === '/app/verify-email') return <VerifyEmailRoute />
+  if (path === '/app/account') {
+    return (
+      <CustomerRoute>
+        <Account />
+      </CustomerRoute>
+    )
+  }
+  if (path === '/app/privacy') {
+    return (
+      <CustomerRoute>
+        <PrivacyPage />
+      </CustomerRoute>
+    )
+  }
   if (path === '/app/search') {
     return (
-      <FirebaseRequired>
+      <CustomerRoute>
         <SearchPage />
-      </FirebaseRequired>
+      </CustomerRoute>
     )
   }
   if (path === '/app/call-cards' || path === '/app/call-cards/' || path.startsWith('/app/call-cards/')) {
     return (
-      <FirebaseRequired>
+      <CustomerRoute>
         <CallCardRoute />
-      </FirebaseRequired>
+      </CustomerRoute>
     )
   }
   if (path === '/app/requests' || path === '/app/requests/' || path.startsWith('/app/requests/')) {
     return (
-      <FirebaseRequired>
+      <CustomerRoute>
         <RequestRoute />
-      </FirebaseRequired>
+      </CustomerRoute>
     )
   }
   if (path === '/app/credits' || path === '/app/credits/') {
     return (
-      <FirebaseRequired>
+      <CustomerRoute>
         <CreditsPage />
-      </FirebaseRequired>
+      </CustomerRoute>
     )
   }
   if (path === '/app/notifications' || path === '/app/notifications/') {
     return (
-      <FirebaseRequired>
+      <CustomerRoute>
         <NotificationsPage />
-      </FirebaseRequired>
+      </CustomerRoute>
     )
   }
   if (path === '/app/appointments' || path === '/app/appointments/') {
     return (
-      <FirebaseRequired>
+      <CustomerRoute>
         <AppointmentsPage />
-      </FirebaseRequired>
+      </CustomerRoute>
     )
   }
   if (path === '/app/support' || path === '/app/support/') {
@@ -223,15 +225,23 @@ function Routes() {
       </FirebaseRequired>
     )
   }
-  if (path === '/app' || path === '/app/' || path === '/dashboard' || path.startsWith('/dashboard/') || path === '/orders' || path.startsWith('/orders/')) {
+  if (
+    path === '/dashboard' ||
+    path.startsWith('/dashboard/') ||
+    path === '/orders' ||
+    path.startsWith('/orders/')
+  ) {
+    return <Redirect to="/app/" />
+  }
+  if (path === '/app' || path === '/app/') {
     return (
-      <AuthRequired>
+      <CustomerRoute>
         <Dashboard />
-      </AuthRequired>
+      </CustomerRoute>
     )
   }
   if (path.startsWith('/app/')) return <NotFound />
-  if (authMode === 'off') return <Disabled />
+  if (authMode === 'off') return <UnsupportedMode mode="off" />
   return <NotFound />
 }
 

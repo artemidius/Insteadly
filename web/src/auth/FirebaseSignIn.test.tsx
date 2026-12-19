@@ -213,6 +213,19 @@ describe('FirebaseSignIn', () => {
     expect(mocks.trackConsentEvent).not.toHaveBeenCalled()
   })
 
+  it('routes an unverified password account to the verify-email page', async () => {
+    const unverified = { ...testUser, email_verified: false }
+    renderSignIn(firebaseConfig, (url) => {
+      if (url.endsWith('/api/v1/auth/firebase/exchange')) return json({ user: unverified, created: false })
+      return defaultHandler(url)
+    })
+    await screen.findByRole('heading', { name: 'Sign in' })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'user@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/app/verify-email'))
+  })
+
   it('shows only configured methods and supports Google popup sign-in', async () => {
     renderSignIn(firebaseConfig, defaultHandler)
     await screen.findByRole('heading', { name: 'Sign in' })

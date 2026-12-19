@@ -70,14 +70,19 @@ describe('SPA routes and guards', () => {
     ).toBe(false)
   })
 
-  it('renders the legacy cookie login and preserves an allowlisted return path', async () => {
-    installFetch({ config: config('cookie', true), me: 'none' })
+  it('never renders the legacy cookie login: it is an explicit fail-closed screen', async () => {
+    installFetch({ config: config('cookie', true), me: 'user' })
     renderAt('/dashboard?order=abc')
-    await waitFor(() => {
-      expect(window.location.pathname).toBe('/app/sign-in')
-      expect(window.location.search).toBe('?return=%2Fdashboard%3Forder%3Dabc')
-    })
-    expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument()
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'))
+    expect(await screen.findByRole('heading', { name: 'Firebase sign-in is required' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument()
+  })
+
+  it.each(['/dashboard', '/dashboard/order/abc', '/orders', '/orders/abc'])('redirects legacy %s to /app/', async (legacy) => {
+    installFetch({ config: config('off'), me: 'none' })
+    renderAt(legacy)
+    await waitFor(() => expect(window.location.pathname).toBe('/app/'))
+    expect(window.location.search).toBe('')
   })
 
   it('sends a signed-in user from sign-in to the allowlisted return path', async () => {

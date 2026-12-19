@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { api } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { Practice } from '../types'
 import { CallCardForm } from './CallCardForm'
 
 export function CallCardNewPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const params = useMemo(() => new URLSearchParams(window.location.search), [])
   const practiceID = params.get('practice')
   const marketID = params.get('market') ?? ''
@@ -38,30 +41,19 @@ export function CallCardNewPage() {
     }
   }, [practiceID])
 
-  if (!user?.phone_verified) {
-    return (
-      <main className="page-body">
-        <h1 data-route-heading>{t('phone_gate_title')}</h1>
-        <p>{t('phone_gate_body')}</p>
-        <button type="button" onClick={() => navigate('/app/account')}>
-          {t('phone_gate_link')}
-        </button>
-      </main>
-    )
-  }
-
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('card_new_title')}</h1>
-          <p className="muted">{t('card_body')}</p>
-        </div>
-        <button type="button" className="link" onClick={() => navigate('/app/call-cards')}>
-          {t('card_back_to_list')}
-        </button>
-      </header>
-      <main className="page-body">
+    <div className="app-page">
+      <PageHeader title={t('card_new_title')} description={t('card_body')} />
+      {!phoneReady ? (
+        <section className="page-body">
+          <h2>{t('phone_gate_title')}</h2>
+          <p>{t('phone_gate_body')}</p>
+          <button type="button" onClick={() => navigate('/app/account')}>
+            {t('phone_gate_link')}
+          </button>
+        </section>
+      ) : (
+      <div className="page-body">
         {loading ? (
           <p>{t('loading')}</p>
         ) : practiceID && !practice ? (
@@ -80,7 +72,8 @@ export function CallCardNewPage() {
             initialMarket={practice?.market_id || marketID}
           />
         )}
-      </main>
+      </div>
+      )}
     </div>
   )
 }

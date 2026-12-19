@@ -4,10 +4,12 @@ const port = Number(process.env.INSTEADLY_E2E_PORT || 18080)
 const ga4Port = Number(process.env.INSTEADLY_E2E_GA4_PORT || 18081)
 const accountPort = Number(process.env.INSTEADLY_E2E_ACCOUNT_PORT || 18082)
 const pilotPort = Number(process.env.INSTEADLY_E2E_PILOT_PORT || 18083)
+const testPhonePort = Number(process.env.INSTEADLY_E2E_TEST_PHONE_PORT || 18084)
 const baseURL = `http://127.0.0.1:${port}`
 const ga4BaseURL = `http://127.0.0.1:${ga4Port}`
 const accountBaseURL = `http://127.0.0.1:${accountPort}`
 const pilotBaseURL = `http://127.0.0.1:${pilotPort}`
+const testPhoneBaseURL = `http://127.0.0.1:${testPhonePort}`
 
 // The suite runs against the local embedded binary built by `make build`. Every test
 // blocks non-loopback requests, so no live provider/credential is ever contacted.
@@ -79,6 +81,19 @@ export default defineConfig({
         INSTEADLY_E2E_ACCOUNT_FIXTURE: '1',
         INSTEADLY_E2E_ACCOUNT_PORT: String(pilotPort),
         INSTEADLY_E2E_PILOT: '1',
+      },
+    },
+    {
+      // Dedicated Stage 6C fixture for the isolated non-production test-phone flag. It is
+      // never enabled on the default/live fixture or the production binary.
+      command: "cd .. && go test -tags webembed ./internal/httpapi -run '^TestE2EAccountFixtureServer$' -count=1 -timeout 0",
+      url: `${testPhoneBaseURL}/healthz`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      env: {
+        INSTEADLY_E2E_ACCOUNT_FIXTURE: '1',
+        INSTEADLY_E2E_ACCOUNT_PORT: String(testPhonePort),
+        INSTEADLY_E2E_TEST_PHONE_FALLBACK: '1',
       },
     },
   ],

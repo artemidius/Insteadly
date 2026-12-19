@@ -10,6 +10,9 @@ import {
   initializeAuth,
   inMemoryPersistence,
   linkWithPhoneNumber,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -83,6 +86,19 @@ export async function freshFirebaseIDToken(user?: FirebaseUser | null): Promise<
   return getIdToken(target, true)
 }
 
+export async function sendEmailVerificationFor(user: FirebaseUser, continueUrl: string): Promise<void> {
+  await sendEmailVerification(user, { url: continueUrl, handleCodeInApp: false })
+}
+
+export async function sendPasswordResetFor(email: string, continueUrl: string): Promise<void> {
+  if (!firebaseAuth) throw new Error('firebase is not initialized')
+  await sendPasswordResetEmail(firebaseAuth, email, { url: continueUrl, handleCodeInApp: false })
+}
+
+export async function reloadFirebaseUser(user: FirebaseUser): Promise<void> {
+  await reload(user)
+}
+
 export async function signOutFirebase(): Promise<void> {
   if (!firebaseAuth) return
   if (firebaseAuth.currentUser) {
@@ -120,6 +136,10 @@ const safeMessages: Record<string, string> = {
   'auth/email-already-in-use': 'An account with this email already exists.',
   'auth/popup-closed-by-user': 'The sign-in popup was closed before it completed.',
   'auth/cancelled-popup-request': 'The sign-in popup was closed before it completed.',
+  'auth/popup-blocked': 'The sign-in popup was blocked. Allow popups for this site and try again.',
+  'auth/unauthorized-domain': 'This site is not authorized for sign-in. Contact support.',
+  'auth/account-exists-with-different-credential':
+    'An account with this email already exists using a different sign-in method.',
   'auth/operation-not-allowed': 'This sign-in method is not enabled.',
   'auth/too-many-requests': 'Too many attempts. Try again later.',
   'auth/quota-exceeded': 'Phone verification is temporarily unavailable.',
@@ -127,14 +147,63 @@ const safeMessages: Record<string, string> = {
   'auth/missing-phone-number': 'Enter a phone number in international E.164 format.',
   'auth/captcha-check-failed': 'The verification check failed. Try again.',
   'auth/network-request-failed': 'The service could not be reached. Try again.',
+  'auth/billing-not-enabled':
+    'Phone verification is unavailable: the SMS provider reports BILLING_NOT_ENABLED (SMS billing is not enabled for this deployment).',
+}
+
+const appleConfigCodes = new Set([
+  'auth/operation-not-allowed',
+  'auth/invalid-oauth-provider',
+  'auth/unsupported-provider',
+])
+
+export function firebaseErrorCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return String((error as { code?: unknown }).code ?? '')
+  }
+  return ''
+}
+
+function safeErrorText(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    return String((error as { message?: unknown }).message ?? '')
+  }
+  return ''
 }
 
 // firebaseErrorMessage maps provider errors to reviewed English messages without echoing
-// SDK internals, tokens, UIDs or phone numbers.
-export function firebaseErrorMessage(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = String((error as { code?: unknown }).code ?? '')
-    if (safeMessages[code]) return safeMessages[code]
+// SDK internals, tokens, UIDs or phone numbers. Apple provider configuration failures get
+// a method-specific message rather than looking like a generic network failure.
+export function firebaseErrorMessage(error: unknown, method?: 'password' | 'google' | 'apple' | 'phone'): string {
+  const code = firebaseErrorCode(error)
+  if (method === 'apple' && appleConfigCodes.has(code)) {
+    return 'Apple sign-in is not configured for this deployment. Use email or Google instead.'
   }
+  if (code && safeMessages[code]) return safeMessages[code]
   return 'Sign-in could not be completed. Try again.'
+}
+
+export type PhoneSendFailure = 'billing' | 'unavailable'
+
+// phoneSendFailure classifies the provider's billing/phone send failures. It is used only
+// to show the real limitation and the isolated test-mode panel; the real path stays the
+// default and no automatic substitution happens.
+export function phoneSendFailureMessage(error: unknown): string {
+  const failure = phoneSendFailure(error)
+  if (failure === 'billing') {
+    return 'Phone verification is unavailable: the SMS provider reports BILLING_NOT_ENABLED (SMS billing is not enabled for this deployment).'
+  }
+  return firebaseErrorMessage(error, 'phone')
+}
+
+export function phoneSendFailure(error: unknown): PhoneSendFailure | null {
+  const code = firebaseErrorCode(error)
+  if (code === 'auth/billing-not-enabled' || safeErrorText(error).includes('BILLING_NOT_ENABLED')) {
+    return 'billing'
+  }
+  if (code === 'auth/operation-not-allowed' || code === 'auth/quota-exceeded' || code === 'auth/too-many-requests') {
+    return 'unavailable'
+  }
+  return null
 }

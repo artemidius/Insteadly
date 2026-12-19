@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type {
   CreditBalance,
   CreditLedgerEntry,
@@ -45,7 +47,8 @@ function formatInZone(locale: string, value: string, timeZone: string): string {
 export function CreditsPage() {
   const { t, locale, formatDateTime } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [marketId, setMarketId] = useState('')
   const [packInfo, setPackInfo] = useState<CreditsPacksResponse | null>(null)
@@ -260,29 +263,15 @@ export function CreditsPage() {
     focusPurchase?.status === 'expired'
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('credits_title')}</h1>
-          <p className="muted">{t('credits_body')}</p>
-        </div>
-        <div className="account">
-          <span>{user?.email}</span>
-          <button type="button" className="link" onClick={() => navigate('/app/account')}>
-            {t('account_link')}
-          </button>
-          <button type="button" className="link" onClick={() => navigate('/app/')}>
-            {t('back_to_app')}
-          </button>
-        </div>
-      </header>
-      <main className="page-body">
+    <div className="app-page">
+      <PageHeader title={t('credits_title')} description={t('credits_body')} />
+      <div className="page-body">
         {packInfo?.test_mode && (
           <p role="note" className="notice-warning">
             {t('credits_test_mode_banner')}
           </p>
         )}
-        {user && !user.phone_verified && (
+        {!phoneReady && (
           <p role="note" className="notice">
             {t('credits_phone_required')}{' '}
             <button type="button" className="link" onClick={() => navigate('/app/account')}>
@@ -368,7 +357,7 @@ export function CreditsPage() {
                 </thead>
                 <tbody>
                   {packs.map((pack) => {
-                    const disabled = !packInfo?.checkout_available || !user?.phone_verified
+                    const disabled = !packInfo?.checkout_available || !phoneReady
                     return (
                       <tr key={pack.offer_id}>
                         <td>{pack.credits}</td>
@@ -547,7 +536,7 @@ export function CreditsPage() {
             </button>
           )}
         </section>
-      </main>
+      </div>
     </div>
   )
 }

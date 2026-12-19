@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import { useI18n } from '../i18n'
-import { signInPath, useRouter } from '../router'
+import { signInPath, useRouter, verifyEmailPath } from '../router'
+import { AuthLayout } from './AuthLayout'
 import { useAuth } from './AuthProvider'
 import { LegalCheckboxes, legalDocumentKey } from './LegalCheckboxes'
 import { currentFirebaseUser, deleteCurrentFirebaseUser, freshFirebaseIDToken, signOutFirebase } from './firebase'
@@ -18,28 +19,26 @@ export function Consent() {
   if (!config) return null
   if (!pendingIdentity) {
     return (
-      <main className="centered">
-        <section className="auth-form">
-          <h1>{t('consent_title')}</h1>
-          <p>{t('consent_no_pending')}</p>
-          <button type="button" onClick={() => navigate(signInPath())}>
-            {t('consent_return_sign_in')}
-          </button>
-        </section>
-      </main>
+      <AuthLayout title={t('consent_title')}>
+        <p className="muted">{t('consent_no_pending')}</p>
+        <button type="button" className="ds-button ds-button--secondary" onClick={() => navigate(signInPath())}>
+          {t('consent_return_sign_in')}
+        </button>
+      </AuthLayout>
     )
   }
   if (!config.legal.ready || config.legal.required.length === 0) {
     return (
-      <main className="centered">
-        <section className="auth-form">
-          <h1>{t('legal_blocked_title')}</h1>
-          <p className="muted">{t('consent_unavailable')}</p>
-          <button type="button" onClick={() => navigate(signInPath(pendingIdentity.returnTo))}>
-            {t('consent_return_sign_in')}
-          </button>
-        </section>
-      </main>
+      <AuthLayout title={t('legal_blocked_title')}>
+        <p className="muted">{t('consent_unavailable')}</p>
+        <button
+          type="button"
+          className="ds-button ds-button--secondary"
+          onClick={() => navigate(signInPath(pendingIdentity.returnTo))}
+        >
+          {t('consent_return_sign_in')}
+        </button>
+      </AuthLayout>
     )
   }
   const required = config.legal.required
@@ -60,14 +59,16 @@ export function Consent() {
     setBusy(true)
     setError(null)
     try {
-      await exchangeWithRecovery({
+      const outcome = await exchangeWithRecovery({
         getToken,
         acceptedLegal,
         method: pendingIdentity.method,
         locale,
         setUser,
       })
-      const destination = pendingIdentity.returnTo ?? '/app/'
+      const destination = outcome.user.email_verified
+        ? pendingIdentity.returnTo ?? '/app/'
+        : verifyEmailPath(pendingIdentity.returnTo)
       setPendingIdentity(null)
       navigate(destination)
     } catch (err) {
@@ -84,7 +85,7 @@ export function Consent() {
         }
       }
       await signOutFirebase()
-      setError(flowErrorMessage(err, t))
+      setError(flowErrorMessage(err, t, pendingIdentity.method))
     } finally {
       setBusy(false)
     }
@@ -98,31 +99,37 @@ export function Consent() {
   }
 
   return (
-    <main className="centered">
-      <section className="auth-form">
-        <h1>{t('consent_title')}</h1>
-        <p className="muted">{t('consent_body')}</p>
-        <LegalCheckboxes
-          documents={required}
-          checked={checked}
-          onChange={(documentKey, isChecked) => setChecked((previous) => ({ ...previous, [documentKey]: isChecked }))}
-          idPrefix="consent-legal"
-        />
-        {!allAccepted && <p className="muted">{t('consent_need_all')}</p>}
-        <button type="button" onClick={handleContinue} disabled={busy || !allAccepted}>
-          {busy ? t('signing_in') : t('consent_continue')}
+    <AuthLayout title={t('consent_title')} description={t('consent_body')}>
+      <LegalCheckboxes
+        documents={required}
+        checked={checked}
+        onChange={(documentKey, isChecked) => setChecked((previous) => ({ ...previous, [documentKey]: isChecked }))}
+        idPrefix="consent-legal"
+      />
+      {!allAccepted && <p className="muted">{t('consent_need_all')}</p>}
+      <button
+        type="button"
+        className="ds-button ds-button--primary ds-button--block"
+        onClick={handleContinue}
+        disabled={busy || !allAccepted}
+      >
+        {busy ? t('signing_in') : t('consent_continue')}
+      </button>
+      <p className="auth-switch">
+        <button
+          type="button"
+          className="ds-button ds-button--quiet auth-switch-action"
+          onClick={returnToSignIn}
+          disabled={busy}
+        >
+          {t('consent_return_sign_in')}
         </button>
-        <p className="switch">
-          <button type="button" className="link" onClick={returnToSignIn} disabled={busy}>
-            {t('consent_return_sign_in')}
-          </button>
+      </p>
+      {error && (
+        <p className="auth-error" role="alert">
+          {error}
         </p>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
-    </main>
+      )}
+    </AuthLayout>
   )
 }

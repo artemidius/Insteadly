@@ -52,7 +52,11 @@ export async function exchangeWithRecovery({
 
 type Translate = (key: string) => string
 
-export function flowErrorMessage(error: unknown, t: Translate): string {
+export function flowErrorMessage(
+  error: unknown,
+  t: Translate,
+  method?: 'password' | 'google' | 'apple' | 'phone',
+): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case 'consent_required':
@@ -76,7 +80,7 @@ export function flowErrorMessage(error: unknown, t: Translate): string {
         return t('auth_generic_error')
     }
   }
-  return firebaseErrorMessage(error)
+  return firebaseErrorMessage(error, method)
 }
 
 export function isConsentRequired(error: unknown): boolean {

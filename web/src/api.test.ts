@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, api, errorMessage } from './api'
+import { ApiError, api, errorMessage, onUnauthorized } from './api'
 import { makeOrder, testUser } from './test/fixtures'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -16,6 +16,7 @@ function errorResponse(status: number, code: string, message: string): Response 
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  onUnauthorized(null)
 })
 
 describe('api fetch wrapper', () => {
@@ -97,6 +98,23 @@ describe('api fetch wrapper', () => {
     expect(errorMessage(new ApiError(400, 'bad_request', 'nope'))).toBe('nope')
     expect(errorMessage(new Error('boom'))).toBe('boom')
     expect(errorMessage('weird')).toBe('Something went wrong')
+  })
+})
+
+
+describe('unauthorized handler', () => {
+  it('notifies only for a genuine 401 unauthorized session expiry', async () => {
+    const handler = vi.fn()
+    onUnauthorized(handler)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401, 'unauthorized', 'session required')))
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: 'unauthorized' })
+    expect(handler).toHaveBeenCalledTimes(1)
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401, 'reauth_required', 'recent auth required')))
+    await expect(api.requestDeletion('token')).rejects.toMatchObject({ code: 'reauth_required' })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401, 'identity_token_invalid', 'bad token')))
+    await expect(api.identitySync('token')).rejects.toMatchObject({ code: 'identity_token_invalid' })
+    expect(handler).toHaveBeenCalledTimes(1)
   })
 })
 

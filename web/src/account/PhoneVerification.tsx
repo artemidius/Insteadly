@@ -6,16 +6,21 @@ import { trackConsentEvent } from '../analytics'
 import { useI18n } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
 import { ReauthPanel } from '../auth/ReauthPanel'
+import { phoneIsTestVerified, phoneRequirementMet, testPhoneFallbackEnabled } from '../auth/phoneGate'
 import {
   confirmPhoneLinkCode,
   createRecaptchaVerifier,
   currentFirebaseUser,
   freshFirebaseIDToken,
+  phoneSendFailure,
+  phoneSendFailureMessage,
   sendPhoneLinkCode,
   signOutFirebase,
+  type PhoneSendFailure,
 } from '../auth/firebase'
 import { flowErrorMessage } from '../auth/firebaseFlow'
 import type { PublicClientConfig, User } from '../types'
+import { TestPhonePanel } from './TestPhonePanel'
 
 interface PhoneVerificationProps {
   user: User
@@ -27,13 +32,17 @@ const e164 = /^\+[1-9][0-9]{6,14}$/
 export function PhoneVerification({ user, config }: PhoneVerificationProps) {
   const { t, locale } = useI18n()
   const { setUser } = useAuth()
-  const [needsReauth, setNeedsReauth] = useState(() => config.auth.methods.includes('phone') && !user.phone_verified && !currentFirebaseUser())
+  const satisfied = phoneRequirementMet(user, config)
+  const [needsReauth, setNeedsReauth] = useState(
+    () => config.auth.methods.includes('phone') && !satisfied && !currentFirebaseUser(),
+  )
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  const [sendFailure, setSendFailure] = useState<PhoneSendFailure | null>(null)
   const verifier = useRef<RecaptchaVerifier | null>(null)
 
   useEffect(() => {
@@ -45,22 +54,23 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
     }
   }, [])
 
+  if (satisfied) {
+    return (
+      <section aria-labelledby="phone-heading">
+        <h2 id="phone-heading">{t('account_phone_title')}</h2>
+        <p>
+          {user.phone_number} ·{' '}
+          {phoneIsTestVerified(user, config) ? t('account_phone_test_verified') : t('account_phone_verified')}
+        </p>
+      </section>
+    )
+  }
+
   if (!config.auth.methods.includes('phone')) {
     return (
       <section aria-labelledby="phone-heading">
         <h2 id="phone-heading">{t('account_phone_title')}</h2>
         <p className="muted">{t('account_phone_unavailable')}</p>
-      </section>
-    )
-  }
-
-  if (user.phone_verified) {
-    return (
-      <section aria-labelledby="phone-heading">
-        <h2 id="phone-heading">{t('account_phone_title')}</h2>
-        <p>
-          {user.phone_number} · {t('account_phone_verified')}
-        </p>
       </section>
     )
   }
@@ -94,7 +104,7 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
       setNeedsReauth(false)
       if (updated.phone_verified) setStatus(t('account_phone_success'))
     } catch (err) {
-      setError(flowErrorMessage(err, t))
+      setError(flowErrorMessage(err, t, 'phone'))
     } finally {
       setBusy(false)
     }
@@ -104,6 +114,7 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
     event.preventDefault()
     setError(null)
     setStatus(null)
+    setSendFailure(null)
     if (!e164.test(phone.trim())) {
       setError(t('auth_invalid_phone'))
       return
@@ -118,7 +129,7 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
     try {
       const updated = await syncWithUser(firebaseUser)
       applyServerUser(updated)
-      if (updated.phone_verified) {
+      if (phoneRequirementMet(updated, config)) {
         setStatus(t('account_phone_success'))
         return
       }
@@ -127,11 +138,23 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
         verifier.current = null
       }
       verifier.current = createRecaptchaVerifier('phone-recaptcha-container')
-      const result = await sendPhoneLinkCode(firebaseUser, phone.trim(), verifier.current)
+      let result: ConfirmationResult
+      try {
+        result = await sendPhoneLinkCode(firebaseUser, phone.trim(), verifier.current)
+      } catch (err) {
+        const failure = phoneSendFailure(err)
+        if (failure) {
+          // Show the provider's real limitation; never substitute automatically.
+          setSendFailure(failure)
+          setError(phoneSendFailureMessage(err))
+          return
+        }
+        throw err
+      }
       setConfirmation(result)
       setStatus(t('account_phone_code_sent'))
     } catch (err) {
-      setError(flowErrorMessage(err, t))
+      setError(flowErrorMessage(err, t, 'phone'))
     } finally {
       setBusy(false)
     }
@@ -168,10 +191,17 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
         verifier.current = null
       }
     } catch (err) {
-      setError(flowErrorMessage(err, t))
+      setError(flowErrorMessage(err, t, 'phone'))
     } finally {
       setBusy(false)
     }
+  }
+
+  function handleTestVerified(updated: User) {
+    setUser(updated)
+    setSendFailure(null)
+    setError(null)
+    setStatus(t('phone_test_mode_success'))
   }
 
   return (
@@ -188,47 +218,64 @@ export function PhoneVerification({ user, config }: PhoneVerificationProps) {
       )}
       {!needsReauth && (
         <>
-          <form onSubmit={handleSend} aria-label={t('account_phone_send')}>
-            <label htmlFor="phone-number">{t('account_phone_label')}</label>
-            <input
-              id="phone-number"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
-              disabled={busy}
-            />
+          <form className="auth-form-body" onSubmit={handleSend} aria-label={t('account_phone_send')}>
+            <div className="ds-field">
+              <label className="ds-field__label" htmlFor="phone-number">
+                {t('account_phone_label')}
+              </label>
+              <input
+                id="phone-number"
+                className="ds-input"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                disabled={busy}
+              />
+            </div>
             <div id="phone-recaptcha-container" />
-            <button type="submit" disabled={busy}>
+            <button type="submit" className="ds-button ds-button--primary" disabled={busy}>
               {t('account_phone_send')}
             </button>
           </form>
           {confirmation && (
-            <form onSubmit={handleVerify} aria-label={t('account_phone_verify')}>
-              <label htmlFor="phone-code">{t('account_phone_code_label')}</label>
-              <input
-                id="phone-code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                disabled={busy}
-              />
-              <button type="submit" disabled={busy || !code.trim()}>
+            <form className="auth-form-body" onSubmit={handleVerify} aria-label={t('account_phone_verify')}>
+              <div className="ds-field">
+                <label className="ds-field__label" htmlFor="phone-code">
+                  {t('account_phone_code_label')}
+                </label>
+                <input
+                  id="phone-code"
+                  className="ds-input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  disabled={busy}
+                />
+              </div>
+              <button
+                type="submit"
+                className="ds-button ds-button--primary"
+                disabled={busy || !code.trim()}
+              >
                 {t('account_phone_verify')}
               </button>
             </form>
           )}
         </>
       )}
+      {sendFailure && testPhoneFallbackEnabled(config) && (
+        <TestPhonePanel phone={phone} disabled={busy} onVerified={handleTestVerified} />
+      )}
       {status && (
-        <p role="status" className="notice">
+        <p role="status" className="ds-state ds-state--success">
           {status}
         </p>
       )}
       {error && (
-        <p className="error" role="alert">
+        <p className="auth-error" role="alert">
           {error}
         </p>
       )}

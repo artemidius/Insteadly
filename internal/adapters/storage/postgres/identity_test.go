@@ -52,9 +52,9 @@ func TestIdentityRoundTripUpsertAndConflict(t *testing.T) {
 	if err != nil || isNew {
 		t.Fatalf("update upsert: new=%v err=%v", isNew, err)
 	}
-	if updated.ID != created.ID || updated.Email != "new@example.test" || updated.PhoneNumber != "" ||
-		updated.PhoneVerified {
-		t.Errorf("updated = %+v", updated)
+	if updated.ID != created.ID || updated.Email != "new@example.test" || updated.PhoneNumber != "+99900000000" ||
+		!updated.PhoneVerified {
+		t.Errorf("absent provider phone did not preserve the recorded phone: %+v", updated)
 	}
 	if _, err := store.GetUserByEmail(ctx, "one@example.test"); !errors.Is(err, ports.ErrNotFound) {
 		t.Errorf("old email still resolves: %v", err)
@@ -146,6 +146,44 @@ func TestIdentityAcceptancesAndOneTimeTokenConcurrency(t *testing.T) {
 	}
 }
 
+func TestTestPhoneMarkerPersistsAndRealPhoneReplacesIt(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	noPhone := pgFirebaseInput("uid-test-phone", "test-phone@example.test")
+	noPhone.PhoneNumber = ""
+	noPhone.PhoneVerified = false
+	noPhone.PhoneVerifiedAt = nil
+	user, _, err := store.UpsertFirebaseUser(ctx, noPhone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	verified, err := store.SetTestPhoneVerified(ctx, user.ID, "+99900000002", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verified.PhoneTestVerified || verified.PhoneVerified || verified.PhoneNumber != "+99900000002" ||
+		verified.PhoneVerifiedAt != nil {
+		t.Fatalf("marker wrote provider verification: %+v", verified)
+	}
+	preserved, err := store.UpdateFirebaseIdentity(ctx, user.ID, noPhone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preserved.PhoneTestVerified || preserved.PhoneNumber != "+99900000002" || preserved.PhoneVerified {
+		t.Fatalf("absent provider phone did not preserve marker: %+v", preserved)
+	}
+	real := pgFirebaseInput("uid-test-phone", "test-phone@example.test")
+	replaced, err := store.UpdateFirebaseIdentity(ctx, user.ID, real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.PhoneTestVerified || replaced.PhoneTestVerifiedAt != nil || !replaced.PhoneVerified ||
+		replaced.PhoneNumber != "+99900000000" {
+		t.Fatalf("real provider phone did not replace marker: %+v", replaced)
+	}
+}
+
 func TestIdentityDeletionRevokesSessionsAndReleasesEmail(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
@@ -171,6 +209,9 @@ func TestIdentityDeletionRevokesSessionsAndReleasesEmail(t *testing.T) {
 	if err != nil || !second.RequestedAt.Equal(requested) {
 		t.Fatalf("idempotent request = %+v, %v", second, err)
 	}
+	if _, err := store.SetTestPhoneVerified(ctx, user.ID, "+99900000002", requested.Add(90*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.CompleteIdentityDeletion(ctx, user.ID, requested.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +223,8 @@ func TestIdentityDeletionRevokesSessionsAndReleasesEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	if deleted.Status != domain.UserDeletionRequested || deleted.Email != domain.DeletionTombstoneEmail(user.ID) ||
-		deleted.PhoneNumber != "" || deleted.PhoneVerified || deleted.PasswordHash != "" {
+		deleted.PhoneNumber != "" || deleted.PhoneVerified || deleted.PhoneTestVerified ||
+		deleted.PhoneTestVerifiedAt != nil || deleted.PasswordHash != "" {
 		t.Errorf("deleted = %+v", deleted)
 	}
 	again, err := store.CreateOrGetDeletionRequest(ctx, user.ID, requested.Add(3*time.Hour))

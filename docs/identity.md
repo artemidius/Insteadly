@@ -35,7 +35,8 @@ is nil and `/api/v1/auth/{register,login}` answer `404 not_found`.
 |---|---|---|
 | `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires firebase auth. |
 | `INSTEADLY_AUTH_MODE` | `off` | `off`, legacy `cookie`, or `firebase`. |
-| `INSTEADLY_AUTH_METHODS` | `password` | Comma list of `password,phone,google,apple`; deduplicated; non-empty in firebase mode. |
+| `INSTEADLY_AUTH_METHODS` | `password` | Comma list of `password,phone,google,apple`; deduplicated; non-empty in firebase mode. Omit `apple` while its Firebase configuration is incomplete. |
+| `INSTEADLY_AUTH_TEST_PHONE_FALLBACK` | `false` | Isolated test-only phone marker. Requires `auth.mode=firebase` and `phone` in `auth.methods`; refused in production; default off. Never replaces provider phone verification or authorizes a real call. |
 | `INSTEADLY_FIREBASE_PROJECT_ID` | empty | Required Admin SDK project/audience in firebase mode. |
 | `INSTEADLY_FIREBASE_API_KEY` | empty | Public browser API key; required in firebase mode; never logged and not emitted by `Summary`. |
 | `INSTEADLY_FIREBASE_AUTH_DOMAIN` | empty | Required public Firebase Auth domain. |
@@ -100,12 +101,55 @@ Error codes include `identity_token_invalid`, `identity_incomplete`, `reauth_req
 - The same ID token cannot issue a second session. The SPA force-refreshes before requests;
   a replay is first reconciled with `/auth/me`, then retried once with a fresh token.
 - Phone is verification/linking, not a primary Stage 2 sign-in method. The server reads
-  `phone_number` from the verified token; absent clears server phone state. The SPA sends
-  no phone/verification boolean to Insteadly, reauthenticates Firebase in memory, syncs
-  before linking, force-refreshes and syncs after the code is accepted, and shows verified
-  only after the server response. A mismatched Firebase account is signed out.
+  `phone_number` from the verified token. Stage 6C changed the sync rule: an absent provider
+  phone preserves the recorded phone/test marker (so the isolated test fallback survives
+  sign-in), a real provider phone replaces it, and account deletion clears it. The SPA
+  sends no phone/verification boolean to Insteadly, reauthenticates Firebase in memory,
+  syncs before linking, force-refreshes and syncs after the code is accepted, and shows
+  verified only after the server response. A mismatched Firebase account is signed out.
 - `FirebaseService.RequireVerifiedPhone` plus `requireVerifiedPhone` is the tested
   enforcement seam for later phone-protected routes. No call-request route is added.
+
+## Stage 6C — Firebase customer app and test-only phone marker
+
+The customer SPA is Firebase-only. `/app/` is the personal dashboard behind a shared shell
+(Overview, Find a practice, Call cards, Requests, Credits, Appointments, Notifications,
+Help and an account menu for Account, Privacy & data and Sign out). Auth/consent screens use
+the shared design-system auth layout and never render the shell. The old cookie-mode
+login/register and legacy order form/list/detail UI are removed from the SPA; the server
+cookie mode, order API and their tests remain for compatibility/tooling. `/dashboard` and
+`/orders` redirect to `/app/`; `/app/support` stays a direct staff-only route with no
+customer navigation link.
+
+- Legal gating is unchanged: the exchange requires current reviewed versions and the 6B
+  fail-closed legal source still blocks sign-in when unavailable. Accepted versions remain
+  server-owned and are shown in `/app/privacy`.
+- Password sign-up sends Firebase's verification email; unverified accounts are routed to
+  `/app/verify-email` and see a persistent shell banner. They may continue to the app; no
+  new server-side email-verified gate was added. Forgot-password uses
+  `sendPasswordResetEmail` with a same-origin sign-in continue URL and a generic success
+  message.
+- A 401 `unauthorized` from an authenticated API clears the stale AuthProvider user and lets
+  the route guard redirect to sign-in; `reauth_required` and `identity_token_invalid` are
+  not treated as ordinary session expiry.
+- `GET /api/v1/public/client-config` exposes `auth.test_phone_fallback` only when the flag
+  is enabled outside production. `POST /api/v1/account/test-phone-verification` requires an
+  account session and strict JSON `{"phone":"+E.164"}`; it answers `404` unless the flag is
+  enabled in Firebase mode. It records the phone and a separate `test_phone_verified_at`
+  marker. The provider-owned `phone_verified_at` is never set; the client receives
+  `phone_test_verified`. A Firebase sync with no provider phone preserves the marker; a real
+  provider phone replaces it; deletion clears it. Turning the flag off makes the marker inert.
+- `RequireVerifiedPhone` accepts real provider verification, or the marker only while the
+  flag is enabled for a non-production environment. The background call runner still checks
+  the real `PhoneVerified` state, so a test-verified account can complete test-mode setup
+  but never authorizes a real call.
+- Migration `0012_test_phone_verification.sql` adds the single nullable marker column. The
+  endpoint, flag, UI block, client field and column are intended to be removed together in
+  a follow-up once Firebase billing enables real phone verification.
+- The live host was not changed by the Stage 6C implementation pass. Live auth, Apple's
+  incomplete provider configuration and Firebase billing for phone verification remain
+  owner/deployment actions; this pass records the blockers rather than claiming live
+  verification.
 
 ## Deletion boundary
 
@@ -141,11 +185,13 @@ applies versions independently, and a tagged test applies a later synthetic vers
 
 ## SPA, i18n and analytics
 
-Routes: `/app/` (dashboard), `/app/sign-in`, `/app/sign-up`, `/app/consent`, `/app/account`,
-legacy `/dashboard` and `/orders`, and a slim unknown `/app/*` not-found. Return paths are
+Stage 6C routes: `/app/` (personal dashboard), `/app/sign-in`, `/app/sign-up`,
+`/app/forgot-password`, `/app/verify-email`, `/app/consent`, `/app/account`, `/app/privacy`,
+the customer sections under the shell, `/app/support` as a direct staff-only route, a slim
+unknown `/app/*` not-found, and `/dashboard`/`/orders` redirects to `/app/`. Return paths are
 allowlisted to same-origin app/legacy paths. The router uses history push/pop and moves
-focus to the route heading. `off` shows a disabled state; cookie mode keeps the legacy
-login/register components; only firebase sessions show the account link.
+focus to the route heading. `off` and legacy `cookie` modes are explicit fail-closed
+screens; only Firebase sessions render the customer app.
 
 The client initializes the modular Firebase Web SDK lazily from client-config with
 **in-memory persistence**; the HttpOnly app cookie is the durable session. ID/refresh tokens

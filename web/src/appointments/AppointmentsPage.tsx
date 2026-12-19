@@ -2,14 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { Appointment } from '../types'
 
 export function AppointmentsPage() {
   const { t, formatDateTime } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const [appointments, setAppointments] = useState<Appointment[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -27,36 +30,23 @@ export function AppointmentsPage() {
   }, [])
 
   useEffect(() => {
-    if (user?.phone_verified) void load()
+    if (phoneReady) void load()
     else setLoading(false)
-  }, [load, user?.phone_verified])
+  }, [load, phoneReady])
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('appointments_title')}</h1>
-          <p className="muted">{t('appointments_body')}</p>
-        </div>
-        <div className="account">
-          <button type="button" className="link" onClick={() => navigate('/app/notifications')}>
-            {t('nav_notifications')}
-          </button>
-          <button type="button" className="link" onClick={() => navigate('/app/')}>
-            {t('back_to_app')}
-          </button>
-        </div>
-      </header>
-      {!user?.phone_verified ? (
-        <main className="page-body">
+    <div className="app-page">
+      <PageHeader title={t('appointments_title')} description={t('appointments_body')} />
+      {!phoneReady ? (
+        <section className="page-body">
           <h2>{t('phone_gate_title')}</h2>
           <p>{t('phone_gate_body')}</p>
           <button type="button" onClick={() => navigate('/app/account')}>
             {t('phone_gate_link')}
           </button>
-        </main>
+        </section>
       ) : (
-        <main className="page-body">
+        <div className="page-body">
           {loading && <p>{t('loading')}</p>}
           {error && (
             <div>
@@ -98,7 +88,7 @@ export function AppointmentsPage() {
               ))}
             </ul>
           )}
-        </main>
+        </div>
       )}
     </div>
   )

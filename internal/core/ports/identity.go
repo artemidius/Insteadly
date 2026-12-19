@@ -26,6 +26,9 @@ type IdentityStore interface {
 	UpsertFirebaseUser(ctx context.Context, in domain.FirebaseUserInput) (domain.User, bool, error)
 	// UpdateFirebaseIdentity updates an existing user only; it never creates one.
 	UpdateFirebaseIdentity(ctx context.Context, userID domain.UserID, in domain.FirebaseUserInput) (domain.User, error)
+	// SetTestPhoneVerified records the phone and the separate test-only marker. It never
+	// sets the provider-owned PhoneVerifiedAt state.
+	SetTestPhoneVerified(ctx context.Context, userID domain.UserID, phone string, at time.Time) (domain.User, error)
 	// RecordLegalAcceptance is append-only and idempotent for user/doc/version.
 	RecordLegalAcceptance(ctx context.Context, userID domain.UserID, doc domain.LegalDocumentVersion, locale string, at time.Time) error
 	ListLegalAcceptances(ctx context.Context, userID domain.UserID) ([]domain.LegalAcceptance, error)

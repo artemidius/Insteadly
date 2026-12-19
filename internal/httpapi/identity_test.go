@@ -62,6 +62,7 @@ func firebaseAppForTest(t *testing.T, cfg config.Config) (*app.App, *idfake.Fake
 	provider := idfake.New()
 	legal := legalfake.New()
 	service := coreauth.NewFirebaseService(store, store, provider, legal, cfg.Auth.SessionTTL)
+	service.ConfigureTestPhoneFallback(cfg.Auth.TestPhoneFallback, cfg.Environment)
 	a := &app.App{
 		Config:     cfg,
 		Storage:    store,
@@ -503,6 +504,68 @@ func TestClientConfigShapeAndNilSite(t *testing.T) {
 	}
 	if nilSite.Auth.Available || nilSite.Legal.Ready || nilSite.Auth.Firebase != nil {
 		t.Errorf("nil site config should be unavailable: %+v", nilSite)
+	}
+}
+
+func TestClientConfigExposesTestPhoneFallbackOnlyWhenEnabled(t *testing.T) {
+	ts, _, _, _, _ := newFirebaseServer(t, func(cfg *config.Config) {
+		cfg.Auth.TestPhoneFallback = true
+	})
+	raw := readBody(t, doWithCookie(t, ts, http.MethodGet, "/api/v1/public/client-config", "", nil))
+	if !strings.Contains(raw, `"test_phone_fallback":true`) {
+		t.Fatalf("enabled fallback not exposed: %s", raw)
+	}
+	disabled, _, _, _, _ := newFirebaseServer(t, nil)
+	raw = readBody(t, doWithCookie(t, disabled, http.MethodGet, "/api/v1/public/client-config", "", nil))
+	if strings.Contains(raw, "test_phone_fallback") {
+		t.Fatalf("disabled fallback exposed: %s", raw)
+	}
+	production, _, _, _, _ := newFirebaseServer(t, func(cfg *config.Config) {
+		cfg.Auth.TestPhoneFallback = true
+		cfg.Environment = "production"
+	})
+	raw = readBody(t, doWithCookie(t, production, http.MethodGet, "/api/v1/public/client-config", "", nil))
+	if strings.Contains(raw, "test_phone_fallback") {
+		t.Fatalf("production fallback exposed: %s", raw)
+	}
+}
+
+func TestTestPhoneVerificationEndpoint(t *testing.T) {
+	disabled, _, provider, _, _ := newFirebaseServer(t, nil)
+	cookie, _ := signedInFirebase(t, disabled, provider, "uid-test-phone-off", "test-phone-off@example.test")
+	resp := doWithCookie(t, disabled, http.MethodPost, "/api/v1/account/test-phone-verification",
+		`{"phone":"+99900000002"}`, cookie)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("disabled endpoint status = %d, want 404", resp.StatusCode)
+	}
+
+	ts, _, provider, _, store := newFirebaseServer(t, func(cfg *config.Config) {
+		cfg.Auth.TestPhoneFallback = true
+	})
+	cookie, _ = signedInFirebase(t, ts, provider, "uid-test-phone", "test-phone@example.test")
+	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/account/test-phone-verification", `{"bogus":1}`, cookie)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("strict JSON status = %d, want 400", resp.StatusCode)
+	}
+	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/account/test-phone-verification", `{"phone":"123"}`, cookie)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid phone status = %d, want 400", resp.StatusCode)
+	}
+	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/account/test-phone-verification",
+		`{"phone":"+99900000002"}`, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("enabled endpoint status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var envelope userEnvelope
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatal(err)
+	}
+	if !envelope.User.PhoneTestVerified || envelope.User.PhoneVerified || envelope.User.PhoneNumber != "+99900000002" {
+		t.Errorf("test phone user = %+v", envelope.User)
+	}
+	stored, err := store.GetUserByFirebaseUID(context.Background(), "uid-test-phone")
+	if err != nil || !stored.PhoneTestVerified || stored.PhoneVerified || stored.PhoneVerifiedAt != nil {
+		t.Fatalf("stored test phone = %+v, %v", stored, err)
 	}
 }
 

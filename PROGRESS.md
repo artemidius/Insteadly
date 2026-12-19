@@ -41,15 +41,28 @@
   requires legal review plus Firebase Admin/auth configuration. The live public site and
   SPA are no longer placeholders. See
   [docs/runbooks/demo-deployment.md](docs/runbooks/demo-deployment.md).
-- **Phase 6 Stage 6B (design system + redesigned public site):** implemented on
-  `phase6/design-public` for PR review (owner visual approval pending). Adds the shared
+- **Phase 6 Stage 6B (design system + redesigned public site):** merged as
+  [PR #40](https://github.com/artemidius/Insteadly/pull/40) (`b4e2bfe`). Adds the shared
   `design-system.css` (SSR + SPA tokens), redesigned public header/footer/hero/cards/steps/
   FAQ/CTA, reviewed Help/About (indexable), and reviewed/versioned/effective-dated
   **provisional** legal pages with placeholder operator `Dohn Doe, Foobar GmbH`
   (`insteadly@job-adapter.com`). Provisional legal pages stay noindex; optional analytics
   stays off until they are non-provisional. No auth, Stripe, mock call data or new locale.
   `make verify` PASS; 124 Vitest tests PASS; 98 Playwright tests PASS. No deploy/live smoke
-  was run in this PR.
+  was run in that PR.
+- **Phase 6 Stage 6C (Firebase auth, app shell and personal dashboard):** implemented on
+  `phase6/auth-app` for PR review; live deployment is an owner action. Adds the Firebase-only
+  customer shell and data-driven `/app/` dashboard, Account/Privacy split, forgot-password
+  and verify-email flows, shared `ds-*` auth layout, and the retired legacy order/cookie SPA
+  UI (`/dashboard` and `/orders` redirect to `/app/`; `/app/support` stays direct-only with no
+  customer navigation link). Adds the isolated, default-off, production-refused
+  `INSTEADLY_AUTH_TEST_PHONE_FALLBACK` marker (migration `0012_test_phone_verification.sql`)
+  for the Firebase billing blocker; it never sets provider verification or authorizes a real
+  call. `make verify` PASS; Postgres-gated Go tests PASS; 137 Vitest tests PASS; 110
+  Playwright tests PASS; embedded `make build` PASS. No host deployment, production flip,
+  live provider verification, Stripe/mock-data/Resend/final-legal work is claimed. Live
+  email/Google, Apple configuration and phone billing remain owner/deployment checks
+  recorded in `docs/evidence/phase6c/`.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);

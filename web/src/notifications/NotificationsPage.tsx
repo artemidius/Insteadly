@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage } from '../api'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { NotificationItem, NotificationPreferences, NotificationPreferenceUpdate } from '../types'
 
 function kindLabel(t: (key: string) => string, kind: NotificationItem['kind']): string {
@@ -112,22 +113,9 @@ export function NotificationsPage() {
   const locales = prefs?.reviewed_locales?.length ? prefs.reviewed_locales : prefs ? [prefs.locale] : []
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('notifications_title')}</h1>
-          <p className="muted">{t('notifications_body')}</p>
-        </div>
-        <div className="account">
-          <button type="button" className="link" onClick={() => navigate('/app/appointments')}>
-            {t('nav_appointments')}
-          </button>
-          <button type="button" className="link" onClick={() => navigate('/app/')}>
-            {t('back_to_app')}
-          </button>
-        </div>
-      </header>
-      <main className="page-body">
+    <div className="app-page">
+      <PageHeader title={t('notifications_title')} description={t('notifications_body')} />
+      <div className="page-body">
         {loading && <p>{t('loading')}</p>}
         {error && (
           <div>
@@ -243,7 +231,7 @@ export function NotificationsPage() {
             )}
           </section>
         )}
-      </main>
+      </div>
     </div>
   )
 }

@@ -219,11 +219,12 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Dialogue:    config.Dialogue{Provider: "stub"},
 		Storage:     config.Storage{Provider: "local", Local: config.Local{Dir: t.TempDir()}},
 		Auth: config.Auth{
-			Mode:       "firebase",
-			SessionTTL: time.Hour,
-			CookieName: "insteadly_session",
-			BcryptCost: 4,
-			Methods:    []string{"password", "phone"},
+			Mode:              "firebase",
+			SessionTTL:        time.Hour,
+			CookieName:        "insteadly_session",
+			BcryptCost:        4,
+			Methods:           []string{"password", "phone"},
+			TestPhoneFallback: os.Getenv("INSTEADLY_E2E_TEST_PHONE_FALLBACK") == "1",
 		},
 		Firebase: config.Firebase{
 			ProjectID:  "demo-insteadly",
@@ -254,6 +255,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	provider := idfake.New()
 	provider.SetTokenResolver(e2eVerifyToken)
 	identity := coreauth.NewFirebaseService(store, store, provider, legal, cfg.Auth.SessionTTL)
+	identity.ConfigureTestPhoneFallback(cfg.Auth.TestPhoneFallback, cfg.Environment)
 	// Test-only 3A composition: synthetic directory fixture, enabled fixture market and
 	// deterministic assistant. No environment switch can select any of these.
 	syntheticDirectory, err := directoryfixture.New()
@@ -1060,7 +1062,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		claims := e2eClaims{
 			UID:           uid,
 			Email:         email,
-			EmailVerified: true,
+			EmailVerified: query.Get("unverified") != "1",
 			SignProvider:  "password",
 			Nonce:         fmt.Sprintf("%d", time.Now().UnixNano()),
 			AuthTime:      now.Unix(),

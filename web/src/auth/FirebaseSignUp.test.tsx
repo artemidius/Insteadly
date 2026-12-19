@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   sendPhoneLinkCode: vi.fn(),
   confirmPhoneLinkCode: vi.fn(),
   firebaseErrorMessage: vi.fn(() => 'Safe auth error'),
+  sendEmailVerificationFor: vi.fn(),
   trackConsentEvent: vi.fn(),
 }))
 
@@ -37,6 +38,7 @@ vi.mock('./firebase', () => ({
   sendPhoneLinkCode: mocks.sendPhoneLinkCode,
   confirmPhoneLinkCode: mocks.confirmPhoneLinkCode,
   firebaseErrorMessage: mocks.firebaseErrorMessage,
+  sendEmailVerificationFor: mocks.sendEmailVerificationFor,
 }))
 vi.mock('../analytics', () => ({
   trackConsentEvent: mocks.trackConsentEvent,
@@ -111,6 +113,7 @@ beforeEach(() => {
   mocks.freshFirebaseIDToken.mockResolvedValue('signup-id-token')
   mocks.signOutFirebase.mockResolvedValue(undefined)
   mocks.deleteCurrentFirebaseUser.mockResolvedValue(undefined)
+  mocks.sendEmailVerificationFor.mockResolvedValue(undefined)
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -165,6 +168,34 @@ describe('FirebaseSignUp', () => {
     expect(JSON.stringify({ ...window.localStorage })).not.toContain('signup-id-token')
     expect(window.sessionStorage.length).toBe(0)
     expect(window.location.href).not.toContain('signup-id-token')
+  })
+
+  it('sends the Firebase verification email and routes an unverified password account to /app/verify-email', async () => {
+    const unverified = { ...testUser, email_verified: false }
+    renderSignUp(firebaseConfig, () => json({ user: unverified, created: true }))
+    await screen.findByRole('heading', { name: 'Create an account' })
+    checkRequired()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/app/verify-email'))
+    expect(mocks.sendEmailVerificationFor).toHaveBeenCalledWith(
+      { uid: 'new-firebase-uid' },
+      `${window.location.origin}/app/verify-email`,
+    )
+  })
+
+  it('keeps the created account when the verification email cannot be sent', async () => {
+    mocks.sendEmailVerificationFor.mockRejectedValueOnce({ code: 'auth/too-many-requests' })
+    const unverified = { ...testUser, email_verified: false }
+    renderSignUp(firebaseConfig, () => json({ user: unverified, created: true }))
+    await screen.findByRole('heading', { name: 'Create an account' })
+    checkRequired()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/app/verify-email'))
+    expect(mocks.deleteCurrentFirebaseUser).not.toHaveBeenCalled()
   })
 
   it('does not fire signup_completed when the exchange reports an existing account', async () => {

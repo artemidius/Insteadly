@@ -136,6 +136,9 @@ func (a *API) routes() *http.ServeMux {
 
 	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
 	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.rateLimited("account", a.identitySync))))
+	// Stage 6C isolated test-only phone fallback: hidden with a 404 unless the
+	// non-production flag is enabled in Firebase auth mode.
+	mux.HandleFunc("POST /api/v1/account/test-phone-verification", noStore(a.requireTestPhoneFallback(a.requireAccountSession(a.rateLimited("account", a.accountTestPhoneVerification)))))
 	mux.HandleFunc("GET /api/v1/account/consents", noStore(a.requireAccountSession(a.rateLimited("account", a.accountConsents))))
 	mux.HandleFunc("POST /api/v1/account/legal-acceptances", noStore(a.requireAccountSession(a.rateLimited("account", a.accountLegalAcceptances))))
 	mux.HandleFunc("POST /api/v1/account/deletion-requests", noStore(a.requireAccountSession(a.rateLimited("account", a.accountDeletionRequest))))

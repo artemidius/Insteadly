@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { CallRequest, CallRequestOutcome } from '../types'
 import { TranscriptPanel } from './TranscriptPanel'
 import {
@@ -38,7 +40,8 @@ function appointmentTime(locale: string, value: string, timeZone: string): strin
 export function RequestDetailPage() {
   const { t, locale, formatDateTime } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const [request, setRequest] = useState<CallRequest | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -60,12 +63,12 @@ export function RequestDetailPage() {
   }, [])
 
   useEffect(() => {
-    if (user?.phone_verified) void load()
+    if (phoneReady) void load()
     else setLoading(false)
-  }, [load, user?.phone_verified])
+  }, [load, phoneReady])
 
   useEffect(() => {
-    if (!request?.id || !user?.phone_verified || typeof EventSource === 'undefined') return
+    if (!request?.id || !phoneReady || typeof EventSource === 'undefined') return
     const source = new EventSource(api.callRequestEventsURL(request.id))
     const handleRequest = (event: Event) => {
       try {
@@ -83,7 +86,7 @@ export function RequestDetailPage() {
     source.addEventListener('open', handleOpen)
     source.addEventListener('error', handleError)
     return () => source.close()
-  }, [request?.id, user?.phone_verified])
+  }, [request?.id, phoneReady])
 
   async function submitCancel() {
     if (!request) return
@@ -109,15 +112,17 @@ export function RequestDetailPage() {
     }
   }
 
-  if (!user?.phone_verified) {
+  if (!phoneReady) {
     return (
-      <main className="page-body">
-        <h1 data-route-heading>{t('phone_gate_title')}</h1>
-        <p>{t('phone_gate_body')}</p>
-        <button type="button" onClick={() => navigate('/app/account')}>
-          {t('phone_gate_link')}
-        </button>
-      </main>
+      <div className="app-page">
+        <PageHeader title={t('phone_gate_title')} />
+        <section className="page-body">
+          <p>{t('phone_gate_body')}</p>
+          <button type="button" onClick={() => navigate('/app/account')}>
+            {t('phone_gate_link')}
+          </button>
+        </section>
+      </div>
     )
   }
 
@@ -158,17 +163,9 @@ export function RequestDetailPage() {
   }
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('request_title')}</h1>
-          <p className="muted">{t('requests_body')}</p>
-        </div>
-        <button type="button" className="link" onClick={() => navigate('/app/requests')}>
-          {t('request_back')}
-        </button>
-      </header>
-      <main className="page-body">
+    <div className="app-page">
+      <PageHeader title={t('request_title')} description={t('requests_body')} />
+      <div className="page-body">
         {loading && <p>{t('loading')}</p>}
         {error && (
           <div>
@@ -396,7 +393,7 @@ export function RequestDetailPage() {
             </section>
           </>
         )}
-      </main>
+      </div>
     </div>
   )
 }

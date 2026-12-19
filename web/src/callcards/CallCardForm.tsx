@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
 import type {
@@ -32,7 +33,8 @@ interface Suggestion {
 export function CallCardForm({ card, initialMode, initialPractice, initialMarket, onSaved }: Props) {
   const { t, locale } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [specialties, setSpecialties] = useState<DirectorySpecialty[]>([])
   const [directorySynthetic, setDirectorySynthetic] = useState(false)
@@ -650,7 +652,7 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
           </p>
         )}
         <div className="form-actions">
-          <button type="submit" disabled={saving || !user?.phone_verified}>
+          <button type="submit" disabled={saving || !phoneReady}>
             {saving ? t('card_saving') : t('card_save')}
           </button>
           <button type="button" className="link" onClick={() => navigate('/app/call-cards')}>
@@ -675,7 +677,7 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
             {assistantError}
           </p>
         )}
-        <button type="button" onClick={() => void collectAssistant()} disabled={assistantLoading || !user?.phone_verified}>
+        <button type="button" onClick={() => void collectAssistant()} disabled={assistantLoading || !phoneReady}>
           {assistantLoading ? t('assistant_loading') : t('assistant_button')}
         </button>
         {assistantResult && (
