@@ -65,3 +65,31 @@ Stripe test mode and Firebase emulators/fakes for normal verification.
 
 The stage list is a budgeted roadmap; a stage may be split into separately reviewed PRs if its
 plan shows it cannot be reviewed safely as one increment.
+
+## Phase 6 — launch completion (2026-12-19, run 3)
+
+Kickoff: continue the accepted `docs/plans/mvp-phase6.md` under its §0 pass definition
+(mock data, placeholder legal identity `Dohn Doe, Foobar GmbH`, Stripe test mode, Resend
+sender `insteadly@job-adapter.com`, real Firebase auth). The release commit is already
+merged to main as `06a0949` (PR #38). Base: `main` (`06a0949`). Merge authority: granted for
+this run (squash, delete branch). The primary checkout is stale and is not used; the run
+works from a clean worktree. Boundaries per `mvp-phase6.md` §8: no subscriptions/trials/
+coupons, no WhatsApp/Telegram, no native apps, no extra markets/locales, no real clinic
+calls, no real charges, no internal commercial analysis, and no final-production claims for
+placeholder legal/real directory/live telephony/live payments.
+
+This run's customer-facing completion stages (all acceptable under §0, deployed to
+https://insteadly.org as each stage merges):
+
+| # | Stage | Branch | Plan | Status |
+|---|---|---|---|---|
+| 1 | 6B — shared design system, redesigned public site, provisional legal pages, pricing page entry | `phase6/design-public` | `docs/plans/6b-design-public.md` | planned |
+| 2 | 6C — real Firebase auth (email/Google/Apple), consent, phone-verification attempt + blocker report, app shell and new personal dashboard replacing the legacy order landing | `phase6/auth-app` | `docs/plans/6c-auth-app.md` | planned |
+| 3 | 6D — Stripe test-mode pricing/checkout, credit grants/expiry, balance, receipts and purchase history | `phase6/payments-test` | `docs/plans/6d-payments-test.md` | planned |
+| 4 | 6E — clearly separated mock-backed directory/search, call cards + assistant, requests, live transcript, outcomes and appointments | `phase6/mock-flows` | `docs/plans/6e-mock-flows.md` | planned |
+| 5 | 6F — Resend email integration (`insteadly@job-adapter.com`), live deployment, browser/E2E verification, screenshots, docs and final acceptance record | `phase6/email-launch` | `docs/plans/6f-email-launch.md` | planned |
+
+The visual baseline recovered from the host backup is recorded under
+`docs/design/placeholder-baseline/`. Real legal identity/documents, real directory,
+live telephony/transcripts and live payments remain the next pass and must not be claimed
+as final production.
