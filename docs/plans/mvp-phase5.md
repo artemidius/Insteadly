@@ -1,6 +1,6 @@
 # MVP Phase 4 (Stage 5) — pilot readiness: notifications, support, retention, operations and SEO/LLM launch
 
-**Status:** approved for implementation · 2026-12-19
+**Status:** code complete — 5A/5B/5C merged; live gates, policy/sign-offs and pilot launch remain open · 2026-12-19
 **Planning branch:** `feat/mvp-phase5`, based on merged Stage 4B `e53d6bd` and the Stage 4
 close docs commit `ce65780`. This planning task commits only this document and does not
 implement feature code.
