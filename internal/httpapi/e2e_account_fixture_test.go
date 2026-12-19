@@ -3,10 +3,13 @@ package httpapi_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -17,17 +20,20 @@ import (
 	idfake "github.com/artemidius/insteadly/internal/adapters/identity/fake"
 	intakefake "github.com/artemidius/insteadly/internal/adapters/intake/fake"
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
+	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/app"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/config"
+	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/directory"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/intake"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/httpapi"
 	"github.com/artemidius/insteadly/internal/publicsite"
+	"github.com/stripe/stripe-go/v87/webhook"
 )
 
 const e2ePhone = "+99900000000"
@@ -115,7 +121,11 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			AppID:      "1:123456:web:e2e",
 		},
 		PublicSite: config.PublicSite{Origin: "http://127.0.0.1:" + port, AnalyticsProvider: "off"},
-		Log:        config.Log{Level: "error", Format: "text"},
+		// Test-only test-mode pack composition. The keys are synthetic fixture values and
+		// point at the in-process fake Stripe server below; no real Stripe call is made.
+		Payments:  config.Payments{Provider: "stub", Stripe: config.Stripe{SecretKey: "sk_test_e2e_fixture"}},
+		CallPacks: config.CallPacks{Mode: "test", StripeCreditsWebhookSecret: "whsec_e2e_fixture"},
+		Log:       config.Log{Level: "error", Format: "text"},
 	}
 	store, err := local.New(cfg.Storage.Local.Dir)
 	if err != nil {
@@ -154,18 +164,59 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		RateLimitPerHour: 1000,
 		Timeout:          2 * time.Second,
 	}
+	// The fake Stripe API server returns a loopback test-checkout page URL so the browser
+	// journey stays loopback-only. No real Stripe network call is made.
+	base := "http://127.0.0.1:" + port
+	fakeStripe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/checkout/sessions":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, `{"error":{"message":"bad form"}}`, http.StatusBadRequest)
+				return
+			}
+			purchaseID := r.PostForm.Get("metadata[purchase_id]")
+			sessionID := "cs_test_" + purchaseID
+			checkoutURL := base + "/__e2e/fake-stripe/checkout?purchase=" + url.QueryEscape(purchaseID) + "&session=" + url.QueryEscape(sessionID)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": sessionID, "object": "checkout.session", "url": checkoutURL,
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/checkout/sessions/"):
+			sessionID := strings.TrimPrefix(r.URL.Path, "/v1/checkout/sessions/")
+			purchaseID := strings.TrimPrefix(sessionID, "cs_test_")
+			checkoutURL := base + "/__e2e/fake-stripe/checkout?purchase=" + url.QueryEscape(purchaseID) + "&session=" + url.QueryEscape(sessionID)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": sessionID, "object": "checkout.session", "url": checkoutURL,
+			})
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	packAdapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+		SecretKey: "sk_test_e2e_fixture", WebhookSecret: "whsec_e2e_fixture",
+		PublicURL: base, BaseURL: fakeStripe.URL,
+	})
+	if err != nil {
+		t.Fatalf("pack adapter: %v", err)
+	}
+	creditsService := &corecredits.Service{
+		Store: store, Catalogue: testCatalogue, Payments: packAdapter, Reconciler: packAdapter,
+		Requests: store, TestMode: true,
+	}
 	application := &app.App{
-		Config:      cfg,
-		Storage:     store,
-		Identity:    identity,
-		Legal:       legal,
-		PublicSite:  site,
-		Catalogue:   testCatalogue,
-		Directory:   directoryService,
-		CallCards:   callCardService,
-		Assistant:   assistantService,
-		CallConsent: legal,
-		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config:       cfg,
+		Storage:      store,
+		Identity:     identity,
+		Legal:        legal,
+		PublicSite:   site,
+		Catalogue:    testCatalogue,
+		Directory:    directoryService,
+		CallCards:    callCardService,
+		Assistant:    assistantService,
+		CallConsent:  legal,
+		Credits:      creditsService,
+		PackPayments: packAdapter,
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	apiServer := httpapi.New(cfg, application, "e2e")
 
@@ -190,6 +241,114 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			assistantService.Assistant = intakefake.New()
 		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/__e2e/fake-stripe/checkout", func(w http.ResponseWriter, r *http.Request) {
+		purchaseID := r.URL.Query().Get("purchase")
+		sessionID := r.URL.Query().Get("session")
+		if purchaseID == "" || sessionID == "" {
+			http.Error(w, "purchase and session are required", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fake Stripe test checkout</title></head><body>
+<h1>Fake Stripe test checkout</h1>
+<p>Test mode only. No real card data or live payment is used.</p>
+<p><a href="/__e2e/fake-stripe/complete?purchase=%s&session=%s">Pay (test)</a></p>
+<p><a href="/__e2e/fake-stripe/fail?purchase=%s&session=%s">Fail payment (test)</a></p>
+<p><a href="/app/credits?checkout=cancelled">Cancel</a></p>
+</body></html>`, url.QueryEscape(purchaseID), url.QueryEscape(sessionID), url.QueryEscape(purchaseID), url.QueryEscape(sessionID))
+	})
+	signAndPostPackEvent := func(payload string) error {
+		signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{
+			Payload: []byte(payload), Secret: cfg.CallPacks.StripeCreditsWebhookSecret,
+		})
+		req, err := http.NewRequest(http.MethodPost, base+"/webhooks/payments/stripe/credits", strings.NewReader(string(signed.Payload)))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Stripe-Signature", signed.Header)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("webhook status %d", resp.StatusCode)
+		}
+		return nil
+	}
+	mux.HandleFunc("/__e2e/fake-stripe/complete", func(w http.ResponseWriter, r *http.Request) {
+		purchaseID := r.URL.Query().Get("purchase")
+		sessionID := r.URL.Query().Get("session")
+		purchase, err := creditsService.Store.GetPurchaseByID(r.Context(), domain.PurchaseID(purchaseID))
+		if err != nil {
+			http.Error(w, "purchase not found", http.StatusNotFound)
+			return
+		}
+		payload := fmt.Sprintf(`{
+			"id": "evt_e2e_paid_%s", "object": "event", "type": "checkout.session.completed",
+			"created": %d,
+			"data": {"object": {
+				"id": %q, "object": "checkout.session", "payment_status": "paid",
+				"amount_subtotal": %d, "amount_total": %d, "total_details": {"amount_tax": 0},
+				"currency": "eur", "metadata": {"purchase_id": %q},
+				"payment_intent": {"id": %q, "latest_charge": {"receipt_url": "https://receipt.e2e.test/%s"}},
+				"invoice": {"id": "in_e2e_%s"}
+			}}
+		}`, purchase.ID, time.Now().Unix(), sessionID, purchase.PriceMinor, purchase.PriceMinor,
+			purchase.ID, "pi_e2e_"+string(purchase.ID), purchase.ID, purchase.ID)
+		if err := signAndPostPackEvent(payload); err != nil {
+			http.Error(w, "fake webhook failed", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, base+"/app/credits?checkout=success&purchase="+url.QueryEscape(string(purchase.ID)), http.StatusFound)
+	})
+	mux.HandleFunc("/__e2e/fake-stripe/fail", func(w http.ResponseWriter, r *http.Request) {
+		purchase, err := creditsService.Store.GetPurchaseByID(r.Context(), domain.PurchaseID(r.URL.Query().Get("purchase")))
+		if err != nil {
+			http.Error(w, "purchase not found", http.StatusNotFound)
+			return
+		}
+		payload := fmt.Sprintf(`{
+			"id": "evt_e2e_fail_%s", "object": "event", "type": "checkout.session.async_payment_failed",
+			"created": %d,
+			"data": {"object": {
+				"id": %q, "object": "checkout.session", "payment_status": "unpaid",
+				"amount_subtotal": %d, "amount_total": %d,
+				"currency": "eur", "metadata": {"purchase_id": %q}
+			}}
+		}`, purchase.ID, time.Now().Unix(), r.URL.Query().Get("session"), purchase.PriceMinor, purchase.PriceMinor, purchase.ID)
+		if err := signAndPostPackEvent(payload); err != nil {
+			http.Error(w, "fake webhook failed", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, base+"/app/credits?checkout=success&purchase="+url.QueryEscape(string(purchase.ID)), http.StatusFound)
+	})
+	mux.HandleFunc("/__e2e/credits", func(w http.ResponseWriter, r *http.Request) {
+		creditsService.TestMode = r.URL.Query().Get("mode") != "disabled"
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/__e2e/fake-stripe/refund", func(w http.ResponseWriter, r *http.Request) {
+		purchase, err := creditsService.Store.GetPurchaseByID(r.Context(), domain.PurchaseID(r.URL.Query().Get("purchase")))
+		if err != nil {
+			http.Error(w, "purchase not found", http.StatusNotFound)
+			return
+		}
+		payload := fmt.Sprintf(`{
+			"id": "evt_e2e_refund_%s", "object": "event", "type": "charge.refunded",
+			"created": %d,
+			"data": {"object": {
+				"id": "ch_e2e_%s", "object": "charge", "amount": %d, "amount_refunded": %d,
+				"paid": true, "currency": "eur", "metadata": {"purchase_id": %q},
+				"payment_intent": {"id": %q}
+			}}
+		}`, purchase.ID, time.Now().Unix(), purchase.ID, purchase.PriceMinor, purchase.PriceMinor,
+			purchase.ID, purchase.StripePaymentIntentID)
+		if err := signAndPostPackEvent(payload); err != nil {
+			http.Error(w, "fake webhook failed", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, base+"/app/credits?checkout=success&purchase="+url.QueryEscape(string(purchase.ID)), http.StatusFound)
 	})
 	mux.HandleFunc("/__e2e/seed-session", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()

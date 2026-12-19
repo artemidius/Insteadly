@@ -23,6 +23,7 @@
 <thead><tr><th scope="col">{{$.Msg "pack_credits"}}</th><th scope="col">{{$.Msg "pack_price"}}</th><th scope="col">{{$.Msg "pack_validity"}}</th></tr></thead>
 <tbody>{{range .Packs}}<tr><td>{{.Credits}}</td><td>{{.Price}}</td><td>{{.Validity}}</td></tr>{{end}}</tbody>
 </table></div>{{else}}<p>{{$.Msg "pricing_unavailable"}}</p>{{end}}
+{{else if eq .Type "credits_cta"}}<p class="credits-cta"><a href="/app/credits">{{$.Msg "credits_cta"}}</a></p>
 {{else if eq .Type "market_table"}}{{if .Markets}}<div class="table-wrap"><table>
 <caption>{{$.Msg "markets_title"}}</caption>
 <thead><tr><th scope="col">{{$.Msg "market_city"}}</th><th scope="col">{{$.Msg "market_country"}}</th><th scope="col">{{$.Msg "market_availability"}}</th></tr></thead>

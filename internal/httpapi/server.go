@@ -98,6 +98,15 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.listCallRequests)))
 	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.getCallRequest)))
 
+	// Stage 3B credit routes: owner account session; checkout also requires verified
+	// phone. Pack facts and prices come from the server catalogue; no Stripe IDs leak.
+	mux.HandleFunc("GET /api/v1/credits/packs", noStore(a.requireAccountSession(a.creditsPacks)))
+	mux.HandleFunc("POST /api/v1/credits/checkout", noStore(a.accountWithVerifiedPhone(a.creditsCheckout)))
+	mux.HandleFunc("GET /api/v1/credits/balance", noStore(a.requireAccountSession(a.creditsBalance)))
+	mux.HandleFunc("GET /api/v1/credits/ledger", noStore(a.requireAccountSession(a.creditsLedger)))
+	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.creditsPurchases)))
+	mux.HandleFunc("GET /api/v1/credits/purchases/{id}", noStore(a.requireAccountSession(a.creditsPurchase)))
+
 	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
 	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.identitySync)))
 	mux.HandleFunc("GET /api/v1/account/consents", noStore(a.requireAccountSession(a.accountConsents)))
@@ -131,6 +140,10 @@ func (a *API) routes() *http.ServeMux {
 	}
 	if a.paymentsProvider() == "stripe" {
 		mux.HandleFunc("POST /webhooks/payments/stripe", a.stripeWebhook)
+	}
+	// The separate pack webhook exists only in test pack mode with its own signature.
+	if a.app != nil && a.cfg.CallPacks.Mode == "test" && a.app.PackPayments != nil {
+		mux.HandleFunc("POST /webhooks/payments/stripe/credits", a.creditsWebhook)
 	}
 	// An unmounted webhook path is 404, not the SPA and not a confusing 405.
 	mux.HandleFunc("GET /webhooks/", notFound)

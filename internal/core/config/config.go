@@ -40,6 +40,7 @@ type Config struct {
 	PublicSite      PublicSite
 	IntakeAssistant IntakeAssistant
 	CallCards       CallCards
+	CallPacks       CallPacks
 	Log             Log
 }
 
@@ -256,6 +257,14 @@ type CallCards struct {
 	MaxCreditSpend int
 }
 
+// CallPacks configures the Stage 3B test-mode call-pack checkout. Mode "disabled" is the
+// default; "test" is allowed only in development with a test-scoped Stripe key, a
+// separate pack webhook secret, a public URL and server catalogue price bindings.
+type CallPacks struct {
+	Mode                       string // "disabled" | "test"; never "live"
+	StripeCreditsWebhookSecret string // secret; separate pack endpoint secret
+}
+
 // Log configures structured logging.
 type Log struct {
 	Level  string // debug|info|warn|error
@@ -276,6 +285,7 @@ var (
 	paymentProviders         = []string{"stub", "stripe"}
 	notifyProviders          = []string{"off", "log", "webhook"}
 	intakeAssistantProviders = []string{"off", "openai", "deepseek"}
+	callPackModes            = []string{"disabled", "test"}
 	notifyChannels           = []string{"email", "sms"}
 	logLevels                = []string{"debug", "info", "warn", "error"}
 	logFormats               = []string{"text", "json"}
@@ -385,6 +395,9 @@ func (c Config) Validate() error {
 	}
 	if c.CallCards.MaxCreditSpend < 1 {
 		return fmt.Errorf("config: call_cards.max_credit_spend: must be at least 1")
+	}
+	if err := c.validateCallPacks(); err != nil {
+		return err
 	}
 	return c.validateGiggy()
 }
@@ -600,6 +613,34 @@ func (c Config) validatePayments() error {
 	}
 	if c.HTTP.PublicURL == "" {
 		return fmt.Errorf("config: http.public_url is required when payments.provider is stripe (checkout redirect URLs)")
+	}
+	return nil
+}
+
+// validateCallPacks enforces the Stage 3B test-mode gate. There is no live value; a
+// test-mode key prefix is required and production remains disabled.
+func (c Config) validateCallPacks() error {
+	if err := checkEnum("call_packs.mode", c.CallPacks.Mode, callPackModes); err != nil {
+		return err
+	}
+	environment := c.Environment
+	if environment == "" {
+		environment = "development"
+	}
+	if c.CallPacks.Mode != "test" {
+		return nil
+	}
+	if environment == "production" {
+		return fmt.Errorf("config: call_packs.mode=test is refused in production")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_test_") {
+		return fmt.Errorf("config: call_packs.mode=test requires a test-mode stripe.secret_key with prefix sk_test_")
+	}
+	if strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret) == "" {
+		return fmt.Errorf("config: call_packs mode test requires stripe.credits_webhook_secret")
+	}
+	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
+		return fmt.Errorf("config: call_packs mode test requires http.public_url for checkout redirect URLs")
 	}
 	return nil
 }
@@ -924,5 +965,7 @@ func (c Config) Summary() map[string]any {
 		"intake_assistant.max_concurrent":       c.IntakeAssistant.MaxConcurrent,
 		"intake_assistant.timeout":              c.IntakeAssistant.Timeout.String(),
 		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
+		"call_packs.mode":                       c.CallPacks.Mode,
+		"stripe.credits_webhook_secret":         redacted(c.CallPacks.StripeCreditsWebhookSecret),
 	}
 }

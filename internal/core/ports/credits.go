@@ -1,0 +1,72 @@
+package ports
+
+import (
+	"context"
+	"time"
+
+	"github.com/artemidius/insteadly/internal/core/domain"
+)
+
+// CallPackPayments is the separate call-pack payment port. Stripe types stay in the
+// adapter; the legacy ports.Payments order checkout contract is untouched.
+type CallPackPayments interface {
+	CreatePackCheckout(ctx context.Context, in domain.PackCheckoutInput) (domain.PackCheckoutSession, error)
+	RetrievePackCheckout(ctx context.Context, purchase domain.Purchase) (domain.PackCheckoutSession, error)
+	// HandleWebhook verifies the pack endpoint signature and returns zero or one
+	// normalized event. Unknown/ignored event types return no event and no error.
+	HandleWebhook(ctx context.Context, payload []byte, signature string) (domain.PackPaymentEvent, bool, error)
+}
+
+// PackPaymentReconciler is the optional provider read seam for the operator
+// reconciliation report. It never mutates credits.
+type PackPaymentReconciler interface {
+	InspectPackPayment(ctx context.Context, purchase domain.Purchase) (domain.PackPaymentInspection, error)
+}
+
+// CreditStore persists purchases, credit lots, the append-only ledger, reservations and
+// processed Stripe events. WithUserLock serializes all credit writes for one user and
+// hands the callback a transaction-scoped view so the core service can enforce the exact
+// ledger/expiry rules atomically.
+type CreditStore interface {
+	GetPurchase(ctx context.Context, userID domain.UserID, id domain.PurchaseID) (domain.Purchase, error)
+	GetPurchaseByID(ctx context.Context, id domain.PurchaseID) (domain.Purchase, error)
+	GetPurchaseByIdempotencyKey(ctx context.Context, userID domain.UserID, key string) (domain.Purchase, error)
+	GetPurchaseBySessionID(ctx context.Context, sessionID string) (domain.Purchase, error)
+	GetPurchaseByPaymentIntentID(ctx context.Context, paymentIntentID string) (domain.Purchase, error)
+	ListPurchases(ctx context.Context, userID domain.UserID) ([]domain.Purchase, error)
+	ListAllPurchases(ctx context.Context) ([]domain.Purchase, error)
+	GetReservation(ctx context.Context, userID domain.UserID, id domain.CreditReservationID) (domain.CreditReservation, error)
+	GetStripeEvent(ctx context.Context, eventID string) (domain.ProcessedStripeEvent, bool, error)
+	ListUserIDsWithDueLots(ctx context.Context, now time.Time) ([]domain.UserID, error)
+
+	WithUserLock(ctx context.Context, userID domain.UserID, fn func(CreditTx) error) error
+}
+
+// CreditTx is the transaction-scoped credit store view used inside WithUserLock. All
+// methods operate for the locked user; another user's records are ErrNotFound.
+type CreditTx interface {
+	GetPurchase(id domain.PurchaseID) (domain.Purchase, error)
+	FindPurchaseByIdempotencyKey(userID domain.UserID, key string) (domain.Purchase, bool, error)
+	ListPurchases(userID domain.UserID) ([]domain.Purchase, error)
+	InsertPurchase(p domain.Purchase) error
+	UpdatePurchase(p domain.Purchase) error
+	FindPurchaseBySessionID(sessionID string) (domain.Purchase, bool, error)
+	FindPurchaseByPaymentIntentID(paymentIntentID string) (domain.Purchase, bool, error)
+
+	GetLot(id domain.CreditLotID) (domain.CreditLot, error)
+	FindLotByPurchaseID(purchaseID domain.PurchaseID) (domain.CreditLot, bool, error)
+	ListLots(userID domain.UserID) ([]domain.CreditLot, error)
+	InsertLot(lot domain.CreditLot) error
+
+	ListLedger(userID domain.UserID) ([]domain.CreditLedgerEntry, error)
+	FindLedgerByIdempotencyKey(key string) (domain.CreditLedgerEntry, bool, error)
+	InsertLedger(entry domain.CreditLedgerEntry) error
+
+	GetReservation(id domain.CreditReservationID) (domain.CreditReservation, error)
+	FindReservationByIdempotencyKey(userID domain.UserID, key string) (domain.CreditReservation, bool, error)
+	InsertReservation(r domain.CreditReservation) error
+	UpdateReservation(r domain.CreditReservation) error
+
+	FindStripeEvent(eventID string) (domain.ProcessedStripeEvent, bool, error)
+	InsertStripeEvent(event domain.ProcessedStripeEvent) error
+}

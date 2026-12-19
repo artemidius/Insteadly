@@ -59,7 +59,7 @@ Stripe test mode and Firebase emulators/fakes for normal verification.
 |---|---|---|---|---|
 | 1 | Phase 1A — public SSR/SSG site, i18n/RTL, legal/consent, SEO/LLM foundation, server-side pricing catalogue and public pricing page | `feat/mvp-phase1` | `docs/plans/mvp-phase1.md` | ✅ merged [PR #28](https://github.com/artemidius/Insteadly/pull/28) (`46c23a4`) |
 | 2 | Phase 1B — Firebase Auth (email/Google/Apple), server-side token exchange, phone verification, account/consent/deletion request | `feat/mvp-phase2` | `docs/plans/mvp-phase2.md` | ✅ merged [PR #29](https://github.com/artemidius/Insteadly/pull/29) (`36288b6`) |
-| 3 | Phase 2 — directory/search, call-card form and assistant, Stripe test-mode call packs, expiring credit ledger and balance (reviewable increments 3A directory/card, 3B payments/credits) | `feat/mvp-phase3a` (3A), `feat/mvp-phase3b` (3B) | `docs/plans/mvp-phase3.md` | ✅ 3A merged [PR #30](https://github.com/artemidius/Insteadly/pull/30) (`3661e64`); 🔵 3B implementing |
+| 3 | Phase 2 — directory/search, call-card form and assistant, Stripe test-mode call packs, expiring credit ledger and balance (reviewable increments 3A directory/card, 3B payments/credits) | `feat/mvp-phase3a` (3A), `feat/mvp-phase3b` (3B) | `docs/plans/mvp-phase3.md` | ✅ 3A merged [PR #30](https://github.com/artemidius/Insteadly/pull/30) (`3661e64`); 🔵 3B in review/open |
 | 4 | Phase 3 — request scheduling, calls, appointments, live translated transcript, credit reserve/consume/release | TBD | TBD | ⬜ planned |
 | 5 | Phase 4 — pilot readiness: notifications, support/audit, retention/export/delete, ops/runbooks, SEO/LLM launch | TBD | TBD | ⬜ planned |
 

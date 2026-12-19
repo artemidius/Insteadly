@@ -44,3 +44,13 @@ var (
 	ErrRateLimited              = errors.New("rate limited")
 	ErrInvalidInput             = errors.New("invalid input")
 )
+
+// Stage 3B credit/payment sentinels.
+var (
+	ErrPaymentsUnavailable = errors.New("payments unavailable")
+	ErrNotPurchasable      = errors.New("not purchasable")
+	ErrCreditsUnavailable  = errors.New("credits unavailable")
+	ErrInsufficientCredits = errors.New("insufficient credits")
+	ErrReservationState    = errors.New("reservation state conflict")
+	ErrLotNotActive        = errors.New("credit lot is not active")
+)

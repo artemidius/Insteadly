@@ -11,6 +11,7 @@ import { useAuth } from './auth/AuthProvider'
 import { CallCardDetailPage } from './callcards/CallCardDetailPage'
 import { CallCardListPage } from './callcards/CallCardListPage'
 import { CallCardNewPage } from './callcards/CallCardNewPage'
+import { CreditsPage } from './credits/CreditsPage'
 import { Dashboard } from './dashboard/Dashboard'
 import { SearchPage } from './directory/SearchPage'
 import { RequestDetailPage } from './requests/RequestDetailPage'
@@ -188,6 +189,13 @@ function Routes() {
     return (
       <FirebaseRequired>
         <RequestRoute />
+      </FirebaseRequired>
+    )
+  }
+  if (path === '/app/credits' || path === '/app/credits/') {
+    return (
+      <FirebaseRequired>
+        <CreditsPage />
       </FirebaseRequired>
     )
   }

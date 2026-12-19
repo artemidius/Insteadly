@@ -1,0 +1,209 @@
+package domain
+
+import "time"
+
+// PurchaseStatus is the money lifecycle of one call-pack purchase. Credit entitlement is
+// separate: only a validated paid event creates the purchase's single credit lot.
+type PurchaseStatus string
+
+const (
+	PurchaseCheckoutPending   PurchaseStatus = "checkout_pending"
+	PurchasePaid              PurchaseStatus = "paid"
+	PurchasePaymentFailed     PurchaseStatus = "payment_failed"
+	PurchaseExpired           PurchaseStatus = "expired"
+	PurchasePartiallyRefunded PurchaseStatus = "partially_refunded"
+	PurchaseRefunded          PurchaseStatus = "refunded"
+	PurchaseChargebackOpen    PurchaseStatus = "chargeback_open"
+	PurchaseChargebackWon     PurchaseStatus = "chargeback_won"
+	PurchaseChargebackLost    PurchaseStatus = "chargeback_lost"
+	PurchaseNeedsReview       PurchaseStatus = "needs_review"
+)
+
+// Purchase is the immutable offer/market snapshot plus Stripe references and money state.
+// Stripe identifiers and internal operator fields are never serialized to owner clients.
+type Purchase struct {
+	ID                      PurchaseID
+	UserID                  UserID
+	OfferID                 string
+	OfferVersion            string
+	MarketID                string
+	MarketTimezone          string
+	Credits                 int
+	ValidityMonths          int
+	PriceMinor              int64
+	Currency                string
+	TaxTreatment            TaxTreatment
+	StripePriceID           string
+	StripeCheckoutSessionID string
+	StripePaymentIntentID   string
+	StripeReceiptURL        string
+	StripeInvoiceID         string
+	StripeDisputeID         string
+	StripeDisputeStatus     string
+	Status                  PurchaseStatus
+	AmountSubtotalMinor     *int64
+	AmountTaxMinor          *int64
+	AmountTotalMinor        *int64
+	RefundedAmountMinor     int64
+	IdempotencyKey          string
+	PaidAt                  *time.Time
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+}
+
+// CreditLotSource distinguishes a purchased lot from an operator/pilot grant.
+type CreditLotSource string
+
+const (
+	CreditLotPurchase   CreditLotSource = "purchase"
+	CreditLotAdminGrant CreditLotSource = "admin_grant"
+)
+
+// CreditLot is one expiring grant of credits. Purchase lots have exactly one purchase;
+// admin grants have an explicit expiry, actor and reason.
+type CreditLot struct {
+	ID             CreditLotID
+	UserID         UserID
+	PurchaseID     *PurchaseID
+	Source         CreditLotSource
+	OfferID        string
+	OfferVersion   string
+	MarketID       string
+	MarketTimezone string
+	CreditsGranted int
+	ExpiresAt      time.Time // exclusive UTC
+	GrantedBy      string
+	GrantReason    string
+	CreatedAt      time.Time
+}
+
+// CreditLedgerKind identifies the append-only ledger effect.
+type CreditLedgerKind string
+
+const (
+	CreditGrant      CreditLedgerKind = "grant"
+	CreditReserve    CreditLedgerKind = "reserve"
+	CreditConsume    CreditLedgerKind = "consume"
+	CreditRelease    CreditLedgerKind = "release"
+	CreditExpire     CreditLedgerKind = "expire"
+	CreditRefund     CreditLedgerKind = "refund"
+	CreditAdjustment CreditLedgerKind = "adjustment"
+)
+
+// CreditLedgerEntry is one append-only ledger row. Actor, Reason and provider references
+// are internal audit fields and are not part of the owner ledger projection.
+type CreditLedgerEntry struct {
+	ID             CreditLedgerEntryID
+	UserID         UserID
+	LotID          CreditLotID
+	PurchaseID     *PurchaseID
+	ReservationID  *CreditReservationID
+	RequestID      *CallRequestID
+	CallID         *CallID
+	Kind           CreditLedgerKind
+	Credits        int // positive except adjustment, which is signed
+	Actor          string
+	Reason         string
+	IdempotencyKey string
+	CreatedAt      time.Time
+}
+
+// CreditReservation states. A reserved credit stays consumable by its reservation even
+// after the lot expires; a released credit never becomes available again after expiry.
+const (
+	ReservationReserved = "reserved"
+	ReservationConsumed = "consumed"
+	ReservationReleased = "released"
+)
+
+// CreditReservation reserves one credit of a lot for a confirmed call request.
+type CreditReservation struct {
+	ID             CreditReservationID
+	UserID         UserID
+	LotID          CreditLotID
+	RequestID      CallRequestID
+	CallID         *CallID
+	Credits        int
+	State          string
+	IdempotencyKey string
+	ReservedAt     time.Time
+	ConsumedAt     *time.Time
+	ReleasedAt     *time.Time
+	ReleaseReason  string
+}
+
+// CreditLotBalance is a derived per-lot view after expiry/refund enforcement. Granted is
+// the original grant; Available and Reserved are computed from the ledger and lot state.
+type CreditLotBalance struct {
+	Lot            CreditLot
+	CreditsGranted int
+	Available      int
+	Reserved       int
+	State          string // active | expired | refunded | voided
+}
+
+// CreditBalance is the derived owner balance.
+type CreditBalance struct {
+	Available int
+	Reserved  int
+	Lots      []CreditLotBalance
+}
+
+// ProcessedStripeEvent records the Stripe event id fence. It stores no payload or card
+// data; the purchase/lot unique constraints remain the grant fence.
+type ProcessedStripeEvent struct {
+	EventID     string
+	Type        string
+	PurchaseID  *PurchaseID
+	Outcome     string
+	ProcessedAt time.Time
+}
+
+// PackCheckoutInput is the provider-agnostic input to create a one-time pack Checkout
+// Session. The price id and all amounts come from the server catalogue.
+type PackCheckoutInput struct {
+	Purchase Purchase
+	PriceID  string
+}
+
+// PackCheckoutSession is the normalized provider response: a hosted URL and session id.
+type PackCheckoutSession struct {
+	URL       string
+	SessionID string
+}
+
+// PackPaymentEvent is the normalized, non-card pack webhook event. It never carries card
+// numbers, CVC, billing details or raw provider payloads.
+type PackPaymentEvent struct {
+	EventID             string
+	Type                string
+	PurchaseID          *PurchaseID
+	SessionID           string
+	PaymentIntentID     string
+	Paid                bool
+	PaymentStatus       string
+	AmountSubtotalMinor *int64
+	AmountTaxMinor      *int64
+	AmountTotalMinor    *int64
+	Currency            string
+	RefundedAmountMinor *int64
+	DisputeID           string
+	DisputeStatus       string
+	ReceiptURL          string
+	InvoiceID           string
+	OccurredAt          time.Time
+}
+
+// PackPaymentInspection is the normalized provider state used by the operator
+// reconciliation report. It contains no card or customer data.
+type PackPaymentInspection struct {
+	SessionID           string
+	PaymentIntentID     string
+	PaymentStatus       string
+	AmountTotalMinor    int64
+	Currency            string
+	RefundedAmountMinor int64
+	DisputeStatus       string
+	InvoiceID           string
+	ReceiptURL          string
+}

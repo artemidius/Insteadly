@@ -36,32 +36,32 @@ import (
 // buildStorage returns the order/blob storage, the scheduler store, the auth store, and a
 // closer for the durable handle. In postgres mode blobs stay on the local adapter (C5 does
 // not build a Postgres blob store), so Local.Dir remains required.
-func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, ports.DirectoryStore, ports.CallCardStore, io.Closer, error) {
+func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, ports.DirectoryStore, ports.CallCardStore, ports.CreditStore, io.Closer, error) {
 	switch c.Provider {
 	case "local":
 		store, err := local.New(c.Local.Dir)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
-		return store, store, store, store, store, store, nopCloser{}, nil
+		return store, store, store, store, store, store, store, nopCloser{}, nil
 	case "postgres":
 		blobs, err := local.New(c.Local.Dir)
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
 		openCtx, cancel := context.WithTimeout(ctx, storageOpenTimeout)
 		defer cancel()
 		store, err := postgres.New(openCtx, postgres.Config{DSN: c.Postgres.DSN, Logger: log})
 		if err != nil {
-			return nil, nil, nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
 		if err := store.Migrate(openCtx); err != nil {
 			_ = store.Close()
-			return nil, nil, nil, nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
-		return compositeStorage{orders: store, blobs: blobs}, store, store, store, store, store, store, nil
+		return compositeStorage{orders: store, blobs: blobs}, store, store, store, store, store, store, store, nil
 	default:
-		return nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
+		return nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
 	}
 }
 
@@ -296,4 +296,19 @@ func buildIntakeAssistant(c config.IntakeAssistant, openai config.OpenAI, deepse
 	default:
 		return nil, fmt.Errorf("unknown intake assistant provider %q", c.Provider)
 	}
+}
+
+// buildPackPayments builds the separate test-mode pack adapter. The config gate has
+// already rejected production/live keys; the adapter re-checks the test-key prefix.
+func buildPackPayments(cfg config.Config, log *slog.Logger) (*paymentsstripe.PackAdapter, error) {
+	adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+		SecretKey:     cfg.Payments.Stripe.SecretKey,
+		WebhookSecret: cfg.CallPacks.StripeCreditsWebhookSecret,
+		PublicURL:     cfg.HTTP.PublicURL,
+		Logger:        log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return adapter, nil
 }

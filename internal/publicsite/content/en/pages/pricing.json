@@ -24,6 +24,9 @@
       "type": "pack_table"
     },
     {
+      "type": "credits_cta"
+    },
+    {
       "type": "heading",
       "level": 2,
       "text": "Current product rule for using a credit"

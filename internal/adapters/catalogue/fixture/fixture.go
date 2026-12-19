@@ -30,6 +30,11 @@ func New() (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Test-only final tax treatment: the shipping seed stays pending_review and its
+	// market disabled, so production checkout remains unavailable.
+	for i := range snapshot.Packs {
+		snapshot.Packs[i].TaxTreatment = domain.TaxTreatmentInclusive
+	}
 	for i := range snapshot.Markets {
 		if snapshot.Markets[i].ID == "at-vienna" {
 			snapshot.Markets[i].Enabled = true

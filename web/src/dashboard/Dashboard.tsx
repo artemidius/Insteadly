@@ -75,6 +75,9 @@ export function Dashboard() {
               <button type="button" className="link" onClick={() => navigate('/app/requests')}>
                 Requests
               </button>
+              <button type="button" className="link" onClick={() => navigate('/app/credits')}>
+                Call credits
+              </button>
               <button type="button" className="link" onClick={() => navigate('/app/account')}>
                 Account
               </button>

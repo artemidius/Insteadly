@@ -40,8 +40,11 @@ func TestSeedFacts(t *testing.T) {
 			p.Currency != w.currency || p.ValidityMonths != w.validity {
 			t.Errorf("pack[%d] = %+v, want %+v", i, p, w)
 		}
-		if p.MarketID != nil || p.StripePriceID != nil || p.EffectiveUntil != nil {
-			t.Errorf("pack[%d] should be market-agnostic, no Stripe Price ID, open-ended: %+v", i, p)
+		if p.MarketID != nil || p.EffectiveUntil != nil {
+			t.Errorf("pack[%d] should be market-agnostic and open-ended: %+v", i, p)
+		}
+		if p.StripePriceID == nil || !strings.HasPrefix(*p.StripePriceID, "price_") {
+			t.Errorf("pack[%d] should carry a server-side test Price ID: %+v", i, p)
 		}
 		if p.TaxTreatment != "pending_review" {
 			t.Errorf("pack[%d] tax = %q", i, p.TaxTreatment)

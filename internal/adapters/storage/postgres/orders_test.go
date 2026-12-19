@@ -260,8 +260,8 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 	// 0001_orders, 0002_users, Stage 2's 0004_firebase_identity and Stage 3A's
 	// 0005_directory_call_cards (version 3 is reserved).
-	if migrations != 4 {
-		t.Errorf("schema_migrations = %d, want 4", migrations)
+	if migrations != 5 {
+		t.Errorf("schema_migrations = %d, want 5", migrations)
 	}
 }
 

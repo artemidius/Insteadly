@@ -539,8 +539,10 @@ unique payment-reference index. `orders.user_id` references `users(id)`; pre-C6 
 `NULL`. Stage 2 migration `0004_firebase_identity.sql` makes the legacy hash nullable and
 adds Firebase identity/status columns and checks, `legal_acceptances`,
 `identity_token_uses` and `account_deletion_requests`. Version 3 is reserved outside this
-branch; this branch's applied set is `{1,2,4}`. The migration runner applies versions
-independently, so a later reviewed version 3 applies after 4. The identity stores and tests
+branch. Stage 3A adds `0005_directory_call_cards.sql` and Stage 3B adds
+`0006_purchases_credits.sql`; the current applied set is `{1,2,4,5,6}` and version 3
+remains absent. The migration runner applies versions independently, so a later reviewed
+version 3 applies after 4. The identity stores and tests
 cover UID-only mapping, email conflict, one-time token races and deletion/session
 revocation.
 
@@ -668,3 +670,34 @@ Stage 3A extends the existing hexagon without changing the order spine:
 - The browser fixture server (`internal/httpapi/e2e_account_fixture_test.go`, test-only)
   composes the synthetic directory/catalogue, fixture legal scope, deterministic assistant
   and seeded sessions. Production composition does not import these modules.
+
+
+## Call-pack purchases and credits (MVP Stage 3B)
+
+Stage 3B adds a separate payment path without changing the legacy order path:
+
+- Core: `internal/core/credits` owns checkout validation/creation, payment-event
+  application, purchases, exactly-one expiring per-purchase lots, the append-only ledger,
+  reservations, expiry, refunds/chargebacks, admin grants/adjustments and derived balances.
+  It reuses `internal/core/validity.ExpiresAt` and imports no adapter/Stripe type.
+- Ports: `CallPackPayments` (separate from `ports.Payments`), optional
+  `PackPaymentReconciler` for the operator report, and `CreditStore`/`CreditTx` for
+  transactional access. `ports.Payments`, the legacy Stripe order adapter, the stub,
+  `Order.MarkPaid` and `/webhooks/payments/stripe` are untouched.
+- Adapter: `internal/adapters/payments/stripe` adds `PackAdapter` for test-mode one-time
+  Checkout, its own signed webhook normalization and reconciliation reads. It rejects live
+  keys and carries no card data; Stripe types never cross the port.
+- Storage: migration `0006_purchases_credits.sql` adds purchases, credit lots, the ledger,
+  reservations and processed Stripe events; local storage persists the equivalent state
+  under the existing data directory for development/e2e. Owner row locks serialize credit
+  writes per user in Postgres. The current applied set is `{1,2,4,5,6}`; version 3 stays
+  absent.
+- Composition: `internal/app` always wires the credit service for reads; pack checkout and
+  the pack webhook are wired only when `call_packs.mode=test` in development with the
+  test-key/webhook/public-URL/price-binding gates satisfied. Production remains disabled.
+- API/UI: `/api/v1/credits/{packs,checkout,balance,ledger,purchases}` and the authenticated
+  `/app/credits` screen; the public pricing page has a server-rendered CTA to `/app/credits`.
+  Operator actions use `cmd/insteadly-credits`, not HTTP admin routes.
+- Test-mode evidence: Products/Prices are bound in the server catalogue; the gated real
+  Stripe test purchase/refund run and all external tax/legal/consumer gates remain open.
+  See [credits.md](credits.md).
