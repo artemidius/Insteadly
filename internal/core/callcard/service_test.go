@@ -150,6 +150,15 @@ func TestDraftUpdateConfirmAndIdempotency(t *testing.T) {
 	if len(request.Consents) != 4 || request.Consents[0].DocumentID != domain.AuthorizationConsentDocumentID {
 		t.Errorf("consents = %+v", request.Consents)
 	}
+	for _, doc := range request.Consents {
+		if doc.DocumentID == domain.AuthorizationConsentDocumentID {
+			continue
+		}
+		if wantSnapshot[doc.DocumentID] == "" || doc.Version != wantSnapshot[doc.DocumentID] ||
+			doc.EffectiveDate != "2026-12-18" || doc.Locale != "en" || doc.AcceptedAt.IsZero() {
+			t.Errorf("request consent doc = %+v", doc)
+		}
+	}
 
 	again, againCard, err := h.svc.Confirm(ctx, user, created.ID, 2, true, true, accepted, time.Now().UTC())
 	if err != nil {
