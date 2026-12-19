@@ -348,8 +348,8 @@ ignored.
 | `INSTEADLY_CREDIT_EXPIRY_INTERVAL` | `0` | `0` = off; positive wires the existing periodic `ExpireDueAll` before notification derivation |
 | `INSTEADLY_SUPPORT_ENABLED` | `false` | Stage 5A audited support read path; requires Firebase auth mode; refused in production |
 | `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling enforced always (positive, at most 24h; CLI included); not a legal period |
-| `INSTEADLY_RETENTION_ENABLED` | `false` | Stage 5B retention/account-deletion workers; requires a reviewed policy file; refused in production |
-| `INSTEADLY_RETENTION_POLICY_FILE` | — | owner/counsel retention+export policy JSON path; required when retention is enabled; no policy/period is committed |
+| `INSTEADLY_RETENTION_ENABLED` | `false` | Stage 5B retention/account-deletion workers; requires a reviewed policy file; refused in production; keep off while using the provisional export-only artifact |
+| `INSTEADLY_RETENTION_POLICY_FILE` | — | retention+export policy JSON path; also wires owner export while workers stay off; required when retention is enabled; the only committed artifact is provisional/not-owner-reviewed `deploy/phase6c/retention-policy.provisional.json` |
 | `INSTEADLY_RETENTION_TICK` | `30s` | scheduled retention tick |
 | `INSTEADLY_RETENTION_BATCH` | `100` | bounded retention batch size (1..1000) |
 | `INSTEADLY_ACCOUNT_DELETION_TICK` | `30s` | account-deletion data worker tick |

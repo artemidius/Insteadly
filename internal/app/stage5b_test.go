@@ -11,6 +11,7 @@ import (
 	idfake "github.com/artemidius/insteadly/internal/adapters/identity/fake"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/core/config"
+	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -80,6 +81,37 @@ func TestStage5BDefaultsAreOffAndPolicyIsRequired(t *testing.T) {
 	cfg.Retention.Enabled = true
 	if _, err := New(cfg); err == nil {
 		t.Fatal("production retention was accepted")
+	}
+}
+
+func TestProvisionalRetentionPolicyWiresExportWithoutRetentionWorker(t *testing.T) {
+	path := filepath.Join("..", "..", "deploy", "phase6c", "retention-policy.provisional.json")
+	policy, err := dataprivacy.LoadPolicy(path)
+	if err != nil {
+		t.Fatalf("provisional policy is not schema-valid: %v", err)
+	}
+	if !strings.Contains(policy.Version, "provisional") || !strings.Contains(policy.Version, "not-owner-reviewed") {
+		t.Fatalf("provisional policy version is not marked: %q", policy.Version)
+	}
+	if policy.Export.IncludeSupportAuditSummaries || policy.Export.IncludeThirdPartySpeech {
+		t.Fatalf("export choices must be explicit and conservative: %+v", policy.Export)
+	}
+	cfg := testConfig(t)
+	cfg.Retention = config.Retention{
+		Enabled: false, PolicyFile: path, Tick: time.Hour, Batch: 10, AccountDeletionTick: time.Hour,
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with export-only policy: %v", err)
+	}
+	if a.DataPrivacy == nil {
+		t.Fatal("policy file did not wire DataPrivacy/export while the retention worker is off")
+	}
+	if a.Config.Retention.Enabled {
+		t.Fatal("retention worker must stay off for the provisional export-only policy")
+	}
+	if a.DataPrivacy.Policy.Version != policy.Version {
+		t.Fatalf("wired policy version = %q, want %q", a.DataPrivacy.Policy.Version, policy.Version)
 	}
 }
 

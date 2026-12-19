@@ -5,9 +5,10 @@
 Retention and account-deletion jobs are off unless **all** of these hold:
 
 1. `INSTEADLY_RETENTION_ENABLED=true` and `INSTEADLY_RETENTION_POLICY_FILE` names an
-   owner/counsel-reviewed JSON file. No period is committed; a missing period, missing
-   version, unknown key, unsupported ISO-8601 unit, `support_audit.retain=false`,
+   owner/counsel-reviewed JSON file. No reviewed period is committed; a missing period,
+   missing version, unknown key, unsupported ISO-8601 unit, `support_audit.retain=false`,
    `financial_records.purge=true` or missing explicit export-scope booleans fails startup.
+   The only committed policy artifact is provisional and not owner-reviewed (see below).
 2. The policy's `transcript_segments.mode` is `record_expiry`; transcript deletion uses
    the existing reviewed `retention_expires_at` clock, not a second period.
 3. Holds are honored. `*` is only a hold wildcard, never a period.
@@ -27,6 +28,21 @@ practice-spoken transcript segments.
 Config: `INSTEADLY_RETENTION_TICK`, `INSTEADLY_RETENTION_BATCH`,
 `INSTEADLY_ACCOUNT_DELETION_TICK`. Retention/deletion are refused in production while the
 deployment and legal gates remain open.
+
+## Provisional export-only policy (Stage 6C)
+
+`deploy/phase6c/retention-policy.provisional.json` is a schema-valid, clearly provisional
+artifact whose version is `phase6c-provisional-not-owner-reviewed-1`. Its periods are
+placeholders, both export scope choices are explicitly `false`, and
+`legal_acceptances.on_account_deletion` is conservatively `retain`; none of this is
+owner/counsel-reviewed retention or legal text.
+
+Setting `INSTEADLY_RETENTION_POLICY_FILE` to the deployed copy of that artifact while
+`INSTEADLY_RETENTION_ENABLED=false` loads the policy and wires `DataPrivacy`, so the
+owner-scoped `POST /api/v1/account/exports` route can return the export instead of
+`503 export_unavailable`. It does **not** start the retention or account-deletion data
+workers; keep them off until the owner/counsel policy review is complete. If the policy
+path is missing or invalid, startup still fails closed.
 
 ## Plan and apply
 
@@ -78,8 +94,12 @@ deletion. Held users/classes are never mutated; deletion remains pending/blocked
 
 Stage 2 stays the entry point (`POST /api/v1/account/deletion-requests`, fresh ID token
 + `confirm:true`, provider deletion first, tombstone, session revocation; irreversible).
-After `identity_deleted_at` exists, the data worker (or the operator CLI) claims the
-request, cancels/waits for active calls through existing owner-cancel semantics, deletes
+With `INSTEADLY_RETENTION_ENABLED=false` (the Stage 6C export-only configuration) the data
+worker does not run: Stage 2 still deletes the provider identity immediately, tombstones
+the email and revokes sessions, while the remaining data-deletion steps stay pending for a
+later reviewed retention pass. When the worker is enabled after review, after
+`identity_deleted_at` exists the data worker (or the operator CLI) claims the request,
+cancels/waits for active calls through existing owner-cancel semantics, deletes
 transcript/call-health/notifications/legal-acceptances per policy, cancels pending email,
 keeps financial records with `request_id` references detached (`ON DELETE SET NULL`),
 keeps the tombstoned user, support audit, email_suppressions and deletion proof. It
