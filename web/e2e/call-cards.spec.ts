@@ -61,7 +61,7 @@ test('synthetic search, card draft, assistant proposal, explicit confirm and req
   await expect(page).toHaveURL(/\/app\/requests\/[a-f0-9]{32}$/)
   await expect(page.getByRole('heading', { name: 'Call request' })).toBeVisible()
   await expect(page.getByText('Synthetic Practice One')).toBeVisible()
-  await expect(page.getByText('Synthetic test data — not a real practice').first()).toBeVisible()
+  await expect(page.getByText('Demo data — not real practices').first()).toBeVisible()
 
   const stored = await page.evaluate(() => `${JSON.stringify({ ...localStorage })}${JSON.stringify({ ...sessionStorage })}`)
   expect(stored).not.toContain('Synthetic appointment reason')

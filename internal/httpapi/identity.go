@@ -46,12 +46,19 @@ type clientAnalyticsConfig struct {
 	MeasurementID string `json:"measurement_id"`
 }
 
+// clientDemoConfig tells the 6C shell/dashboard to render the persistent Demo data notice.
+// Only the mode name is exposed; there is no demo data, auth bypass or toggle here.
+type clientDemoConfig struct {
+	Mode string `json:"mode"`
+}
+
 type clientConfigResponse struct {
 	Locales       []clientLocale        `json:"locales"`
 	DefaultLocale string                `json:"default_locale"`
 	Auth          clientAuthConfig      `json:"auth"`
 	Legal         clientLegalConfig     `json:"legal"`
 	Analytics     clientAnalyticsConfig `json:"analytics"`
+	Demo          clientDemoConfig      `json:"demo"`
 }
 
 type exchangeRequest struct {
@@ -110,6 +117,10 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 		},
 		Legal:     clientLegalConfig{Ready: false, Required: []domain.LegalDocumentVersion{}},
 		Analytics: clientAnalyticsConfig{Provider: "off", MeasurementID: ""},
+		Demo:      clientDemoConfig{Mode: "off"},
+	}
+	if cfg.Demo.Mode == "mock" && cfg.Environment != "production" {
+		config.Demo = clientDemoConfig{Mode: "mock"}
 	}
 	if site := a.app.PublicSite; site != nil {
 		for _, loc := range site.ReviewedLocales() {

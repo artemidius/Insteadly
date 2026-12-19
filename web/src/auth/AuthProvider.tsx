@@ -39,6 +39,7 @@ function fallbackConfig(): PublicClientConfig {
   return {
     locales: [],
     default_locale: 'en',
+    demo: { mode: 'off' },
     auth: { mode: 'off', available: false, methods: [] },
     legal: { ready: false, required: [] },
     analytics: { provider: 'off', measurement_id: '' },

@@ -127,6 +127,9 @@ type Content struct {
 	// RequiredLegal maps a locale to the ordered legal page IDs that must be
 	// accepted before account creation. Page content remains the single source.
 	RequiredLegal map[string][]string
+	// CallConsentRequired maps a locale to the ordered call/transcript consent page
+	// IDs. It is a separate manifest: account creation never requires these documents.
+	CallConsentRequired map[string][]string
 
 	localeByCode map[string]Locale
 }
@@ -243,11 +246,12 @@ func readJSON(fsys fs.FS, name string, dst any) error {
 // and future authoring tools can validate the same content the binary embeds.
 func Load(fsys fs.FS) (*Content, error) {
 	c := &Content{
-		Pages:         make(map[string]map[string]*Page),
-		Indexable:     make(map[string]bool),
-		Messages:      make(map[string]map[string]string),
-		RequiredLegal: make(map[string][]string),
-		localeByCode:  make(map[string]Locale),
+		Pages:               make(map[string]map[string]*Page),
+		Indexable:           make(map[string]bool),
+		Messages:            make(map[string]map[string]string),
+		RequiredLegal:       make(map[string][]string),
+		CallConsentRequired: make(map[string][]string),
+		localeByCode:        make(map[string]Locale),
 	}
 
 	var localesFile struct {
@@ -379,45 +383,53 @@ func Load(fsys fs.FS) (*Content, error) {
 	return c, nil
 }
 
-// loadRequiredLegal validates the consent-required manifest. Required documents may
-// remain drafts: the fail-closed state has to be representable without inventing a
-// reviewed version. Every listed ID must be a known legal page in that locale.
+// loadRequiredLegal validates the account-creation consent manifest and the separate
+// call/transcript consent manifest. Required documents may remain drafts: the
+// fail-closed state has to be representable without inventing a reviewed version. Every
+// listed ID must be a known legal page in that locale. The two scopes stay independent.
 func loadRequiredLegal(c *Content, fsys fs.FS) error {
+	if err := loadLegalScope(c, fsys, "content/consent-required.json", c.RequiredLegal); err != nil {
+		return err
+	}
+	return loadLegalScope(c, fsys, "content/call-consent-required.json", c.CallConsentRequired)
+}
+
+func loadLegalScope(c *Content, fsys fs.FS, path string, target map[string][]string) error {
 	var manifest struct {
 		Schema  int                 `json:"schema"`
 		Locales map[string][]string `json:"locales"`
 	}
-	if err := readJSON(fsys, "content/consent-required.json", &manifest); err != nil {
+	if err := readJSON(fsys, path, &manifest); err != nil {
 		return err
 	}
 	if manifest.Schema != 1 {
-		return fmt.Errorf("publicsite: consent-required: schema must be 1")
+		return fmt.Errorf("publicsite: %s: schema must be 1", path)
 	}
 	if len(manifest.Locales) == 0 {
-		return fmt.Errorf("publicsite: consent-required: at least one locale is required")
+		return fmt.Errorf("publicsite: %s: at least one locale is required", path)
 	}
 	for locale, ids := range manifest.Locales {
 		if _, ok := c.localeByCode[locale]; !ok {
-			return fmt.Errorf("publicsite: consent-required: unknown locale %q", locale)
+			return fmt.Errorf("publicsite: %s: unknown locale %q", path, locale)
 		}
 		if len(ids) == 0 {
-			return fmt.Errorf("publicsite: consent-required: %s has no required documents", locale)
+			return fmt.Errorf("publicsite: %s: %s has no required documents", path, locale)
 		}
 		seen := make(map[string]struct{}, len(ids))
 		for _, id := range ids {
 			if _, dup := seen[id]; dup {
-				return fmt.Errorf("publicsite: consent-required: %s: duplicate document %q", locale, id)
+				return fmt.Errorf("publicsite: %s: %s: duplicate document %q", path, locale, id)
 			}
 			seen[id] = struct{}{}
 			page := c.Pages[locale][id]
 			if page == nil {
-				return fmt.Errorf("publicsite: consent-required: %s: unknown legal page %q", locale, id)
+				return fmt.Errorf("publicsite: %s: %s: unknown legal page %q", path, locale, id)
 			}
 			if !page.Legal {
-				return fmt.Errorf("publicsite: consent-required: %s: %q is not a legal page", locale, id)
+				return fmt.Errorf("publicsite: %s: %s: %q is not a legal page", path, locale, id)
 			}
 		}
-		c.RequiredLegal[locale] = append([]string(nil), ids...)
+		target[locale] = append([]string(nil), ids...)
 	}
 	return nil
 }

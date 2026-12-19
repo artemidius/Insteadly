@@ -9,25 +9,50 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-var _ ports.LegalDocumentSource = (*Site)(nil)
+var (
+	_ ports.LegalDocumentSource = (*Site)(nil)
+	_ ports.CallConsentSource   = (*Site)(nil)
+)
 
 // RequiredLegalDocuments returns the reviewed, versioned, dated legal documents required
 // for account creation in a locale. Provisional documents are allowed so 6C can use the
 // reviewed placeholder set; optional analytics still refuses them. Missing, unreviewed,
 // unversioned or undated required documents fail the whole set, never a partial list.
 func (s *Site) RequiredLegalDocuments(_ context.Context, locale string) ([]domain.LegalDocumentVersion, error) {
+	return s.requiredDocuments(locale, false)
+}
+
+// RequiredCallConsentDocuments returns the separate call/transcript consent scope. It is
+// never the account-creation scope: the call-card, scheduler and transcript gates use
+// this method only. Missing, draft, unversioned, non-legal or duplicate documents fail
+// the whole scope.
+func (s *Site) RequiredCallConsentDocuments(_ context.Context, locale string) ([]domain.LegalDocumentVersion, error) {
+	return s.requiredDocuments(locale, true)
+}
+
+func (s *Site) requiredDocuments(locale string, callConsent bool) ([]domain.LegalDocumentVersion, error) {
 	if s == nil || s.content == nil {
 		return nil, ports.ErrLegalUnavailable
 	}
 	if strings.TrimSpace(locale) == "" {
 		locale = s.content.DefaultLocale
 	}
-	ids := s.content.RequiredLegal[locale]
+	var ids []string
+	if callConsent {
+		ids = s.content.CallConsentRequired[locale]
+	} else {
+		ids = s.content.RequiredLegal[locale]
+	}
 	if len(ids) == 0 {
 		return nil, ports.ErrLegalUnavailable
 	}
 	docs := make([]domain.LegalDocumentVersion, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
+		if seen[id] {
+			return nil, ports.ErrLegalUnavailable
+		}
+		seen[id] = true
 		page := s.content.PageByID(locale, id)
 		if page == nil || !page.Legal || !page.Reviewed ||
 			strings.TrimSpace(page.Version) == "" || strings.TrimSpace(page.EffectiveDate) == "" {

@@ -21,7 +21,7 @@ func TestStage3AAppComposesFailClosed(t *testing.T) {
 		t.Fatal("directory service/reader is not wired")
 	}
 	if a.Directory.AllowSynthetic {
-		t.Error("production composition must never allow synthetic directory records")
+		t.Error("shipping composition must never allow synthetic directory records; demo.mode=mock is the only env-selectable path and production refuses it")
 	}
 	if a.CallCards == nil || a.CallCards.Store == nil {
 		t.Fatal("call-card service is not wired")
