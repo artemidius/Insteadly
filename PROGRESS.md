@@ -23,8 +23,8 @@
   `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete. **Stage 5A notifications +
   audited support merged as [PR #34](https://github.com/artemidius/Insteadly/pull/34)
   (`c257b03`)** (migrations `0009`, `0010`; applied set `{1,2,4,5,6,7,8,9,10}`; version 3
-  stays absent). **Stage 5B retention/export/delete/operations is in review/open on
-  `feat/mvp-phase5b`** (migration `0011_retention_deletion.sql`; applied set
+  stays absent). **Stage 5B retention/export/delete/operations is in review/open as
+  [PR #35](https://github.com/artemidius/Insteadly/pull/35) on `feat/mvp-phase5b`** (migration `0011_retention_deletion.sql`; applied set
   `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays absent); 5C SEO/pilot remains unstarted. Real-phone, G3a/b/c, legal/provider, live-translation and
   consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
@@ -133,7 +133,8 @@
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
 - **Current chunk:** MVP Phase 4 Stage 5B — retention/export/delete + operations is **in
-  review/open** on `feat/mvp-phase5b` (migration `0011_retention_deletion.sql`; applied set
+  review/open** as [PR #35](https://github.com/artemidius/Insteadly/pull/35) on
+  `feat/mvp-phase5b` (migration `0011_retention_deletion.sql`; applied set
   `{1,2,4,5,6,7,8,9,10,11}`). Stage 5A merged; Stage 4 complete. Active stack = Giggy
   (STT/TTS) + DeepSeek (dialogue). Stage 4B capture/translator default off; the real
   translator requires explicit health-data approval. Notifications/email/support and
@@ -213,7 +214,7 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
   listener with fixed labels; backup/restore scripts and `make test-backup-restore` local
   drill; `cmd/insteadly-retention`, support `restrict|release|audit list`, and read-only
   `insteadly-credits report`; runbooks under `docs/runbooks/`.
-- Evidence is recorded on the 5B PR. Live gates remain open: retention/export legal
+- Evidence is recorded on [PR #35](https://github.com/artemidius/Insteadly/pull/35). Live gates remain open: retention/export legal
   periods and scope, production staff/credentials, production backup/encryption/off-site/
   restore and monitoring/alerting, trusted-proxy/distributed limits, real email/provider,
   Firebase/phone/telephony/LLM/translation/Stripe/GA4 live runs. No 5C/SEO/pilot work, real

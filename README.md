@@ -59,8 +59,8 @@ account/provider is used. Retention/export/delete/operations (5B) are in review/
 SEO/pilot (5C) increment is not implemented. See [docs/notifications.md](docs/notifications.md)
 and [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
 
-**MVP Stage 5B (retention/export/delete + operations) is in review/open on
-`feat/mvp-phase5b`.** It adds migration `0011_retention_deletion.sql` (applied set
+**MVP Stage 5B (retention/export/delete + operations) is in review/open as
+[PR #35](https://github.com/artemidius/Insteadly/pull/35) on `feat/mvp-phase5b`.** It adds migration `0011_retention_deletion.sql` (applied set
 `{1,2,4,5,6,7,8,9,10,11}`; version 3 stays absent): fail-closed owner/counsel retention
 policy and legal holds, bounded leased retention/account-deletion jobs with content-free
 proof, the Stage 2 deletion extension (provider-first unchanged, active calls cancelled/
