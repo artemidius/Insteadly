@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	defaultRateLimit = 30
-	defaultTimeout   = 20 * time.Second
-	maxFollowUps     = 3
-	maxFollowUpLen   = 200
+	defaultRateLimit     = 30
+	defaultMaxConcurrent = 4
+	defaultTimeout       = 20 * time.Second
+	maxFollowUps         = 3
+	maxFollowUpLen       = 200
 )
 
 var reasonCodePattern = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
@@ -39,11 +40,17 @@ type Service struct {
 	Assistant        ports.IntakeAssistant
 	Validator        CardValidator
 	RateLimitPerHour int
-	Timeout          time.Duration
-	Now              func() time.Time
+	// MaxConcurrent bounds process-wide in-flight provider calls. A call arriving at the
+	// cap is rejected immediately with a safe rate_limited error; it is never queued and
+	// does not hang. The limiter is per-process and resets on restart (OPS-3 remains open).
+	MaxConcurrent int
+	Timeout       time.Duration
+	Now           func() time.Time
 
-	mu   sync.Mutex
-	hits map[domain.UserID][]time.Time
+	mu      sync.Mutex
+	hits    map[domain.UserID][]time.Time
+	semOnce sync.Once
+	sem     chan struct{}
 }
 
 // Draft validates the bounded input, applies the per-user rate limit and timeout, calls
@@ -69,6 +76,10 @@ func (s *Service) Draft(ctx context.Context, userID domain.UserID, in domain.Int
 	if !s.take(userID) {
 		return domain.IntakeDraftProposal{}, ports.ErrRateLimited
 	}
+	if !s.acquireSlot() {
+		return domain.IntakeDraftProposal{}, ports.ErrRateLimited
+	}
+	defer s.releaseSlot()
 
 	timeout := s.Timeout
 	if timeout <= 0 {
@@ -150,6 +161,29 @@ func safeReason(code string) string {
 		return "safety_blocked"
 	}
 	return code
+}
+
+// acquireSlot takes a process-wide in-flight slot without blocking. The channel is
+// created once with the configured capacity (default 4); a full cap returns false so the
+// request gets the same safe 429 state as an hourly-limit rejection instead of hanging.
+func (s *Service) acquireSlot() bool {
+	s.semOnce.Do(func() {
+		limit := s.MaxConcurrent
+		if limit <= 0 {
+			limit = defaultMaxConcurrent
+		}
+		s.sem = make(chan struct{}, limit)
+	})
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) releaseSlot() {
+	<-s.sem
 }
 
 func (s *Service) take(userID domain.UserID) bool {

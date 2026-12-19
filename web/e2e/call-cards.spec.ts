@@ -93,6 +93,8 @@ test('assistant off leaves the form usable', async ({ page, request }) => {
   await request.get(`${ACCOUNT}/__e2e/assistant?mode=off`)
   await page.goto('/app/call-cards/new?any=1&market=at-vienna')
   await expect(page.getByRole('heading', { name: 'New call card' })).toBeVisible()
+  await expect(page.getByText(/Availability is confirmed by calling/).first()).toBeVisible()
+  await expect(page.getByTestId('card-synthetic-banner')).toBeVisible()
   await page.getByLabel('Describe what you want in your own words').fill('Synthetic message')
   await page.getByRole('button', { name: 'Get suggestions' }).click()
   await expect(page.getByText('The assistant is not available. You can continue with the form.')).toBeVisible()

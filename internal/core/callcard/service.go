@@ -153,12 +153,15 @@ func (s *Service) Confirm(ctx context.Context, userID domain.UserID, id domain.C
 	if now.IsZero() {
 		now = s.now()
 	}
-	if !reviewed || !authorized {
-		return domain.CallRequest{}, domain.CallCard{}, ports.ErrConsentRequired
-	}
+	// Load the owner-scoped card first: an unknown or cross-user card is always 404,
+	// even when the review/authorization flags are false. Only a card the caller owns can
+	// reach the consent gate.
 	card, err := s.Store.GetCallCard(ctx, userID, id)
 	if err != nil {
 		return domain.CallRequest{}, domain.CallCard{}, err
+	}
+	if !reviewed || !authorized {
+		return domain.CallRequest{}, domain.CallCard{}, ports.ErrConsentRequired
 	}
 	if card.Revision != expectedRevision {
 		return domain.CallRequest{}, domain.CallCard{}, ports.ErrCardChanged

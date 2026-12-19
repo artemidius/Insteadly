@@ -373,7 +373,7 @@ requires an account but not a phone. No public directory route or public search 
 | `GET /api/v1/call-cards/{id}` | account + verified phone | `200` owner card; cross-user `404`. |
 | `PUT /api/v1/call-cards/{id}` | account + verified phone | Full draft + `expected_revision`; `200` updated card; `409 card_changed` / `card_confirmed`. |
 | `POST /api/v1/call-cards/{id}/confirm` | account + verified phone | Body `{expected_revision, reviewed:true, authorized_to_book:true, accepted_consent:[{document_id, version}]}`; `200 {call_request, call_card}`; `409 card_changed`/`consent_required`, `503 legal_unavailable`; idempotent. |
-| `POST /api/v1/intake/assistant/drafts` | account + verified phone | Body `{locale, market_id, message, draft}` (max 16 KiB); `200 {draft, follow_up_questions, safety}`; `429 rate_limited`, `503 assistant_unavailable`, `502 assistant_invalid_response`. Never persists or submits. |
+| `POST /api/v1/intake/assistant/drafts` | account + verified phone | Body `{locale, market_id, message, draft}` (max 16 KiB); `200 {draft, follow_up_questions, safety}`; `429 rate_limited` (hourly per-user limit or process-wide in-flight cap), `503 assistant_unavailable`, `502 assistant_invalid_response`. Never persists or submits. |
 | `GET /api/v1/call-requests` | account + verified phone | `200` owner confirmed requests (status/policy/candidates), newest first. |
 | `GET /api/v1/call-requests/{id}` | account + verified phone | `200` owner request/candidate snapshot; cross-user `404`. |
 

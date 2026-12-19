@@ -74,6 +74,9 @@ export function CallCardListPage() {
         <Gate />
       ) : (
         <main className="page-body">
+          <p role="note" className="notice">
+            {t('search_availability')}
+          </p>
           <p role="note" className="notice-warning">
             {t('not_for_emergencies')}
           </p>

@@ -102,7 +102,15 @@ func (s *Service) Search(ctx context.Context, q domain.DirectoryQuery) (domain.D
 		if !s.Visible(p, market) {
 			continue
 		}
-		visible = append(visible, s.enrich(p, market, specialties))
+		// Doctor records are independently verified rows. Hide invisible doctors from the
+		// response and from query matching, so a practice is never surfaced solely because
+		// an unverified/stale/synthetic doctor matched the search text.
+		p.Doctors = s.visibleDoctors(p.Doctors)
+		p = s.enrich(p, market, specialties)
+		if !matchesDirectoryQuery(p, q.Query) {
+			continue
+		}
+		visible = append(visible, p)
 	}
 	sort.Slice(visible, func(i, j int) bool {
 		ni, nj := strings.ToLower(visible[i].Name), strings.ToLower(visible[j].Name)
@@ -154,6 +162,7 @@ func (s *Service) GetPractice(ctx context.Context, id domain.PracticeID) (domain
 	if !s.Visible(p, market) {
 		return domain.Practice{}, ports.ErrNotFound
 	}
+	p.Doctors = s.visibleDoctors(p.Doctors)
 	return s.enrich(p, market, specialties), nil
 }
 
@@ -208,6 +217,71 @@ func (s *Service) marketContext(ctx context.Context, marketID string) (domain.Ma
 		return domain.Market{}, nil, err
 	}
 	return *market, specialties, nil
+}
+
+// visibleDoctors applies the doctor visibility rule to a practice's returned doctor
+// list. Doctors are independently verified rows: an unverified, stale, rejected or
+// synthetic doctor is hidden unless this is the explicitly synthetic fixture composition.
+func (s *Service) visibleDoctors(doctors []domain.Doctor) []domain.Doctor {
+	out := make([]domain.Doctor, 0, len(doctors))
+	for _, d := range doctors {
+		if !s.visibleDoctor(d) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (s *Service) visibleDoctor(d domain.Doctor) bool {
+	switch d.VerificationStatus {
+	case domain.VerificationVerified:
+		if d.IsSynthetic {
+			return false
+		}
+	case domain.VerificationSyntheticFixture:
+		if !s.AllowSynthetic || !d.IsSynthetic {
+			return false
+		}
+	default:
+		return false
+	}
+	if strings.TrimSpace(string(d.ID)) == "" || strings.TrimSpace(d.DisplayName) == "" ||
+		len(d.Languages) == 0 || len(d.SpecialtyCodes) == 0 {
+		return false
+	}
+	if strings.TrimSpace(d.Provenance.SourceName) == "" ||
+		strings.TrimSpace(d.Provenance.SourceURL) == "" ||
+		strings.TrimSpace(d.Provenance.SourceLicense) == "" ||
+		d.Provenance.LastVerifiedAt.IsZero() {
+		return false
+	}
+	return true
+}
+
+// matchesDirectoryQuery mirrors the store match after visibility filtering: practice
+// name/city/district, active specialty labels and only visible doctor display names.
+func matchesDirectoryQuery(p domain.Practice, query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(p.Name), q) ||
+		strings.Contains(strings.ToLower(p.Address.City), q) ||
+		strings.Contains(strings.ToLower(p.Address.District), q) {
+		return true
+	}
+	for _, label := range p.SpecialtyLabels {
+		if strings.Contains(strings.ToLower(label), q) {
+			return true
+		}
+	}
+	for _, d := range p.Doctors {
+		if strings.Contains(strings.ToLower(d.DisplayName), q) {
+			return true
+		}
+	}
+	return false
 }
 
 // Visible is the single production visibility rule: verified, non-synthetic, complete

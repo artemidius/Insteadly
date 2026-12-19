@@ -72,7 +72,7 @@ describe('CallCardDetailPage confirmation', () => {
         return json({ markets: [{ id: 'at-vienna', country_code: 'AT', city: 'Vienna', city_slug: 'vienna', timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de', 'en'], available: true }] })
       }
       if (url.endsWith('/api/v1/directory/search')) {
-        return json({ market_id: 'at-vienna', practices: [], specialties: [{ market_id: 'at-vienna', code: 'general_medicine', label: 'General medicine', version: '1', active: true }], next_cursor: '' })
+        return json({ market_id: 'at-vienna', practices: [{ id: 'synthetic-practice', synthetic: true }], specialties: [{ market_id: 'at-vienna', code: 'general_medicine', label: 'General medicine', version: '1', active: true }], next_cursor: '' })
       }
       return json({ error: { code: 'not_found', message: 'missing' } }, 404)
     })
@@ -88,6 +88,8 @@ describe('CallCardDetailPage confirmation', () => {
       </AuthProvider>,
     )
     expect(await screen.findByRole('heading', { name: 'Edit call card' })).toBeInTheDocument()
+    expect(await screen.findByTestId('card-synthetic-banner')).toHaveTextContent('Synthetic test data — not a real practice')
+    expect(screen.getAllByText(/Availability is confirmed by calling/).length).toBeGreaterThan(0)
     const confirmButton = await screen.findByRole('button', { name: 'Review and confirm' })
     const review = await screen.findByLabelText('I reviewed this call card revision.')
     const authorize = await screen.findByLabelText('I am authorized to request this call.')

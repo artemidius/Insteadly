@@ -116,6 +116,9 @@ export function CallCardDetailPage() {
         </button>
       </header>
       <main className="page-body">
+        <p role="note" className="notice">
+          {t('search_availability')}
+        </p>
         {loading && <p>{t('loading')}</p>}
         {error && (
           <div>

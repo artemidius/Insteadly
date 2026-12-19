@@ -284,3 +284,46 @@ func TestOwnerScopedStoreReads(t *testing.T) {
 		t.Errorf("owner list = %+v, %v", cards, err)
 	}
 }
+
+type missingPracticeDirectory struct {
+	fallback callcard.Directory
+}
+
+func (d missingPracticeDirectory) GetPractice(context.Context, domain.PracticeID) (domain.Practice, error) {
+	return domain.Practice{}, ports.ErrNotFound
+}
+
+func (d missingPracticeDirectory) Specialties(ctx context.Context, marketID string) ([]domain.Specialty, error) {
+	return d.fallback.Specialties(ctx, marketID)
+}
+
+func TestConfirmLoadsOwnerCardBeforeReviewAndTargetRevalidation(t *testing.T) {
+	h := newHarness(t, true)
+	ctx := context.Background()
+	owner := domain.UserID("owner")
+	other := domain.UserID("other")
+	card, err := h.svc.Create(ctx, owner, specificCard("at-vienna", "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unknown/cross-user cards are 404 even with false review/authorization flags.
+	if _, _, err := h.svc.Confirm(ctx, other, card.ID, 1, false, false, nil, time.Now().UTC()); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("cross-user false-flag confirm err = %v, want not found", err)
+	}
+	if _, _, err := h.svc.Confirm(ctx, owner, domain.CallCardID("missing"), 1, false, false, nil, time.Now().UTC()); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("unknown card false-flag confirm err = %v, want not found", err)
+	}
+	// A vanished/invisible target at confirmation fails closed without creating a request.
+	h.svc.Directory = missingPracticeDirectory{fallback: h.svc.Directory}
+	if _, _, err := h.svc.Confirm(ctx, owner, card.ID, 1, true, true, acceptAll(t, h.legal), time.Now().UTC()); !errors.Is(err, ports.ErrCardChanged) {
+		t.Errorf("vanished target confirm err = %v, want card changed", err)
+	}
+	stored, err := h.svc.Get(ctx, owner, card.ID)
+	if err != nil || stored.Status != domain.CallCardDraft {
+		t.Errorf("target-disappearance mutated card: %+v, %v", stored, err)
+	}
+	requests, err := h.svc.ListRequests(ctx, owner)
+	if err != nil || len(requests) != 0 {
+		t.Errorf("target-disappearance created requests: %+v, %v", requests, err)
+	}
+}

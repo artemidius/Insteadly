@@ -160,6 +160,7 @@ func New(cfg config.Config) (*App, error) {
 		Assistant:        assistantPort,
 		Validator:        callCardService,
 		RateLimitPerHour: cfg.IntakeAssistant.RateLimitPerHour,
+		MaxConcurrent:    cfg.IntakeAssistant.MaxConcurrent,
 		Timeout:          cfg.IntakeAssistant.Timeout,
 	}
 

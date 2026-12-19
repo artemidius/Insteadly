@@ -232,7 +232,7 @@ func (a *API) updateCallCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	card, err := a.app.CallCards.Update(r.Context(), user.ID,
-		domain.CallCardID(strings.TrimSpace(r.PathValue("id"))), req.ExpectedRevision, req.CallCardFields.toDomain())
+		domain.CallCardID(strings.TrimSpace(r.PathValue("id"))), req.ExpectedRevision, req.toDomain())
 	if err != nil {
 		a.writeCallCardError(w, r, err)
 		return

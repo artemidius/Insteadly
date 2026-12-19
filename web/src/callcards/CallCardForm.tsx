@@ -35,6 +35,7 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
   const { user } = useAuth()
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [specialties, setSpecialties] = useState<DirectorySpecialty[]>([])
+  const [directorySynthetic, setDirectorySynthetic] = useState(false)
   const [practice, setPractice] = useState<Practice | null>(initialPractice ?? null)
   const [maxSpendCap, setMaxSpendCap] = useState(1)
   const [fields, setFields] = useState<CallCardFields>(() => {
@@ -88,10 +89,16 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
     api
       .directorySearch({ market_id: fields.market_id, limit: 1 })
       .then((page) => {
-        if (!cancelled) setSpecialties(page.specialties)
+        if (!cancelled) {
+          setSpecialties(page.specialties)
+          setDirectorySynthetic(page.practices.some((item) => item.synthetic))
+        }
       })
       .catch(() => {
-        if (!cancelled) setSpecialties([])
+        if (!cancelled) {
+          setSpecialties([])
+          setDirectorySynthetic(false)
+        }
       })
     return () => {
       cancelled = true
@@ -389,6 +396,14 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
 
   return (
     <div className="card-form-wrap">
+      <p role="note" className="notice">
+        {t('search_availability')}
+      </p>
+      {(practice?.synthetic || (mode === 'any_suitable' && directorySynthetic)) && (
+        <p className="notice-warning" data-testid="card-synthetic-banner">
+          {t('search_synthetic_banner')}
+        </p>
+      )}
       <p role="note" className="notice-warning">
         {t('not_for_emergencies')}
       </p>
@@ -436,7 +451,6 @@ export function CallCardForm({ card, initialMode, initialPractice, initialMarket
           <div className="field">
             <span>{t('card_practice')}</span>
             <p>{practice ? practice.name : t('card_practice_none')}</p>
-            {practice?.synthetic && <p className="notice-warning">{t('search_synthetic_banner')}</p>}
           </div>
         )}
         <div className="field">

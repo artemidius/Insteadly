@@ -193,6 +193,9 @@ var registry = map[string]setter{
 	"INSTEADLY_INTAKE_ASSISTANT_RATE_LIMIT_PER_HOUR": {
 		apply: intSetter(func(c *Config, v int) { c.IntakeAssistant.RateLimitPerHour = v }),
 	},
+	"INSTEADLY_INTAKE_ASSISTANT_MAX_CONCURRENT": {
+		apply: intSetter(func(c *Config, v int) { c.IntakeAssistant.MaxConcurrent = v }),
+	},
 	"INSTEADLY_INTAKE_ASSISTANT_TIMEOUT": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.IntakeAssistant.Timeout = v }),
 	},
@@ -292,6 +295,7 @@ func defaults() Config {
 		IntakeAssistant: IntakeAssistant{
 			Provider:         "off",
 			RateLimitPerHour: 30,
+			MaxConcurrent:    4,
 			Timeout:          20 * time.Second,
 		},
 		CallCards: CallCards{MaxCreditSpend: 1},

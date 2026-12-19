@@ -299,6 +299,17 @@ func TestStage3ACallCardJourneyOwnerIsolationAndNoContentLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Cross-user/unknown confirmation is 404 before the review/authorization gate.
+	falseConfirm := map[string]any{
+		"expected_revision": 2, "reviewed": false, "authorized_to_book": false,
+		"accepted_consent": []any{},
+	}
+	if resp = postJSON(t, h.ts, http.MethodPost, "/api/v1/call-cards/"+string(card.ID)+"/confirm", falseConfirm, other); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("cross-user false-flag confirm = %d, want 404", resp.StatusCode)
+	}
+	if resp = postJSON(t, h.ts, http.MethodPost, "/api/v1/call-cards/00000000000000000000000000000000/confirm", falseConfirm, owner); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown card false-flag confirm = %d, want 404", resp.StatusCode)
+	}
 	// Missing review/consent fails closed.
 	badConfirm := stage3AConfirmBody(2, docs)
 	badConfirm["reviewed"] = false

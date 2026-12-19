@@ -245,6 +245,7 @@ type IntakeAssistant struct {
 	Provider           string // "off" | "openai" | "deepseek"
 	HealthDataApproved bool
 	RateLimitPerHour   int
+	MaxConcurrent      int // process-wide in-flight provider calls; positive
 	Timeout            time.Duration
 }
 
@@ -492,6 +493,9 @@ func (c Config) validateIntakeAssistant() error {
 	}
 	if c.IntakeAssistant.RateLimitPerHour <= 0 {
 		return fmt.Errorf("config: intake_assistant.rate_limit_per_hour: must be positive")
+	}
+	if c.IntakeAssistant.MaxConcurrent <= 0 {
+		return fmt.Errorf("config: intake_assistant.max_concurrent: must be positive")
 	}
 	if c.IntakeAssistant.Timeout <= 0 {
 		return fmt.Errorf("config: intake_assistant.timeout: must be positive")
@@ -917,6 +921,7 @@ func (c Config) Summary() map[string]any {
 		"intake_assistant.provider":             c.IntakeAssistant.Provider,
 		"intake_assistant.health_data_approved": c.IntakeAssistant.HealthDataApproved,
 		"intake_assistant.rate_limit_per_hour":  c.IntakeAssistant.RateLimitPerHour,
+		"intake_assistant.max_concurrent":       c.IntakeAssistant.MaxConcurrent,
 		"intake_assistant.timeout":              c.IntakeAssistant.Timeout.String(),
 		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
 	}

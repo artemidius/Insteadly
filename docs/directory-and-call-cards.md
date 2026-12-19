@@ -89,8 +89,10 @@ candidate snapshot seam, and the appointment table/domain seam. It does **not** 
 - Safety is a deterministic guardrail (emergency/medical-advice phrases plus provider
   flags), not triage. Blocked responses contain no usable suggestions. The form remains
   available when the provider is off/unavailable/rate-limited. Per-user, per-process
-  limits (default 30/hour) and a timeout (default 20s) apply; the limiter resets on restart
-  and is not a distributed OPS-3 control.
+  limits (default 30/hour), a process-wide in-flight cap (default 4 concurrent provider
+  calls; excess requests get `429 rate_limited` immediately rather than queuing/hanging)
+  and a timeout (default 20s) apply; the limiters reset on restart and are not a
+  distributed OPS-3 control.
 - No free-text/card/provider body/token is logged. The real adapter's errors are sanitised.
 
 ## Configuration (3A)
@@ -100,6 +102,7 @@ candidate snapshot seam, and the appointment table/domain seam. It does **not** 
 | `INSTEADLY_INTAKE_ASSISTANT_PROVIDER` | `off` | `off`/`openai`/`deepseek`; a real provider needs approval + existing key, else startup fails. |
 | `INSTEADLY_INTAKE_ASSISTANT_HEALTH_DATA_APPROVED` | `false` | Explicit health-data approval gate; never implied by the provider config. |
 | `INSTEADLY_INTAKE_ASSISTANT_RATE_LIMIT_PER_HOUR` | `30` | Positive per-user, per-process limit; `429 rate_limited` is a safe state. |
+| `INSTEADLY_INTAKE_ASSISTANT_MAX_CONCURRENT` | `4` | Positive process-wide in-flight cap; a call at the cap returns `429 rate_limited` immediately (no queue/hang). |
 | `INSTEADLY_INTAKE_ASSISTANT_TIMEOUT` | `20s` | Provider timeout; failures are safe `assistant_unavailable`, no automatic retry. |
 | `INSTEADLY_CALL_CARD_MAX_CREDIT_SPEND` | `1` | Hard cap for any-suitable max spend; specific practice always uses 1. |
 

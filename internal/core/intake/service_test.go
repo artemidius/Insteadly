@@ -138,3 +138,56 @@ func TestTimeoutReturnsSafeUnavailable(t *testing.T) {
 		t.Errorf("timeout err = %v", err)
 	}
 }
+
+type gatedAssistant struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (g *gatedAssistant) Draft(ctx context.Context, _ domain.IntakeDraftInput) (domain.IntakeDraftProposal, error) {
+	select {
+	case g.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-g.release:
+		return domain.IntakeDraftProposal{}, nil
+	case <-ctx.Done():
+		return domain.IntakeDraftProposal{}, ctx.Err()
+	}
+}
+
+func TestMaxConcurrentIsBoundedWithSafeError(t *testing.T) {
+	assistant := &gatedAssistant{started: make(chan struct{}, 1), release: make(chan struct{})}
+	svc := &intake.Service{
+		Assistant: assistant, Validator: newValidator(t),
+		RateLimitPerHour: 100, MaxConcurrent: 1, Timeout: 2 * time.Second,
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.Draft(context.Background(), domain.UserID("user-one"), input("Synthetic first"))
+		done <- err
+	}()
+	select {
+	case <-assistant.started:
+	case <-time.After(time.Second):
+		t.Fatal("first provider call did not start")
+	}
+	// The second provider call must not queue or hang: it gets the safe rate-limit state.
+	startedAt := time.Now()
+	if _, err := svc.Draft(context.Background(), domain.UserID("user-two"), input("Synthetic second")); !errors.Is(err, ports.ErrRateLimited) {
+		t.Errorf("second concurrent call err = %v, want rate limited", err)
+	}
+	if elapsed := time.Since(startedAt); elapsed > time.Second {
+		t.Errorf("concurrency rejection blocked for %v", elapsed)
+	}
+	close(assistant.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("first call err = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first call did not finish after release")
+	}
+}

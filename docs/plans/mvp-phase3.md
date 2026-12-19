@@ -574,9 +574,11 @@ type SafetyAssessment struct {
   notice is shown on the card/assistant screens. Emergency detection is a safety
   guardrail, not medical triage.
 - Rate/abuse limits: per-user, per-process requests per hour (config; default 30), bounded
-  concurrent calls, input/output size caps, timeout, no automatic provider retry. A 429
-  shows a safe message and the form; no content in metrics/logs. This limiter resets on
-  restart and is not a distributed OPS-3 control (open gate).
+  concurrent calls (process-wide in-flight cap, `INSTEADLY_INTAKE_ASSISTANT_MAX_CONCURRENT`
+  default 4; a call arriving at the cap returns the safe `429 rate_limited` state
+  immediately and is never queued), input/output size caps, timeout, no automatic provider
+  retry. A 429 shows a safe message and the form; no content in metrics/logs. These
+  limiters reset on restart and are not a distributed OPS-3 control (open gate).
 - No free text/card content/provider body/token is logged in access logs, errors, analytics
   or traces. The adapter's errors are sanitised; tests capture logger output. Store no
   assistant conversation in the repository; any future history needs a retention decision.
@@ -1105,6 +1107,7 @@ never logged/summarized/serialized. No new env can select a fixture/fake.
 | `INSTEADLY_INTAKE_ASSISTANT_PROVIDER` | `off` | `off` only by default; `deepseek`/`openai` allowed only when that existing provider's config is present **and** health-data approval is true; no fallback/fake. |
 | `INSTEADLY_INTAKE_ASSISTANT_HEALTH_DATA_APPROVED` | `false` | Explicit owner/counsel approval for sending card/draft free text to the selected provider. Provider ≠ off with false/missing config fails startup; production cannot enable without it. |
 | `INSTEADLY_INTAKE_ASSISTANT_RATE_LIMIT_PER_HOUR` | `30` | Positive per-user, per-process assistant request limit; 429 safe state. |
+| `INSTEADLY_INTAKE_ASSISTANT_MAX_CONCURRENT` | `4` | Positive process-wide in-flight provider-call cap; a call at the cap returns 429 immediately (no queue/hang). |
 | `INSTEADLY_INTAKE_ASSISTANT_TIMEOUT` | `20s` | Provider timeout; failures are safe `assistant_unavailable`; no automatic retry. |
 | `INSTEADLY_CALL_CARD_MAX_CREDIT_SPEND` | `1` | Hard cap for the “any suitable” user maximum; user value must be `1..cap`. Default 1 is a conservative owner gate; changing it needs product review (no in-client value). |
 | Existing `INSTEADLY_ENVIRONMENT`, `INSTEADLY_AUTH_MODE=firebase`, legal source | unchanged | New routes exist only in firebase mode; production fails closed on unavailable account legal versions; call-consent scope is separately fail-closed. |
