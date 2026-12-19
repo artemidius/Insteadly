@@ -3,6 +3,7 @@ import {
   GoogleAuthProvider,
   OAuthProvider,
   RecaptchaVerifier,
+  browserPopupRedirectResolver,
   connectAuthEmulator,
   createUserWithEmailAndPassword,
   deleteUser,
@@ -26,8 +27,9 @@ import type { FirebaseClientConfig } from '../types'
 let firebaseApp: FirebaseApp | null = null
 let firebaseAuth: Auth | null = null
 
-// initializeFirebase lazily builds the one Auth instance with in-memory persistence. The
-// app session is the HttpOnly cookie; Firebase refresh/ID tokens are never persisted.
+// initializeFirebase lazily builds the one Auth instance with in-memory persistence and the
+// browser popup/redirect resolver required by signInWithPopup. The app session is the
+// HttpOnly cookie; Firebase refresh/ID tokens are never persisted.
 export function initializeFirebase(config: FirebaseClientConfig): Auth {
   if (firebaseAuth) return firebaseAuth
   firebaseApp = initializeApp(
@@ -39,7 +41,10 @@ export function initializeFirebase(config: FirebaseClientConfig): Auth {
     },
     'insteadly-auth',
   )
-  firebaseAuth = initializeAuth(firebaseApp, { persistence: inMemoryPersistence })
+  firebaseAuth = initializeAuth(firebaseApp, {
+    persistence: inMemoryPersistence,
+    popupRedirectResolver: browserPopupRedirectResolver,
+  })
   if (config.emulator_host) {
     connectAuthEmulator(firebaseAuth, `http://${config.emulator_host}`, { disableWarnings: true })
   }
