@@ -33,6 +33,14 @@
   live email, staff credentials, live payment/tax/dispute, production
   deployment/backup/monitoring, Search Console/Bing/GA4/content review and pilot
   sign-offs remain open.
+- **Live demo:** <https://insteadly.org> is deployed (2026-12-19) on the existing nginx/TLS
+  host. `/en/` is the real public site, `/app/` is the embedded SPA, `/healthz` is 200;
+  `/` redirects to `/en/`. Demo mode only: auth off, local storage, stub providers,
+  scheduler/calls/packs/transcript/notifications/support/retention/metrics/rate limits off.
+  Accounts are disabled (`/app/` shows the safe sign-in-disabled state); enabling them
+  requires legal review plus Firebase Admin/auth configuration. The live public site and
+  SPA are no longer placeholders. See
+  [docs/runbooks/demo-deployment.md](docs/runbooks/demo-deployment.md).
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -138,17 +146,16 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** none. **All MVP implementation stages are merged and Stage 5 is code
-  complete.** Remaining work is owner-gate exercise and sign-off, not additional MVP code:
-  live/legal/provider/payment/phone/email/staff/retention/backup/monitoring/Search Console
-  and pilot gates. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
-  capture/translator default off; the real translator requires explicit health-data
-  approval. Notifications/email/support and retention/export/deletion/metrics/rate limits
-  default off; notifications/support and retention/deletion are refused in production.
-- **First action of the next session:** run the pilot checklist only after the live gates
-  are exercised and signed off by the named owners; do not claim a pilot or production
-  launch from code/tests/preflight. Use `docs/runbooks/pilot-readiness.md` and
-  `docs/runbooks/pilot-smoke.md`; keep all open gates explicit.
+- **Current chunk:** release/deployment — **live demo at <https://insteadly.org>**. All MVP
+  implementation stages are merged and Stage 5 is code complete. The public site and SPA
+  are deployed; accounts remain disabled in the safest demo mode. Remaining work is
+  owner-gate exercise and sign-off, not additional MVP code: live/legal/provider/payment/
+  phone/email/staff/retention/backup/monitoring/Search Console and pilot gates.
+- **First action of the next session:** review the live demo and the owner gates in
+  `docs/runbooks/demo-deployment.md`; enable accounts only after legal review and Firebase
+  Admin/auth configuration. Do not claim a pilot or production launch from code/tests/
+  preflight. Use `docs/runbooks/pilot-readiness.md` and `docs/runbooks/pilot-smoke.md`;
+  keep all open gates explicit.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -195,6 +202,28 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 ---
 
 ## Session log (most recent first)
+
+### 2026-12-19 — Live demo deployed at insteadly.org (Europe/Vienna)
+
+- Built the embedded SPA from clean `origin/main` (`9680a02`) with `make build` (not a
+  verification build), verified `/` → `/en/`, `/en/` real site, `/app/` embedded SPA and
+  `/healthz` locally, then cross-compiled the Linux binary with the same `webembed` tag.
+- Deployed to the existing owner-managed nginx/TLS host as systemd service `insteadly`,
+  replacing only the `insteadly.org` placeholder vhost. The domain/DNS already pointed at
+  the host; no DNS change was needed. The old vhost and placeholder are backed up in
+  `/var/backups/insteadly-20261219/`. Other sites on the host were untouched.
+- Live runtime is the safest demo: `environment=development`, `auth.mode=off`, local
+  storage, stub payments/telephony/dialogue/STT/TTS, and calls/scheduler/packs/transcript/
+  notifications/support/retention/metrics/rate limits off. No live provider or real data.
+- Auth-off `/app/` initially called `/api/v1/auth/me` and produced a 501 console error.
+  Fixed the SPA to skip the auth probe when the server says auth is off, added a frontend
+  regression assertion, rebuilt/redeployed. Verified live `/app/` has no console errors and
+  only successful requests. Screenshots/runbook recorded under `docs/evidence/` and
+  `docs/runbooks/demo-deployment.md`.
+- **Not a pilot or production launch.** Accounts remain disabled; enabling them requires
+  owner legal review plus Firebase Admin/auth configuration. Live email, Stripe,
+  telephony/speech/dialogue/translation, support staff, retention/backup/monitoring,
+  Search Console/GA4 and all carried live/pilot gates remain open.
 
 ### 2026-12-19 — MVP Stage 5C merged; Stage 5 code complete ([PR #36](https://github.com/artemidius/Insteadly/pull/36), Europe/Vienna)
 

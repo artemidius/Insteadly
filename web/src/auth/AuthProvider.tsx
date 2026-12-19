@@ -81,20 +81,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
-    Promise.allSettled([api.publicClientConfig(), api.me()]).then(([configResult, meResult]) => {
+    async function bootstrap() {
+      let next: PublicClientConfig
+      try {
+        next = await api.publicClientConfig()
+      } catch {
+        next = fallbackConfig()
+      }
       if (cancelled) return
-      if (configResult.status === 'fulfilled') {
-        applyConfig(configResult.value)
-      } else {
-        applyConfig(fallbackConfig())
-      }
-      if (meResult.status === 'fulfilled') {
-        setUser(meResult.value)
-      } else {
+      applyConfig(next)
+      // Auth-off is a deliberate deployment mode. Do not probe the disabled session
+      // endpoint: the server answers 501 and the browser reports a failed request.
+      if (next.auth.mode === 'off') {
         setUser(null)
+        setLoading(false)
+        return
       }
-      setLoading(false)
-    })
+      try {
+        const current = await api.me()
+        if (!cancelled) setUser(current)
+      } catch {
+        if (!cancelled) setUser(null)
+      }
+      if (!cancelled) setLoading(false)
+    }
+    void bootstrap()
     return () => {
       cancelled = true
     }
