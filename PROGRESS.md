@@ -20,9 +20,9 @@
   `{1,2,4,5,6,7}`; no version 3). **Stage 4B owner-only live translated transcript and
   migration `0008_transcript_segments.sql` merged as
   [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`)** (applied set
-  `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete; Stage 5 pilot readiness is
-  planning. Real-phone, G3a/b/c, legal/provider, live-translation and
-  consumer/tax/credit-term/retention/support gates remain open.
+  `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete; Stage 5A notifications +
+  audited support is in implementation. Real-phone, G3a/b/c, legal/provider,
+  live-translation and consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -128,15 +128,14 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 4 Stage 5 — pilot readiness planning on `feat/mvp-phase5`
-  (notifications, support/audit, retention/export/delete, ops/runbooks, SEO/LLM launch).
-  Stage 4A/4B are merged. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
-  capture/translator default off; the real translator requires explicit health-data
-  approval.
-- **First action of the next session:** write the Stage 5 plan in reviewable increments,
-  reusing existing call/credit/transcript/auth seams; keep all live/legal/provider/
-  retention/support gates open. Promote the existing real-phone M0/M1 gates when an
-  operator and controlled destination are ready.
+- **Current chunk:** MVP Phase 4 Stage 5A — notifications/outbox/preferences and audited
+  support read path on `feat/mvp-phase5a`. Stage 4A/4B are merged. Active stack = Giggy
+  (STT/TTS) + DeepSeek (dialogue). Stage 4B capture/translator default off; the real
+  translator requires explicit health-data approval.
+- **First action of the next session:** implement 5A only (migrations 0009/0010) with
+  fake/log email and synthetic support grants; keep 5B retention/ops and 5C SEO/pilot
+  separate and keep all live/legal/provider/support gates open. Promote the existing
+  real-phone M0/M1 gates when an operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
