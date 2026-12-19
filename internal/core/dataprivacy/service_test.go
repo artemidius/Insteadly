@@ -473,3 +473,62 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(data)
 }
+
+type fakeDeletionCalls struct {
+	cancelCalls int
+	active      int
+	cancelErr   error
+	activeErr   error
+}
+
+func (f *fakeDeletionCalls) CancelForDeletion(context.Context, domain.UserID) (int, error) {
+	f.cancelCalls++
+	if f.cancelErr != nil {
+		return 0, f.cancelErr
+	}
+	return 1, nil
+}
+
+func (f *fakeDeletionCalls) ActiveAttempts(context.Context, domain.UserID) (int, error) {
+	if f.activeErr != nil {
+		return 0, f.activeErr
+	}
+	return f.active, nil
+}
+
+func TestAccountDeletionWaitsForActiveCalls(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	calls := &fakeDeletionCalls{active: 1}
+	f.svc.Calls = calls
+	if _, err := f.store.CreateOrGetDeletionRequest(ctx, f.user.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.CompleteIdentityDeletion(ctx, f.user.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ProcessDeletions(ctx, 10); err != nil {
+		t.Fatalf("ProcessDeletions: %v", err)
+	}
+	req, _, err := f.svc.DeletionStatus(ctx, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.cancelCalls != 1 {
+		t.Fatalf("CancelForDeletion calls = %d, want 1", calls.cancelCalls)
+	}
+	if req.DataState != domain.DeletionDataBlocked || req.LastErrorClass != "active_calls" {
+		t.Fatalf("deletion = %+v, want blocked active_calls", req)
+	}
+	calls.active = 0
+	if _, err := f.svc.ProcessDeletions(ctx, 10); err != nil {
+		t.Fatalf("ProcessDeletions after wait: %v", err)
+	}
+	req, _, err = f.svc.DeletionStatus(ctx, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.DataState != domain.DeletionDataCompleted {
+		t.Fatalf("deletion state = %s, want completed", req.DataState)
+	}
+}

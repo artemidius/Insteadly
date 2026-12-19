@@ -130,6 +130,19 @@ func TestAccountExportRequiresFreshReauthAndConfirm(t *testing.T) {
 			t.Errorf("export audit row = %+v", export)
 		}
 	}
+	// After the Stage 2 deletion boundary the session is gone and export is impossible.
+	provider.AddToken("delete-export-user", testIdentity("uid-export", "export@example.test", time.Now()))
+	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/account/deletion-requests",
+		`{"confirm":true,"id_token":"delete-export-user"}`, cookie)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("deletion status = %d", resp.StatusCode)
+	}
+	provider.AddToken("fresh-after-delete", testIdentity("uid-export", "export@example.test", time.Now()))
+	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/account/exports",
+		`{"confirm":true,"id_token":"fresh-after-delete"}`, cookie)
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("deleted-account export status = %d, want 401/403", resp.StatusCode)
+	}
 }
 
 func TestAccountExportIsRateLimitedAndLogsNoContent(t *testing.T) {
