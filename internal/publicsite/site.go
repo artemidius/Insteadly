@@ -2,6 +2,7 @@ package publicsite
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/artemidius/insteadly/internal/core/catalogue"
 	"github.com/artemidius/insteadly/internal/core/config"
+	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -31,14 +33,26 @@ type Site struct {
 	service   *catalogue.Service
 	now       func() time.Time
 	origin    *url.URL
+	options   Options
+}
+
+// Options is the app's payment state passed into the public renderer. It is a small
+// composition option, not another environment variable read by templates.
+type Options struct {
+	CheckoutEnabled bool
+	PaymentTest     bool
 }
 
 // New loads the embedded content and templates. It fails fast on invalid content.
-func New(cfg config.PublicSite, source ports.CatalogueSource) (*Site, error) {
-	return newSite(cfg, source, embeddedFS, time.Now)
+func New(cfg config.PublicSite, source ports.CatalogueSource, options ...Options) (*Site, error) {
+	return newSite(cfg, source, embeddedFS, time.Now, options...)
 }
 
-func newSite(cfg config.PublicSite, source ports.CatalogueSource, fsys fs.FS, now func() time.Time) (*Site, error) {
+func newSite(cfg config.PublicSite, source ports.CatalogueSource, fsys fs.FS, now func() time.Time, options ...Options) (*Site, error) {
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	content, err := Load(fsys)
 	if err != nil {
 		return nil, err
@@ -63,6 +77,7 @@ func newSite(cfg config.PublicSite, source ports.CatalogueSource, fsys fs.FS, no
 		cfg:       cfg,
 		service:   &catalogue.Service{Source: source},
 		now:       now,
+		options:   opts,
 	}
 	if cfg.Origin != "" {
 		origin, err := url.Parse(cfg.Origin)
@@ -173,6 +188,7 @@ func (s *Site) servePage(w http.ResponseWriter, r *http.Request, locale Locale, 
 		if err == nil {
 			opts.packs = packs
 			opts.catalogueVersion = snapshot.Version
+			opts.packBuyHrefs = s.packBuyHrefs(r.Context(), snapshot, packs, s.now())
 		}
 	case "markets":
 		_, markets, err := s.service.PublicMarkets(r.Context(), s.now())
@@ -197,6 +213,58 @@ func (s *Site) servePage(w http.ResponseWriter, r *http.Request, locale Locale, 
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// packBuyHrefs builds the server-generated /app/credits entry for each pack whose
+// checkout the shared purchasability rule would accept. It returns no entry otherwise so
+// pricing never renders a dead Buy action.
+func (s *Site) packBuyHrefs(ctx context.Context, snapshot domain.CatalogueSnapshot, packs []domain.PackOffer, at time.Time) map[string]string {
+	if !s.options.CheckoutEnabled {
+		return nil
+	}
+	hrefs := make(map[string]string)
+	for _, pack := range packs {
+		chosenMarket := ""
+		multiple := false
+		for _, market := range snapshot.Markets {
+			if !market.Enabled || !market.Gates.All() {
+				continue
+			}
+			_, marketPacks, err := s.service.ActivePacks(ctx, market.ID, at)
+			if err != nil {
+				continue
+			}
+			purchasable := false
+			for _, candidate := range marketPacks {
+				if candidate.OfferID == pack.OfferID && catalogue.PackPurchasable(candidate, market) {
+					purchasable = true
+					break
+				}
+			}
+			if !purchasable {
+				continue
+			}
+			if chosenMarket == "" {
+				chosenMarket = market.ID
+			} else {
+				multiple = true
+				break
+			}
+		}
+		if chosenMarket == "" {
+			continue
+		}
+		marketID := ""
+		if multiple {
+			marketID = chosenMarket
+		}
+		href, ok := pricingEntryHref(pack.OfferID, marketID)
+		if !ok {
+			continue
+		}
+		hrefs[pack.OfferID] = href
+	}
+	return hrefs
 }
 
 func (s *Site) serveNotFound(w http.ResponseWriter, r *http.Request) {

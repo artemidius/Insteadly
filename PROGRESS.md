@@ -63,6 +63,19 @@
   live provider verification, Stripe/mock-data/Resend/final-legal work is claimed. Live
   email/Google, Apple configuration and phone billing remain owner/deployment checks
   recorded in `docs/evidence/phase6c/`.
+- **Phase 6 Stage 6D (Stripe test-mode purchase, credits, receipts and purchase history):**
+  implemented on `phase6/payments-test`; [PR #43](https://github.com/artemidius/Insteadly/pull/43)
+  open; live deployment is an owner action. Adds
+  `INSTEADLY_CATALOGUE_MODE` (`shipping` default, `payment_test` development-only and
+  production-refused), the payment-test catalogue adapter derived from the shipping seed
+  (inclusive test tax, at-vienna test market, certified `de` language only), the shared
+  purchasability rule, public pricing per-pack Buy entries with test-mode/test-market
+  notices, CreditsPage pack/market preselection and richer purchase history. The
+  `charge.succeeded` receipt/tax metadata path is covered; the shipping seed stays
+  fail-closed and calls stay disabled. `make verify` PASS; 144 Vitest tests PASS; 112
+  Playwright tests PASS; embedded `make build` PASS. No host deployment, live Stripe
+  purchase/refund evidence, live tax/consumer terms, mock directory/call data or
+  final-production claim is made; those remain owner/6E/6F actions.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);

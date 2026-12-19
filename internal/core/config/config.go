@@ -43,6 +43,7 @@ type Config struct {
 	IntakeAssistant IntakeAssistant
 	CallCards       CallCards
 	CallPacks       CallPacks
+	Catalogue       Catalogue
 	Calls           Calls
 	Transcript      Transcript
 	Translator      Translator
@@ -278,6 +279,14 @@ type CallPacks struct {
 	StripeCreditsWebhookSecret string // secret; separate pack endpoint secret
 }
 
+// Catalogue selects the server pack/market source. "shipping" is the default embedded
+// seed. "payment_test" is the development-only payment-test overlay (test-mode checkout
+// and a labelled test market); it is refused in production and never selectable per
+// request.
+type Catalogue struct {
+	Mode string // "shipping" | "payment_test"
+}
+
 // Calls configures the Stage 4A call-request scheduler. Enabled is the master feature
 // switch and defaults false; missing legal/directory/market gates still fail closed.
 type Calls struct {
@@ -390,6 +399,7 @@ var (
 	notifyProviders            = []string{"off", "log", "webhook"}
 	intakeAssistantProviders   = []string{"off", "openai", "deepseek"}
 	callPackModes              = []string{"disabled", "test"}
+	catalogueModes             = []string{"shipping", "payment_test"}
 	notifyChannels             = []string{"email", "sms"}
 	translatorProviders        = []string{"off", "openai", "deepseek"}
 	notificationEmailProviders = []string{"off", "log"}
@@ -506,6 +516,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: call_cards.max_credit_spend: must be at least 1")
 	}
 	if err := c.validateCallPacks(); err != nil {
+		return err
+	}
+	if err := c.validateCatalogue(); err != nil {
 		return err
 	}
 	if err := c.validateCalls(); err != nil {
@@ -886,6 +899,45 @@ func (c Config) validateCallPacks() error {
 	}
 	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
 		return fmt.Errorf("config: call_packs mode test requires http.public_url for checkout redirect URLs")
+	}
+	return nil
+}
+
+// validateCatalogue enforces the payment-test catalogue boundary. The default shipping
+// source is always valid; payment_test requires development, test-mode pack checkout, a
+// test-scoped Stripe key and the separate webhook/public URL, and refuses enabled calls.
+func (c Config) validateCatalogue() error {
+	mode := strings.TrimSpace(c.Catalogue.Mode)
+	if mode == "" {
+		mode = "shipping"
+	}
+	if err := checkEnum("catalogue.mode", mode, catalogueModes); err != nil {
+		return err
+	}
+	if mode != "payment_test" {
+		return nil
+	}
+	environment := c.Environment
+	if environment == "" {
+		environment = "development"
+	}
+	if environment == "production" {
+		return fmt.Errorf("config: catalogue.mode=payment_test is refused in production")
+	}
+	if c.CallPacks.Mode != "test" {
+		return fmt.Errorf("config: catalogue.mode=payment_test requires call_packs.mode=test")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_test_") {
+		return fmt.Errorf("config: catalogue.mode=payment_test requires a test-mode stripe.secret_key with prefix sk_test_")
+	}
+	if strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret) == "" {
+		return fmt.Errorf("config: catalogue.mode=payment_test requires stripe.credits_webhook_secret")
+	}
+	if strings.TrimSpace(c.HTTP.PublicURL) == "" {
+		return fmt.Errorf("config: catalogue.mode=payment_test requires http.public_url")
+	}
+	if c.Calls.Enabled {
+		return fmt.Errorf("config: catalogue.mode=payment_test is refused while calls.enabled is true")
 	}
 	return nil
 }
@@ -1319,6 +1371,7 @@ func (c Config) Summary() map[string]any {
 		"intake_assistant.timeout":              c.IntakeAssistant.Timeout.String(),
 		"call_cards.max_credit_spend":           c.CallCards.MaxCreditSpend,
 		"call_packs.mode":                       c.CallPacks.Mode,
+		"catalogue.mode":                        c.Catalogue.Mode,
 		"calls.enabled":                         c.Calls.Enabled,
 		"calls.tick":                            c.Calls.Tick.String(),
 		"calls.max_concurrent":                  c.Calls.MaxConcurrent,

@@ -124,3 +124,36 @@ func TestCLIReportIsReadOnlyAndPIIFree(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIOpenCatalogueUsesSelectedMode(t *testing.T) {
+	shipping, err := openCatalogue("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shippingSnapshot, err := shipping.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, market := range shippingSnapshot.Markets {
+		if market.ID == "at-vienna" && market.Enabled {
+			t.Fatal("default CLI catalogue must remain shipping/fail-closed")
+		}
+	}
+	paymentTest, err := openCatalogue("payment_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := paymentTest.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(snapshot.Version, "-payment-test") {
+		t.Errorf("CLI payment-test version = %q", snapshot.Version)
+	}
+	if len(snapshot.Markets) != 1 || !snapshot.Markets[0].Enabled || len(snapshot.Markets[0].CallLanguages) != 1 || snapshot.Markets[0].CallLanguages[0] != "de" {
+		t.Errorf("CLI payment-test market = %+v", snapshot.Markets)
+	}
+	if _, err := openCatalogue("bogus"); err == nil {
+		t.Fatal("unknown CLI catalogue mode accepted")
+	}
+}

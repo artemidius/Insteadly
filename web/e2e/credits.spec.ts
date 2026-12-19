@@ -1,8 +1,10 @@
 import AxeBuilder from '@axe-core/playwright'
 
+import { installFirebaseMock } from './firebase-mock'
 import { expect, test } from './support'
 
 const ACCOUNT = `http://127.0.0.1:${process.env.INSTEADLY_E2E_ACCOUNT_PORT || '18082'}`
+const PILOT = `http://127.0.0.1:${process.env.INSTEADLY_E2E_PILOT_PORT || '18083'}`
 
 test.use({ baseURL: ACCOUNT })
 
@@ -39,7 +41,7 @@ test.afterEach(async ({ request }) => {
   await request.get(`${ACCOUNT}/__e2e/credits?mode=test`)
 })
 
-test('test-mode purchase, balance, lot, ledger, receipt and refund', async ({ page }) => {
+test('public pricing CTA leads to the preselected test-mode purchase, balance, lot, ledger, receipt and refund', async ({ page }) => {
   const errors: string[] = []
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
@@ -49,11 +51,18 @@ test('test-mode purchase, balance, lot, ledger, receipt and refund', async ({ pa
   expect(headers.ok()).toBeTruthy()
   expect(headers.headers()['x-robots-tag']).toBe('noindex, nofollow')
 
-  await page.goto('/app/credits')
+  await page.goto('/en/pricing')
+  await expect(page.getByRole('heading', { name: 'Pricing' })).toBeVisible()
+  await expect(page.getByText(/Test mode: pricing and checkout use Stripe test mode only/)).toBeVisible()
+  await page.locator('a[href="/app/credits?pack=calls-5"]').click()
+  await expect(page).toHaveURL(/\/app\/credits\?pack=calls-5$/)
   await expect(page.getByRole('heading', { name: 'Call credits' })).toBeVisible()
   await expect(page.getByText(/Test mode: payments use Stripe test mode/)).toBeVisible()
-  const buy = page.getByRole('button', { name: 'Buy' }).first()
+  const selectedRow = page.locator('tr.credits-pack-selected')
+  await expect(selectedRow).toContainText('5')
+  const buy = selectedRow.getByRole('button', { name: 'Buy' })
   await expect(buy).toBeVisible()
+  await expect(buy).toBeFocused()
   await buy.click()
   await expect(page).toHaveURL(/\/__e2e\/fake-stripe\/checkout/)
   await page.getByRole('link', { name: 'Pay (test)' }).click()
@@ -79,6 +88,29 @@ test('test-mode purchase, balance, lot, ledger, receipt and refund', async ({ pa
   )
   expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
   expect(errors).toEqual([])
+})
+
+test('signed-out pricing Buy follows the auth return path to the preselected pack and phone gate', async ({ page }) => {
+  await installFirebaseMock(page, ACCOUNT)
+  const email = `credits-auth-${Date.now()}-${Math.random().toString(36).slice(2)}@example.test`
+  await page.goto('/en/pricing')
+  await page.locator('a[href="/app/credits?pack=calls-10"]').click()
+  await expect(page).toHaveURL(/\/app\/sign-in\?return=/)
+  const signIn = new URL(page.url())
+  expect(signIn.pathname).toBe('/app/sign-in')
+  expect(signIn.searchParams.get('return')).toBe('/app/credits?pack=calls-10')
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill('password123')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/app\/consent$/)
+  await page.getByRole('checkbox').nth(0).check()
+  await page.getByRole('checkbox').nth(1).check()
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page).toHaveURL(/\/app\/credits\?pack=calls-10$/)
+  const selectedRow = page.locator('tr.credits-pack-selected')
+  await expect(selectedRow).toContainText('10')
+  await expect(selectedRow.getByRole('button', { name: 'Buy' })).toBeDisabled()
+  await expect(page.getByText(/Verify your phone in your account before buying call credits/)).toBeVisible()
 })
 
 test('cancel and failed payment states are display-only', async ({ page }) => {
@@ -126,6 +158,38 @@ test('keyboard purchase and public-pricing navigation path', async ({ page }) =>
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/en\/pricing$/)
   await expect(page.getByRole('heading', { name: 'Pricing' })).toBeVisible()
+})
+
+test.describe('credits expiry via the fixture clock', () => {
+  test.use({ baseURL: PILOT })
+
+  test('advancing past validity expires the lot and records an expire entry', async ({ page, request }) => {
+    await request.get(`${PILOT}/__e2e/clock?reset=1`)
+    try {
+      await seed(page)
+      await page.goto('/app/credits?pack=calls-5')
+      const selectedRow = page.locator('tr.credits-pack-selected')
+      await expect(selectedRow).toContainText('5')
+      await selectedRow.getByRole('button', { name: 'Buy' }).click()
+      await expect(page).toHaveURL(/\/__e2e\/fake-stripe\/checkout/)
+      await page.getByRole('link', { name: 'Pay (test)' }).click()
+      await expect(page).toHaveURL(/\/app\/credits\?checkout=success&purchase=/)
+      await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
+      const balance = page.locator('section[aria-labelledby="credits-balance-heading"]')
+      await expect(balance.getByText('Active').first()).toBeVisible()
+      await expect(balance.locator('dd').first()).toHaveText('5')
+
+      expect((await request.get(`${PILOT}/__e2e/clock?advance_seconds=${60 * 24 * 60 * 60}`)).status()).toBe(204)
+      await page.reload()
+      await expect(page.getByRole('heading', { name: 'Call credits' })).toBeVisible()
+      await expect(balance.getByText('Expired').first()).toBeVisible()
+      await expect(balance.locator('dd').first()).toHaveText('0')
+      await expect(page.getByText('Expire').first()).toBeVisible()
+      await expect(balance.getByText('Active')).toHaveCount(0)
+    } finally {
+      await request.get(`${PILOT}/__e2e/clock?reset=1`)
+    }
+  })
 })
 
 test.describe('credits mobile and synthetic RTL', () => {

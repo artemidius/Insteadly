@@ -12,16 +12,23 @@ credit entitlement.
 | Env | Default | Contract |
 |---|---|---|
 | `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled` or `test`; there is no `live` value. `test` is refused in production. |
+| `INSTEADLY_CATALOGUE_MODE` | `shipping` | `shipping` or `payment_test`. `payment_test` is development-only, requires test pack mode with a test key/webhook/public URL and `calls.enabled=false`, and is refused in production. |
 | `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. Pack mode requires a test-mode `sk_test_…` key; live/restricted-live keys are rejected. |
 | `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET` | empty | Separate pack webhook secret; required in test mode. |
 | `INSTEADLY_HTTP_PUBLIC_URL` | unchanged | Required to derive Checkout success/cancel URLs. |
 
 Checkout additionally requires an active server-catalogue offer with a non-null test
 `stripe_price_id`, final tax treatment (`inclusive`/`exclusive`) and an enabled market with
-all gates true. The shipping seed keeps `tax_treatment=pending_review` and the at-vienna
-market disabled; the test-only catalogue fixture enables the market and final tax
-treatment. The production composition never imports the fixture. Real test-mode Price IDs
-are server-only catalogue data and are never exposed in a public/owner projection.
+all gates true. That rule lives in one shared `catalogue.PackPurchasable` helper used by
+checkout and the public pricing renderer. The shipping seed keeps
+`tax_treatment=pending_review` and the at-vienna market disabled, so shipping pricing
+renders no per-pack Buy action. The development-only `payment_test` catalogue derives
+every offer fact from the shipping seed and applies only the test overlay (inclusive tax,
+the at-vienna test market with all gates true and the certified call language `de`). It is
+not the test-only `fixture` package; the fixture shares the same overlay with its broader
+language list and its own version marker. The production composition never imports the
+fixture. Real test-mode Price IDs are server-only catalogue data and are never exposed in
+a public/owner projection.
 
 Normal tests use an in-repo fake Stripe HTTP server and signed synthetic webhooks. No real
 Stripe/Firebase/telephony/LLM network request is made by `make verify`,
@@ -107,6 +114,48 @@ and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A
 `0007_call_requests_scheduling.sql`; Stage 4B adds `0008_transcript_segments.sql` for the
 current set `{1,2,4,5,6,7,8}`; version 3 stays absent. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
+
+## Stage 6D payment-test catalogue and public purchase entry
+
+`INSTEADLY_CATALOGUE_MODE` selects `shipping` (default) or `payment_test`. The latter is
+accepted only with `INSTEADLY_ENVIRONMENT=development`, `INSTEADLY_CALL_PACKS_MODE=test`,
+a `sk_test_…` key, the separate pack webhook secret, `INSTEADLY_HTTP_PUBLIC_URL` and
+`INSTEADLY_CALLS_ENABLED=false`. Config loading and `app.New` both refuse it in production
+or with an incomplete combination. It is selectable only at startup: no request, route,
+feature toggle or admin API enables it. `cmd/insteadly-credits` uses the same mode so
+inspect/expire/reconcile read the same catalogue and purchase market data as the server.
+
+The payment-test source wraps `catalogue/embedded` and copies the snapshot, then overlays
+final `inclusive` tax for the three active offers, enables at-vienna with all gates and
+only the certified `de` call language, and suffixes the catalogue version with
+`-payment-test`. Missing expected offers or the expected market fail startup. The shipping
+seed remains unchanged and fail-closed. The test composition does not enable calls or a
+real directory; Stage 6E owns any mock directory/call composition.
+
+The public pricing page renders a per-pack **Buy** link only when the shared purchasability
+rule says Checkout would accept the pack. The server-generated target is
+`/app/credits?pack=<offer_id>` (and `market=<id>` only when needed to disambiguate);
+content JSON still cannot supply URLs or queries. While `payment_test` is selected, pricing
+shows a test-mode notice and the markets page labels the test market; there is no
+Product/Offer JSON-LD. The default/shipping pricing page keeps its page-level
+`/app/credits` CTA but renders no per-pack Buy action.
+
+`/app/credits` validates `pack` and optional `market` from the URL after the server packs
+load, preselects the matching market/pack, highlights and focuses the Buy control, and
+never auto-opens Checkout. Unknown pack values are explained and ignored. The owner
+purchase history shows pack credits/validity, status, amount/tax, refunded amount, date and
+the provider receipt link only when supplied.
+
+The separate pack webhook handles `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
+`checkout.session.expired`, `charge.succeeded`, `charge.refunded`,
+`charge.dispute.created` and `charge.dispute.closed`. `charge.succeeded` only updates
+receipt/tax metadata and never grants a second lot. The host test-mode endpoint must
+subscribe to this set.
+
+Local verification in Stage 6D uses the in-repo loopback fake Stripe server and signed
+synthetic events. The real test-mode host purchase/refund evidence remains an owner
+deployment action; this branch does not deploy or claim live-mode/tax/legal readiness.
 
 ## Managed Payments and tax test-mode gate
 
@@ -195,6 +244,7 @@ be run in a clean environment without the fixture selector:
 ```bash
 env -u INSTEADLY_E2E_REAL_STRIPE \
   INSTEADLY_CALL_PACKS_MODE=test \
+  INSTEADLY_CATALOGUE_MODE=payment_test \
   INSTEADLY_STRIPE_SECRET_KEY=sk_test_... \
   INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=whsec_... \
   INSTEADLY_HTTP_PUBLIC_URL=http://127.0.0.1:18082 \

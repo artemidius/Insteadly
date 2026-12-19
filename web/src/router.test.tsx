@@ -70,4 +70,12 @@ describe('safe return paths', () => {
     expect(pathWithReturn('/app/sign-up', 'https://evil.example')).toBe('/app/sign-up')
     expect(returnPathFromSearch('?return=https%3A%2F%2Fevil.example')).toBeNull()
   })
+
+  it('keeps the credits pack preselection through sign-in', () => {
+    const target = '/app/credits?pack=calls-10'
+    expect(safeAppPath(target)).toBe(target)
+    const link = signInPath(target)
+    expect(link).toBe('/app/sign-in?return=%2Fapp%2Fcredits%3Fpack%3Dcalls-10')
+    expect(returnPathFromSearch(new URL(link, 'https://insteadly.invalid').search)).toBe(target)
+  })
 })

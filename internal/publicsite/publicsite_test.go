@@ -16,6 +16,7 @@ import (
 	"time"
 
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
+	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/domain"
 )
@@ -74,6 +75,11 @@ func writeMapJSON(t *testing.T, fsys fstest.MapFS, name string, doc any) {
 // siteFor builds a Site with a fixed clock. An empty Origin stays empty (fail-closed).
 func siteFor(t *testing.T, fsys fs.FS, cfg config.PublicSite, snapshot *domain.CatalogueSnapshot) *Site {
 	t.Helper()
+	return siteForOptions(t, fsys, cfg, snapshot, Options{})
+}
+
+func siteForOptions(t *testing.T, fsys fs.FS, cfg config.PublicSite, snapshot *domain.CatalogueSnapshot, options Options) *Site {
+	t.Helper()
 	var source staticSource
 	if snapshot != nil {
 		source = staticSource{snapshot: *snapshot}
@@ -88,7 +94,7 @@ func siteFor(t *testing.T, fsys fs.FS, cfg config.PublicSite, snapshot *domain.C
 		}
 		source = staticSource{snapshot: snap}
 	}
-	site, err := newSite(cfg, source, fsys, func() time.Time { return fixedNow })
+	site, err := newSite(cfg, source, fsys, func() time.Time { return fixedNow }, options)
 	if err != nil {
 		t.Fatalf("newSite: %v", err)
 	}
@@ -256,13 +262,18 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 		"under a maximum set by the user",
 		"Hard per-call duration and retry caps apply.",
 		"Current product rule for using a credit",
-		`href="/app/credits" data-cta-id="pricing-pack-cta"`,
 		`href="/app/credits" data-cta-id="pricing-cta"`,
 		`href="/app/sign-up"`,
 	} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("pricing body missing %q", needle)
 		}
+	}
+	if strings.Contains(body, `data-cta-id="pricing-pack-cta"`) || strings.Contains(body, "?pack=") {
+		t.Error("shipping pricing rendered a per-pack Buy action")
+	}
+	if strings.Contains(body, "Test mode: pricing and checkout") {
+		t.Error("shipping pricing rendered a payment-test notice")
 	}
 	lower := strings.ToLower(body)
 	for _, forbidden := range []string{"checkout", "refund", "vat included", "buy now", "add to cart"} {
@@ -272,6 +283,111 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 	}
 	if strings.Contains(body, `"@type":"Product"`) || strings.Contains(body, `"@type":"Offer"`) {
 		t.Error("pricing emits Product/Offer JSON-LD while not purchasable")
+	}
+}
+
+func TestPaymentTestPricingRendersServerGeneratedBuyEntriesAndTestNotices(t *testing.T) {
+	source, err := paymenttest.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := source.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := siteForOptions(t, embeddedFS, defaultCfg(), &snapshot, Options{CheckoutEnabled: true, PaymentTest: true})
+	rec := request(t, site, http.MethodGet, "/en/pricing", "example.test")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pricing status = %d", rec.Code)
+	}
+	body := bodyOf(rec)
+	for _, offer := range []string{"calls-5", "calls-10", "calls-20"} {
+		needle := `href="/app/credits?pack=` + offer + `"`
+		if !strings.Contains(body, needle) {
+			t.Errorf("pricing missing Buy entry %q", needle)
+		}
+	}
+	if !strings.Contains(body, "Test mode: pricing and checkout use Stripe test mode only.") {
+		t.Error("pricing missing payment-test notice")
+	}
+	if !strings.Contains(body, `aria-label="Buy 5 call credits"`) {
+		t.Error("pack Buy action lacks its accessible pack label")
+	}
+	if strings.Contains(body, `"@type":"Product"`) || strings.Contains(body, `"@type":"Offer"`) {
+		t.Error("payment-test pricing emits Product/Offer JSON-LD")
+	}
+
+	markets := bodyOf(request(t, site, http.MethodGet, "/en/markets", "example.test"))
+	if !strings.Contains(markets, "Test market — not open for live calls") {
+		t.Error("markets page missing test-market label")
+	}
+	if strings.Contains(markets, "Open for requests") {
+		t.Error("payment-test markets page claims a launched market")
+	}
+}
+
+func TestPricingOmitsBuyWhenCheckoutCannotAcceptThePack(t *testing.T) {
+	source, err := paymenttest.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := source.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		snapshot *domain.CatalogueSnapshot
+		options  Options
+	}{
+		"checkout disabled": {snapshot: &snapshot, options: Options{PaymentTest: true}},
+		"shipping market": {
+			snapshot: nil,
+			options:  Options{CheckoutEnabled: true, PaymentTest: false},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			site := siteForOptions(t, embeddedFS, defaultCfg(), tc.snapshot, tc.options)
+			body := bodyOf(request(t, site, http.MethodGet, "/en/pricing", "example.test"))
+			if strings.Contains(body, "?pack=") || strings.Contains(body, `data-cta-id="pricing-pack-cta"`) {
+				t.Error("pricing rendered Buy although checkout cannot accept the pack")
+			}
+		})
+	}
+}
+
+func TestPricingEntryHrefAllowlist(t *testing.T) {
+	for _, tc := range []struct {
+		offer, market string
+		ok            bool
+		want          string
+	}{
+		{offer: "calls-5", ok: true, want: "/app/credits?pack=calls-5"},
+		{offer: "calls-5", market: "at-vienna", ok: true, want: "/app/credits?market=at-vienna&pack=calls-5"},
+		{offer: "../admin", ok: false},
+		{offer: "calls-5", market: "at vienna", ok: false},
+		{offer: "", ok: false},
+	} {
+		got, ok := pricingEntryHref(tc.offer, tc.market)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("pricingEntryHref(%q, %q) = %q, %v; want %q, %v", tc.offer, tc.market, got, ok, tc.want, tc.ok)
+		}
+	}
+	for _, href := range []string{
+		"/app/credits?pack=calls-5", "/app/credits?pack=calls-5&market=at-vienna",
+		"/app/credits", "/app/", "/app/sign-in",
+	} {
+		if !allowedAppHref(href) {
+			t.Errorf("allowedAppHref(%q) = false", href)
+		}
+	}
+	for _, href := range []string{
+		"/app/credits?pack=../admin", "/app/credits?redirect=https://evil.example",
+		"/app/credits?pack=calls-5&market=../x", "/en/pricing", "https://evil.example/app/credits",
+		"/app/credits?pack=calls-5&pack=calls-10",
+	} {
+		if allowedAppHref(href) {
+			t.Errorf("allowedAppHref(%q) = true", href)
+		}
 	}
 }
 
@@ -983,7 +1099,7 @@ func TestCTALinksTargetAllowedAppRoutes(t *testing.T) {
 			t.Errorf("%s has no data-cta-id link", PagePath("en", page))
 		}
 		for _, match := range matches {
-			if !allowedAppPaths[match[1]] {
+			if !allowedAppHref(match[1]) {
 				t.Errorf("%s CTA %q targets disallowed path %q", PagePath("en", page), match[2], match[1])
 			}
 		}

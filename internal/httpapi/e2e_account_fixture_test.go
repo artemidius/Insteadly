@@ -247,7 +247,10 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	site, err := publicsite.New(cfg.PublicSite, testCatalogue)
+	site, err := publicsite.New(cfg.PublicSite, testCatalogue, publicsite.Options{
+		CheckoutEnabled: cfg.CallPacks.Mode == "test",
+		PaymentTest:     true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,6 +592,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 				http.Error(w, "purchase not found", http.StatusNotFound)
 				return
 			}
+			paymentIntentID := "pi_e2e_" + string(purchase.ID)
 			payload := fmt.Sprintf(`{
 				"id": "evt_e2e_paid_%s", "object": "event", "type": "checkout.session.completed",
 				"created": %d,
@@ -596,12 +600,29 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 					"id": %q, "object": "checkout.session", "payment_status": "paid",
 					"amount_subtotal": %d, "amount_total": %d, "total_details": {"amount_tax": 0},
 					"currency": "eur", "metadata": {"purchase_id": %q},
-					"payment_intent": {"id": %q, "latest_charge": {"receipt_url": "https://receipt.e2e.test/%s"}},
+					"payment_intent": {"id": %q},
 					"invoice": {"id": "in_e2e_%s"}
 				}}
 			}`, purchase.ID, time.Now().Unix(), sessionID, purchase.PriceMinor, purchase.PriceMinor,
-				purchase.ID, "pi_e2e_"+string(purchase.ID), purchase.ID, purchase.ID)
+				purchase.ID, paymentIntentID, purchase.ID)
 			if err := signAndPostPackEvent(payload); err != nil {
+				http.Error(w, "fake webhook failed", http.StatusInternalServerError)
+				return
+			}
+			// A separate charge.succeeded event carries the receipt metadata, matching the
+			// event set the host test endpoint must subscribe to.
+			chargePayload := fmt.Sprintf(`{
+				"id": "evt_e2e_charge_%s", "object": "event", "type": "charge.succeeded",
+				"created": %d,
+				"data": {"object": {
+					"id": "ch_e2e_%s", "object": "charge", "amount": %d, "amount_refunded": 0,
+					"paid": true, "currency": "eur", "receipt_url": "https://receipt.e2e.test/%s",
+					"metadata": {"purchase_id": %q},
+					"payment_intent": {"id": %q}
+				}}
+			}`, purchase.ID, time.Now().Unix(), purchase.ID, purchase.PriceMinor,
+				purchase.ID, purchase.ID, paymentIntentID)
+			if err := signAndPostPackEvent(chargePayload); err != nil {
 				http.Error(w, "fake webhook failed", http.StatusInternalServerError)
 				return
 			}

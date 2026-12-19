@@ -35,6 +35,7 @@ type packRow struct {
 	Credits  int
 	Price    string
 	Validity string
+	BuyHref  string
 }
 
 type marketRow struct {
@@ -297,6 +298,7 @@ type renderOptions struct {
 	host             string
 	nonce            string
 	packs            []domain.PackOffer
+	packBuyHrefs     map[string]string
 	markets          []domain.Market
 	catalogueVersion string
 	notFound         bool
@@ -324,7 +326,14 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 	resolve := func(text string) string {
 		return resolveLegalTokens(text, s.content.Identity, draftToken, page.Reviewed)
 	}
-	blocks := make([]blockView, 0, len(page.Blocks))
+	blocks := make([]blockView, 0, len(page.Blocks)+1)
+	if page.ID == "pricing" && s.options.PaymentTest {
+		blocks = append(blocks, blockView{
+			Type:    "notice",
+			Variant: "warning",
+			Text:    messages["pricing_test_mode_notice"],
+		})
+	}
 	for _, block := range page.Blocks {
 		bv := blockView{
 			Type:    block.Type,
@@ -367,17 +376,24 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 				} else {
 					validity += messages["validity_month_other"]
 				}
-				bv.Packs = append(bv.Packs, packRow{
+				row := packRow{
 					Credits:  pack.Credits,
 					Price:    formatPrice(locale.Code, pack.Currency, pack.PriceMinor),
 					Validity: validity,
-				})
+				}
+				if href := opts.packBuyHrefs[pack.OfferID]; href != "" {
+					row.BuyHref = href
+				}
+				bv.Packs = append(bv.Packs, row)
 			}
 		case "market_table":
 			for _, market := range opts.markets {
 				availability := messages["market_unavailable"]
 				if market.Enabled && market.Gates.All() {
 					availability = messages["market_available"]
+					if s.options.PaymentTest {
+						availability = messages["market_test_label"]
+					}
 				}
 				bv.Markets = append(bv.Markets, marketRow{
 					City:         market.City,

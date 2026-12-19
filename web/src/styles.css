@@ -682,6 +682,10 @@ legend {
   overflow-wrap: anywhere;
 }
 
+.credits-table tr.credits-pack-selected {
+  background: #eef4ff;
+}
+
 .credits-table thead th {
   font-size: 0.75rem;
   text-transform: uppercase;
