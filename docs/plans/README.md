@@ -87,7 +87,7 @@ https://insteadly.org as each stage merges):
 | 2 | 6C — real Firebase auth (email/Google/Apple), consent, phone-verification attempt + blocker report, app shell and new personal dashboard replacing the legacy order landing | `phase6/auth-app` | `docs/plans/6c-auth-app.md` | 🔵 implemented; [PR #41](https://github.com/artemidius/Insteadly/pull/41) open (owner live deployment pending) |
 | 3 | 6D — Stripe test-mode pricing/checkout, credit grants/expiry, balance, receipts and purchase history | `phase6/payments-test` | `docs/plans/6d-payments-test.md` | planned |
 | 4 | 6E — clearly separated mock-backed directory/search, call cards + assistant, requests, live transcript, outcomes and appointments | `phase6/mock-flows-1` / `phase6/mock-flows-2` | `docs/plans/6e-mock-flows.md` | 6E1 merged; 6E2 implemented (PR open) |
-| 5 | 6F — Resend email integration (`Insteadly <contact@insteadly.org>`, public contact `contact@insteadly.org`), live deployment, browser/E2E verification, screenshots, docs and final acceptance record | `phase6/email-launch` | `docs/plans/6f-email-launch.md` | 🔵 implemented; PR open (owner live deployment pending) |
+| 5 | 6F — Resend email integration (`Insteadly <contact@insteadly.org>`, public contact `contact@insteadly.org`), live deployment, browser/E2E verification, screenshots, docs and final acceptance record | `phase6/email-launch` | `docs/plans/6f-email-launch.md` | 🔵 implemented; [PR #46](https://github.com/artemidius/Insteadly/pull/46) open (owner live deployment pending) |
 
 The visual baseline recovered from the host backup is recorded under
 `docs/design/placeholder-baseline/`. Real legal identity/documents, real directory,

@@ -91,7 +91,8 @@
   purchase/refund evidence, live tax/consumer terms, mock directory/call data or
   final-production claim is made; those remain owner/6E/6F actions.
 - **Phase 6 Stage 6F (Resend transactional email and launch evidence):** implemented on
-  `phase6/email-launch`; PR open; owner deployment and live verification pending. Adds the
+  `phase6/email-launch`; [PR #46](https://github.com/artemidius/Insteadly/pull/46) open;
+  owner deployment and live verification pending. Adds the
   config-selectable Resend sender (`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=resend` plus
   the secret `INSTEADLY_RESEND_API_KEY`), presence-only key reporting in the preflight
   and config summary, the checked-in provisional/not-owner-reviewed notification policy

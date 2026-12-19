@@ -1,6 +1,6 @@
 # Stage 6F — Resend transactional email and final Phase 6 launch evidence
 
-**Status:** implemented (code/config/tests/docs) · 2026-12-19; owner deployment and live verification pending
+**Status:** implemented (code/config/tests/docs) · 2026-12-19; [PR #46](https://github.com/artemidius/Insteadly/pull/46) open; owner deployment and live verification pending
 **Branch:** `phase6/email-launch`
 **Base:** current `main` after 6B–6E are merged and deployed
 **Parent plan:** [mvp-phase6.md](mvp-phase6.md) §0, §5.6, §5.7

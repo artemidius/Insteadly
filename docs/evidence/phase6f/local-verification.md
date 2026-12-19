@@ -1,7 +1,7 @@
 # Phase 6F — local implementation verification
 
 **Branch:** `phase6/email-launch` (clean worktree `/Users/q/Insteadly-wt-email-launch`, base
-`origin/main` `da53ad8`)
+`origin/main` `da53ad8`) · **PR:** [PR #46](https://github.com/artemidius/Insteadly/pull/46)
 **Date:** 2026-12-19 (Europe/Vienna)
 **Environment:** development/test only. **No host deployment, production flip, live Resend
 call, real email, real user data or credential was used.** The real host deployment,
