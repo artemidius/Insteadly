@@ -100,7 +100,7 @@
   added. G1/G2/D6/phone/Firebase/deployment gates remain open. See
   [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
 - **MVP Phase 2 Stage 3B (Stripe test-mode packs, purchases and expiring credits): in
-  review/open on `feat/mvp-phase3b`.** Adds a separate pack payment port/adapter/webhook
+  review/open — [PR #31](https://github.com/artemidius/Insteadly/pull/31).** Adds a separate pack payment port/adapter/webhook
   (legacy `Order.MarkPaid` and `/webhooks/payments/stripe` untouched), server-catalogue
   test Price bindings, idempotent one-time Checkout, purchases with one expiring
   per-purchase lot, append-only grant/reserve/consume/release/expire/refund/adjustment

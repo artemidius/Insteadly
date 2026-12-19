@@ -106,7 +106,7 @@ scheduler/appointment-creation behavior is included. All G1/G2/D6/phone/Firebase
 deployment gates remain open. See
 [docs/directory-and-call-cards.md](docs/directory-and-call-cards.md).
 
-**MVP Phase 2 Stage 3B** (in review/open, `feat/mvp-phase3b`) adds the separate test-mode
+**MVP Phase 2 Stage 3B** (in review/open, [PR #31](https://github.com/artemidius/Insteadly/pull/31), `feat/mvp-phase3b`) adds the separate test-mode
 call-pack payment path: server-catalogue test Price bindings, idempotent one-time Checkout,
 a signed separate pack webhook, purchases with exactly one expiring per-purchase credit
 lot, an append-only grant/reserve/consume/release/expire/refund/adjustment ledger,
