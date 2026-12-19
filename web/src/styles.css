@@ -491,6 +491,10 @@ textarea {
   margin-inline: auto;
 }
 
+.page-body > * {
+  min-inline-size: 0;
+}
+
 .card-form {
   display: grid;
   gap: 0.6rem;
@@ -654,6 +658,8 @@ legend {
 
 .credits-table-wrap {
   overflow-x: auto;
+  max-inline-size: 100%;
+  min-inline-size: 0;
   margin-block: 0.75rem;
 }
 
