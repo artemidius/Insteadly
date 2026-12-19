@@ -64,7 +64,8 @@
   email/Google, Apple configuration and phone billing remain owner/deployment checks
   recorded in `docs/evidence/phase6c/`.
 - **Phase 6 Stage 6D (Stripe test-mode purchase, credits, receipts and purchase history):**
-  implemented on `phase6/payments-test` (PR open); live deployment is an owner action. Adds
+  implemented on `phase6/payments-test`; [PR #43](https://github.com/artemidius/Insteadly/pull/43)
+  open; live deployment is an owner action. Adds
   `INSTEADLY_CATALOGUE_MODE` (`shipping` default, `payment_test` development-only and
   production-refused), the payment-test catalogue adapter derived from the shipping seed
   (inclusive test tax, at-vienna test market, certified `de` language only), the shared
