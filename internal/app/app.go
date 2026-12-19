@@ -478,7 +478,7 @@ func New(cfg config.Config) (*App, error) {
 			transcriptSink = transcriptService
 		}
 		callsService.Runner = callsdemo.New(callsdemo.Config{
-			Attempts: callFactory.CallAttemptStore(), Transcript: transcriptSink, Pacing: -1,
+			Attempts: callFactory.CallAttemptStore(), Transcript: transcriptSink, Pacing: callsdemo.DemoPacing,
 		})
 	} else if cfg.Calls.Enabled {
 		attemptStore := callFactory.CallAttemptStore()

@@ -24,7 +24,12 @@ Observed: exit 1,
 `config: demo.mode=mock is refused in production`.
 The app-level refusal is also covered by `TestStage6EDemoCompositionRefusesUnsafeConfigs`.
 
-## Loopback real binary smoke (demo recipe; accounts off)
+## Documented demo recipe and the real-Firebase blocker
+
+The documented recipe is development-only: `auth.mode=firebase`, 6C's
+`INSTEADLY_AUTH_TEST_PHONE_FALLBACK`, `catalogue.mode=payment_test`,
+`call_packs.mode=test` with test keys, `demo.mode=mock`, loopback/local storage and stub
+providers. The loopback binary was started with that recipe (fake/non-secret values only):
 
 ```sh
 INSTEADLY_ENVIRONMENT=development INSTEADLY_DEMO_MODE=mock \
@@ -32,33 +37,53 @@ INSTEADLY_CATALOGUE_MODE=payment_test INSTEADLY_CALL_PACKS_MODE=test \
 INSTEADLY_STRIPE_SECRET_KEY=sk_test_local_demo_only \
 INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=whsec_local_demo_only \
 INSTEADLY_HTTP_PUBLIC_URL=https://example.test \
-INSTEADLY_HTTP_ADDR=127.0.0.1:18090 \
+INSTEADLY_HTTP_ADDR=127.0.0.1:18091 \
 INSTEADLY_STORAGE_LOCAL_DIR=<disposable /tmp demo dir> \
-INSTEADLY_AUTH_MODE=off \
+INSTEADLY_AUTH_MODE=firebase INSTEADLY_AUTH_METHODS=password,phone \
+INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true \
+INSTEADLY_FIREBASE_PROJECT_ID=demo-insteadly \
+INSTEADLY_FIREBASE_API_KEY=public-demo-key \
+INSTEADLY_FIREBASE_AUTH_DOMAIN=demo-insteadly.firebaseapp.com \
+INSTEADLY_FIREBASE_APP_ID=1:123456:web:demo \
+INSTEADLY_PUBLIC_SITE_ORIGIN=http://127.0.0.1:18091 \
 INSTEADLY_TELEPHONY_PROVIDER=stub INSTEADLY_STT_PROVIDER=stub \
 INSTEADLY_TTS_PROVIDER=stub INSTEADLY_DIALOGUE_PROVIDER=stub \
 INSTEADLY_TRANSLATOR_PROVIDER=off INSTEADLY_INTAKE_ASSISTANT_PROVIDER=off \
-INSTEADLY_PUBLIC_SITE_ORIGIN=http://127.0.0.1:18090 ./bin/insteadly
+./bin/insteadly
 ```
 
-Observed:
+Observed: exit 1,
+`identity provider: firebase identity: initialize auth client`.
+This is the precise blocked condition: no real Firebase Admin credentials/service
+account and no Firebase Auth emulator are available on this machine, so the real binary
+cannot verify Firebase ID tokens. No credentials were invented or fetched and no
+`auth.mode=off` substitution is used as evidence.
 
-- `/healthz` → 200 (`auth: off`, all speech/dialogue providers `stub`).
-- `/api/v1/public/client-config` → `demo.mode=mock`, `auth.mode=off`.
-- `POST /api/v1/demo/seed` without a session → 501 (account middleware; the route exists
-  only in demo mode). With `INSTEADLY_AUTH_MODE=off` accounts are disabled, so seeding is
-  not usable from this smoke; the authenticated seed is exercised by the browser fixture
-  (`INSTEADLY_E2E_DEMO=1`, test-only identity provider on loopback).
-- The demo composition forces `calls.enabled`, the mock runner, the real scheduler,
-  transcript capture with a 24h demo retention, the demo translator and the in-app-only
-  notification policy. The durable dialing switch is enabled only with that mock runner;
-  no real telephony adapter is composed for calls.
+## app.New demo composition end-to-end (loopback test identity fixture)
 
-Phone/fallback state: the loopback binary used auth off (no accounts, no test marker).
-The browser demo fixture used 6C's test-only phone marker; the Go gate accepts it only
-when `demo.mode=mock` and the 6C fallback flag is on, and the real call path never does.
-No real verified phone is claimed. SMS/provider verification remains the known 6C
-billing-blocked owner gate.
+With real Firebase credentials unavailable, the loopback test identity fixture lives in
+`internal/app/demo_test.go`
+(`TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity`). It uses the composition
+root's existing unexported test identity-provider seam (the same seam used by the
+existing Firebase app tests; no environment switch can select it) and runs the real
+`app.New` demo composition with `auth.mode=firebase`, `auth.test_phone_fallback=true`, the
+6D payment-test catalogue and stub providers. The test then:
+
+1. exchanges a loopback fake identity token for a real app session/account;
+2. records 6C's isolated test-phone marker (`PhoneTestVerified=true`,
+   `PhoneVerified=false`) and proves the demo composition allows it for mock calls;
+3. creates the first-run demo data through `app.DemoSeeder` (the same seeder the
+   `POST /api/v1/demo/seed` route invokes) and verifies a completed `booked` request,
+   four-segment transcript with ready translations, one appointment and one in-app
+   notification, with no purchase;
+4. asserts the runner is the non-dialling `*callsdemo.Runner` with the shared positive
+   `callsdemo.DemoPacing` (250ms), the same constant used by the browser fixture.
+
+The actual HTTP route `POST /api/v1/demo/seed` is exercised end-to-end by the browser
+fixture below (account session + test-phone marker, 404 outside demo, 403 without the
+phone gate), and `TestDemoSeedRouteOnlyExistsInDemoMode` pins its registration/middleware
+boundary. No real Firebase credential, provider, phone verification or network call is
+claimed. SMS/provider verification remains the known 6C billing-blocked owner gate.
 
 ## Browser fixture
 
@@ -87,6 +112,11 @@ directory.
 - `cd web && npx playwright test e2e/mock-flows.spec.ts` → 2 PASS.
 - `cd web && npx playwright test e2e/mock-flows-evidence.spec.ts` → 1 PASS (12 screenshots).
 - `cd web && npm run test:e2e` → 115 Playwright tests PASS (including existing suites).
-- `go test ./internal/app -run TestStage6EDemoSeedCreatesLabelledDataIdempotently` → PASS
-  (one grant, one completed seeded request/transcript/appointment/in-app notification,
-  one draft card, no purchases; repeat seed is idempotent).
+- `go test ./internal/app -run TestStage6E -count=1` → PASS, including:
+  `TestStage6EDemoSeedCreatesLabelledDataIdempotently` (one grant, one completed seeded
+  request/transcript/appointment/in-app notification, one draft card, no purchases;
+  repeat seed is idempotent), `TestStage6EDemoSeedIsConcurrentSingleFlight` (two
+  concurrent seed calls produce one request/card set and one grant),
+  `TestStage6EDemoAppNewCompositionEndToEndWithTestIdentity` (app.New composition with
+  Firebase auth + 6C test-phone fallback) and
+  `TestStage6ENonDemoCallCompositionNeverAllowsTestMarker`.

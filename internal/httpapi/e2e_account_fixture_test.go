@@ -417,7 +417,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	var callsRunner calls.Runner = &e2eCallsRunner{store: store, now: clockNow, transcript: transcriptService}
 	if demoMode {
 		callsRunner = callsdemo.New(callsdemo.Config{
-			Attempts: store.CallAttemptStore(), Transcript: transcriptService, Clock: clockNow, Pacing: 150 * time.Millisecond,
+			Attempts: store.CallAttemptStore(), Transcript: transcriptService, Clock: clockNow, Pacing: callsdemo.DemoPacing,
 		})
 	}
 	callsService := &calls.Service{

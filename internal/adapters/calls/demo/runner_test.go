@@ -96,3 +96,15 @@ func TestMockRunnerNeedsAttemptStoreOnly(t *testing.T) {
 		t.Fatal("New returned nil")
 	}
 }
+
+func TestDemoPacingIsPositiveAndTheDefault(t *testing.T) {
+	if DemoPacing <= 0 {
+		t.Fatalf("DemoPacing = %v, want a positive observable pacing", DemoPacing)
+	}
+	if got := New(Config{}).Pacing(); got != DemoPacing {
+		t.Fatalf("default pacing = %v, want %v", got, DemoPacing)
+	}
+	if got := New(Config{Pacing: -1}).Pacing(); got >= 0 {
+		t.Fatalf("test pacing = %v, want negative (no sleeps)", got)
+	}
+}

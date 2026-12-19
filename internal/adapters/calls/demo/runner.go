@@ -14,9 +14,10 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-// defaultPacing keeps the browser journey observable while staying short. A negative
-// pacing disables sleeps entirely (Go tests).
-const defaultPacing = 400 * time.Millisecond
+// DemoPacing is the shared short demo pacing used by both the app.New demo composition
+// and the browser fixture. It keeps the calling state and progressive transcript
+// observable while staying short. A negative pacing disables sleeps entirely (Go tests).
+const DemoPacing = 250 * time.Millisecond
 
 const (
 	disclosureDE   = "Guten Tag, ich bin ein KI-Assistent. Dieser Anruf ist ein Demo-Anruf mit Demo-Daten."
@@ -49,13 +50,22 @@ type Runner struct {
 func New(cfg Config) *Runner {
 	pacing := cfg.Pacing
 	if pacing == 0 {
-		pacing = defaultPacing
+		pacing = DemoPacing
 	}
 	clock := cfg.Clock
 	if clock == nil {
 		clock = time.Now
 	}
 	return &Runner{attempts: cfg.Attempts, transcript: cfg.Transcript, clock: clock, pacing: pacing}
+}
+
+// Pacing returns the effective runner pacing (positive for the demo composition,
+// negative when a Go test disabled sleeps).
+func (r *Runner) Pacing() time.Duration {
+	if r == nil {
+		return 0
+	}
+	return r.pacing
 }
 
 // Run advances the durable attempt through dialing, ringing, in_call and finished. It
