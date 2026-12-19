@@ -51,7 +51,7 @@
   `make verify` PASS; 124 Vitest tests PASS; 98 Playwright tests PASS. No deploy/live smoke
   was run in that PR.
 - **Phase 6 Stage 6C (Firebase auth, app shell and personal dashboard):** implemented on
-  `phase6/auth-app` for PR review; live deployment is an owner action. Adds the Firebase-only
+  `phase6/auth-app`; [PR #41](https://github.com/artemidius/Insteadly/pull/41) open; live deployment is an owner action. Adds the Firebase-only
   customer shell and data-driven `/app/` dashboard, Account/Privacy split, forgot-password
   and verify-email flows, shared `ds-*` auth layout, and the retired legacy order/cookie SPA
   UI (`/dashboard` and `/orders` redirect to `/app/`; `/app/support` stays direct-only with no
