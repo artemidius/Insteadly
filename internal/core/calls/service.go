@@ -37,7 +37,11 @@ type CreditAPI interface {
 	Consume(ctx context.Context, in credits.ConsumeInput) (domain.CreditReservation, error)
 	Release(ctx context.Context, in credits.ReleaseInput) (domain.CreditReservation, error)
 	RequestCreditUsage(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID) (reserved, consumed int, err error)
+	RequestCreditUsageTx(tx ports.CreditTx, userID domain.UserID, requestID domain.CallRequestID) (reserved, consumed int, err error)
 	WithUserLock(ctx context.Context, userID domain.UserID, fn func() error) error
+	WithCreditTx(ctx context.Context, userID domain.UserID, fn func(ports.CreditTx) error) error
+	ConsumeTx(ctx context.Context, tx ports.CreditTx, in credits.ConsumeInput) (domain.CreditReservation, error)
+	ReleaseTx(ctx context.Context, tx ports.CreditTx, in credits.ReleaseInput) (domain.CreditReservation, error)
 	ReleaseOutstandingForRequest(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID, actor, reason string) error
 }
 
@@ -253,7 +257,12 @@ func (s *Service) Cancel(ctx context.Context, userID domain.UserID, id domain.Ca
 		case domain.RequestCancelled:
 			return req, CancelAlready, nil
 		case domain.RequestCalling:
-			updated, err := s.Store.MarkCancelRequested(ctx, userID, id, now)
+			var updated domain.CallRequest
+			err := s.Credits.WithUserLock(ctx, userID, func() error {
+				var cerr error
+				updated, cerr = s.Store.MarkCancelRequested(ctx, userID, id, now)
+				return cerr
+			})
 			if err == nil {
 				s.cancelActiveAttempt(ctx, userID, id, domain.ErrAbortConsumer)
 				s.publish(updated)
@@ -385,112 +394,141 @@ func appointmentFromAttempt(req domain.CallRequest, attempt domain.CallAttempt, 
 // finalizeAttempt applies the exact credit rule and the request/candidate terminal or
 // retry transaction. It is idempotent across crash/retry through deterministic keys.
 func (s *Service) finalizeAttempt(ctx context.Context, attempt domain.CallAttempt, runnerError bool) error {
-	req, err := s.Store.GetCallRequest(ctx, attempt.UserID, attempt.RequestID)
-	if err != nil {
-		return err
-	}
-	outcome := attempt.Outcome
-	if outcome == nil {
-		safe := domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "the call did not return a usable outcome"}
-		outcome = &safe
-	}
-	appointmentInvalid := false
-	var appointment *domain.Appointment
-	if outcome.Kind == domain.OutcomeBooked {
-		var ok bool
-		appointment, ok = appointmentFromAttempt(req, attempt, outcome)
-		if !ok {
-			appointmentInvalid = true
-			outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "appointment_invalid", Detail: "the confirmed booking could not be validated"}
-		}
-	}
-	if outcome.Kind == domain.OutcomeCallbackNeeded && outcome.CallbackAt == nil {
-		outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "the callback time was missing"}
-	}
-	// A durable owner cancel wins unless the attempt already produced a valid booked or
-	// callback terminal result. It must never fall through to a retry/requeue.
-	terminalBooked := (outcome.Kind == domain.OutcomeBooked && !appointmentInvalid) ||
-		outcome.Kind == domain.OutcomeCallbackNeeded
-	if req.CancelRequestedAt != nil && !terminalBooked {
-		outcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
-		appointment = nil
-		appointmentInvalid = false
-		runnerError = false
-	}
-	if appointmentInvalid {
-		runnerError = false
-	}
-	connected := attempt.ConnectedAt != nil
-	consume := !appointmentInvalid && ShouldConsumeCredit(attempt, outcome, runnerError)
-	// The decision is applied through the existing ledger service only.
-	if attempt.CreditReservationID != nil && s.Credits != nil {
-		if consume {
-			if _, err := s.Credits.Consume(ctx, credits.ConsumeInput{
-				UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID, CallID: &attempt.ID,
-				Actor: "calls", Reason: "connected call completed",
-				IdempotencyKey: "call-consume:" + string(attempt.ID),
-			}); err != nil {
-				return err
-			}
-		} else {
-			if _, err := s.Credits.Release(ctx, credits.ReleaseInput{
-				UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID,
-				Actor: "calls", Reason: safeReleaseReason(outcome, runnerError, connected),
-				IdempotencyKey: "call-release:" + string(attempt.ID),
-			}); err != nil {
-				return err
-			}
-		}
-	}
-	candidates, err := s.Store.ListCandidates(ctx, attempt.UserID, attempt.RequestID)
-	if err != nil {
-		return err
-	}
-	terminal := terminalOutcome(outcome)
-	if !terminal {
-		status, next, candidateStatus, done, err := s.retryDecision(ctx, req, attempt, outcome, candidates, runnerError, consume)
+	var published *domain.CallRequest
+	err := s.Credits.WithCreditTx(ctx, attempt.UserID, func(tx ports.CreditTx) error {
+		req, err := s.Store.GetCallRequest(ctx, attempt.UserID, attempt.RequestID)
 		if err != nil {
 			return err
 		}
-		if !done {
-			_, err = s.Store.FinalizeAttempt(ctx, domain.AttemptFinalization{
+		outcome := attempt.Outcome
+		if outcome == nil {
+			safe := domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "the call did not return a usable outcome"}
+			outcome = &safe
+		}
+		appointmentInvalid := false
+		var appointment *domain.Appointment
+		if outcome.Kind == domain.OutcomeBooked {
+			var ok bool
+			appointment, ok = appointmentFromAttempt(req, attempt, outcome)
+			if !ok {
+				appointmentInvalid = true
+				outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "appointment_invalid", Detail: "the confirmed booking could not be validated"}
+			}
+		}
+		if outcome.Kind == domain.OutcomeCallbackNeeded && outcome.CallbackAt == nil {
+			outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "error", Detail: "the callback time was missing"}
+		}
+		if appointmentInvalid {
+			runnerError = false
+		}
+		connected := attempt.ConnectedAt != nil
+		consume := !appointmentInvalid && ShouldConsumeCredit(attempt, outcome, runnerError)
+		candidates, err := s.Store.ListCandidates(ctx, attempt.UserID, attempt.RequestID)
+		if err != nil {
+			return err
+		}
+		// Decide whether the engine outcome is already terminal before considering a late
+		// owner cancel. Only a retryable/non-terminal result may be converted to
+		// completed/aborted/consumer; terminal booked/callback/aborted/failed/invalid
+		// outcomes keep their own source and credit treatment.
+		terminal := terminalOutcome(outcome)
+		terminalByRetry := false
+		var retryStatus, retryCandidateStatus string
+		var retryNext time.Time
+		if !terminal {
+			_, used, err := s.Credits.RequestCreditUsageTx(tx, attempt.UserID, attempt.RequestID)
+			if err != nil {
+				return err
+			}
+			if consume {
+				used++
+			}
+			var done bool
+			retryStatus, retryNext, retryCandidateStatus, done, err = s.retryDecision(req, attempt, outcome, candidates, runnerError, consume, used)
+			if err != nil {
+				return err
+			}
+			if done {
+				terminal = true
+				terminalByRetry = true
+			}
+		}
+		if req.CancelRequestedAt != nil && !terminal {
+			outcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
+			appointment = nil
+			runnerError = false
+			consume = ShouldConsumeCredit(attempt, outcome, false)
+			terminal = true
+			terminalByRetry = false
+		}
+		if terminalByRetry {
+			outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: retryStatus, Detail: "no further call attempt is allowed"}
+		}
+		// The cancel fence, credit decision and request write all occur under the same
+		// per-user transaction, so owner cancel cannot commit between the decision and
+		// its ledger/store effect.
+		if attempt.CreditReservationID != nil {
+			if consume {
+				if _, err := s.Credits.ConsumeTx(ctx, tx, credits.ConsumeInput{
+					UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID, CallID: &attempt.ID,
+					Actor: "calls", Reason: "connected call completed",
+					IdempotencyKey: "call-consume:" + string(attempt.ID),
+				}); err != nil {
+					return err
+				}
+			} else {
+				if _, err := s.Credits.ReleaseTx(ctx, tx, credits.ReleaseInput{
+					UserID: attempt.UserID, ReservationID: *attempt.CreditReservationID,
+					Actor: "calls", Reason: safeReleaseReason(outcome, runnerError, connected),
+					IdempotencyKey: "call-release:" + string(attempt.ID),
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		if terminal {
+			candidateStatus := domain.CandidateExhausted
+			switch outcome.Kind {
+			case domain.OutcomeBooked:
+				candidateStatus = domain.CandidateBooked
+			case domain.OutcomeCallbackNeeded:
+				candidateStatus = domain.CandidateCallback
+			}
+			if terminalByRetry && retryCandidateStatus != "" {
+				candidateStatus = retryCandidateStatus
+			}
+			if appointment != nil {
+				appointment.CandidateID = &attempt.CandidateID
+			}
+			updated, err := s.Store.FinalizeAttempt(ctx, domain.AttemptFinalization{
 				AttemptID: attempt.ID, RequestID: attempt.RequestID, UserID: attempt.UserID,
 				CandidateID: attempt.CandidateID, CandidateStatus: candidateStatus,
-				RequestStatus: domain.RequestNeedsCredits, NextAttemptAt: &next,
-				BlockedReason: status, Now: s.now(),
+				RequestStatus: domain.RequestCompleted, RequestOutcome: outcome,
+				Appointment: appointment, Now: s.now(),
 			})
 			if err != nil {
 				return err
 			}
-			if detail, derr := s.GetRequestDetail(ctx, attempt.UserID, attempt.RequestID); derr == nil {
-				s.publish(detail.Request)
-			}
+			published = &updated
 			return nil
-		}
-		outcome = &domain.Outcome{Kind: domain.OutcomeFailed, FailReason: status, Detail: "no further call attempt is allowed"}
-		terminal = true
-	}
-	if terminal {
-		candidateStatus := domain.CandidateExhausted
-		switch outcome.Kind {
-		case domain.OutcomeBooked:
-			candidateStatus = domain.CandidateBooked
-		case domain.OutcomeCallbackNeeded:
-			candidateStatus = domain.CandidateCallback
-		}
-		if appointment != nil {
-			appointment.CandidateID = &attempt.CandidateID
 		}
 		updated, err := s.Store.FinalizeAttempt(ctx, domain.AttemptFinalization{
 			AttemptID: attempt.ID, RequestID: attempt.RequestID, UserID: attempt.UserID,
-			CandidateID: attempt.CandidateID, CandidateStatus: candidateStatus,
-			RequestStatus: domain.RequestCompleted, RequestOutcome: outcome,
-			Appointment: appointment, Now: s.now(),
+			CandidateID: attempt.CandidateID, CandidateStatus: retryCandidateStatus,
+			RequestStatus: domain.RequestNeedsCredits, NextAttemptAt: &retryNext,
+			BlockedReason: retryStatus, Now: s.now(),
 		})
 		if err != nil {
 			return err
 		}
-		s.publish(updated)
+		published = &updated
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if published != nil {
+		s.publish(*published)
 	}
 	return nil
 }
@@ -530,8 +568,8 @@ func terminalOutcome(out *domain.Outcome) bool {
 // retryDecision returns (blockedReason, nextAt, candidateStatus, terminal, error).
 // terminal=true means the caller must complete the request with a safe synthesized
 // failure reason. terminal=false means a new attempt is needed after nextAt.
-func (s *Service) retryDecision(ctx context.Context, req domain.CallRequest, attempt domain.CallAttempt,
-	outcome *domain.Outcome, candidates []domain.CallRequestCandidate, runnerError, consumed bool) (string, time.Time, string, bool, error) {
+func (s *Service) retryDecision(req domain.CallRequest, attempt domain.CallAttempt,
+	outcome *domain.Outcome, candidates []domain.CallRequestCandidate, runnerError, consumed bool, consumedCredits int) (string, time.Time, string, bool, error) {
 	now := s.now()
 	maxCand := s.Config.MaxAttemptsPerCandidate
 	maxReq := s.Config.MaxAttemptsPerRequest
@@ -584,11 +622,7 @@ func (s *Service) retryDecision(ctx context.Context, req domain.CallRequest, att
 		// A connected system failure or pre-connect failure did not consume; advance.
 	} else if req.Target.Mode == domain.TargetAnySuitable && consumed {
 		// Consumed connected failure: advance if budget allows.
-		_, used, err := s.Credits.RequestCreditUsage(ctx, req.UserID, req.ID)
-		if err != nil {
-			return "", now, "", false, err
-		}
-		if req.Target.MaxCreditSpend > 0 && used >= req.Target.MaxCreditSpend {
+		if req.Target.MaxCreditSpend > 0 && consumedCredits >= req.Target.MaxCreditSpend {
 			return "spend_limit", now, candidateStatus, true, nil
 		}
 	} else {

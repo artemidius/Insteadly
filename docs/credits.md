@@ -242,5 +242,15 @@ call-ID constraints and the scheduler integration. The applied migration set is
   releases any reservation and places no call. A connected consumer-cancelled in-flight
   call consumes; a not-connected cancellation releases. The operator switch and all kill-
   switch/runner-shutdown aborts release.
+- **Late owner cancel precedence:** the cancel fence is decided before the credit step and
+  is serialized with owner cancel under the same per-user lock/transaction. A durable
+  owner cancel converts only a retryable/non-terminal attempt into
+  `completed/aborted` with source `consumer`; terminal engine outcomes keep their own
+  outcome, source and credit treatment (booked/callback consume; trusted terminal
+  system/operator/runner-shutdown/kill-switch/consumer aborts follow the table above;
+  terminal failed and `appointment_invalid` release). A late cancel never rewrites a
+  terminal outcome or desynchronizes the ledger from store finalization. A provably
+  never-dialed attempt releases its reservation and follows the pre-connect retry policy;
+  only an attempt that may have connected terminalizes without retry.
 - Final consumer/tax/refund/credit-term approval remains **open**; the rule above is the
   approved Stage 4A technical default and is not a legal sign-off or a Phase 3 exit.

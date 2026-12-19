@@ -885,3 +885,230 @@ func TestStage4AStoreFinalizeNeverRequeuesDurableOwnerCancel(t *testing.T) {
 		t.Fatalf("cleanup release: %v", err)
 	}
 }
+
+func finishAttemptWithDurableCancel(t *testing.T, h *stage4aHarness, outcome domain.Outcome) {
+	t.Helper()
+	ctx := context.Background()
+	h.driveOnce(t)
+	if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCalling: %v", err)
+	}
+	attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("attempts = %+v err=%v", attempts, err)
+	}
+	for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+		if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+			a.Status = status
+			return nil
+		}); err != nil {
+			t.Fatalf("advance attempt: %v", err)
+		}
+	}
+	if _, err := h.store.CallStore().MarkCancelRequested(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+		t.Fatalf("MarkCancelRequested: %v", err)
+	}
+	if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+		a.Status = domain.AttemptFinished
+		a.Outcome = &outcome
+		return nil
+	}); err != nil {
+		t.Fatalf("finish attempt: %v", err)
+	}
+}
+
+func TestStage4ALateCancelPreservesTerminalOutcomes(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name          string
+		outcome       domain.Outcome
+		wantOutcome   domain.OutcomeKind
+		wantFail      string
+		wantSource    domain.AbortSource
+		wantAvailable int
+		wantAppoint   bool
+	}{
+		{name: "system abort", outcome: domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted", AbortSource: domain.AbortSystem},
+			wantOutcome: domain.OutcomeAborted, wantSource: domain.AbortSystem, wantAvailable: 2},
+		{name: "operator abort", outcome: domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted", AbortSource: domain.AbortOperator},
+			wantOutcome: domain.OutcomeAborted, wantSource: domain.AbortOperator, wantAvailable: 2},
+		{name: "kill switch abort", outcome: domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted", AbortSource: domain.AbortKillSwitch},
+			wantOutcome: domain.OutcomeAborted, wantSource: domain.AbortKillSwitch, wantAvailable: 2},
+		{name: "runner shutdown abort", outcome: domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted", AbortSource: domain.AbortRunnerShutdown},
+			wantOutcome: domain.OutcomeAborted, wantSource: domain.AbortRunnerShutdown, wantAvailable: 2},
+		{name: "consumer abort", outcome: domain.Outcome{Kind: domain.OutcomeAborted, Detail: "aborted", AbortSource: domain.AbortConsumer},
+			wantOutcome: domain.OutcomeAborted, wantSource: domain.AbortConsumer, wantAvailable: 1},
+		{name: "terminal failed rejected on specific", outcome: domain.Outcome{Kind: domain.OutcomeFailed, FailReason: "rejected", Detail: "rejected"},
+			wantOutcome: domain.OutcomeFailed, wantFail: "rejected", wantAvailable: 1},
+		{name: "appointment invalid", outcome: domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
+			DateTime: time.Now().UTC().Add(24 * time.Hour), Doctor: "Dr Synthetic"}},
+			wantOutcome: domain.OutcomeFailed, wantFail: "appointment_invalid", wantAvailable: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+			finishAttemptWithDurableCancel(t, h, tc.outcome)
+			if err := h.service.RunOnce(ctx); err != nil {
+				t.Fatalf("recovery tick: %v", err)
+			}
+			detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if detail.Request.Status != domain.RequestCompleted || detail.Request.Outcome == nil ||
+				detail.Request.Outcome.Kind != tc.wantOutcome ||
+				detail.Request.Outcome.FailReason != tc.wantFail ||
+				detail.Request.Outcome.AbortSource != tc.wantSource {
+				t.Fatalf("terminal outcome was rewritten: %+v", detail.Request)
+			}
+			if (detail.Appointment != nil) != tc.wantAppoint {
+				t.Fatalf("appointment = %+v want present=%v", detail.Appointment, tc.wantAppoint)
+			}
+			balance, err := h.credits.Balance(ctx, h.user.ID)
+			if err != nil || balance.Available != tc.wantAvailable || balance.Reserved != 0 {
+				t.Fatalf("balance = %+v err=%v want available=%d", balance, err, tc.wantAvailable)
+			}
+		})
+	}
+}
+
+type blockingFinalizeStore struct {
+	ports.CallStore
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *blockingFinalizeStore) FinalizeAttempt(ctx context.Context, in domain.AttemptFinalization) (domain.CallRequest, error) {
+	s.once.Do(func() { close(s.entered) })
+	<-s.release
+	return s.CallStore.FinalizeAttempt(ctx, in)
+}
+
+func TestStage4ACancelCannotCommitBetweenCreditAndFinalization(t *testing.T) {
+	ctx := context.Background()
+	start := time.Now().UTC().Add(24 * time.Hour)
+	end := start.Add(30 * time.Minute)
+	cases := []struct {
+		name          string
+		outcome       domain.Outcome
+		wantStatus    string
+		wantKind      domain.OutcomeKind
+		wantAvailable int
+		wantCancelErr error
+	}{
+		{name: "terminal booked consumes and is preserved", outcome: domain.Outcome{
+			Kind: domain.OutcomeBooked, Detail: "booked", BookedSlot: &domain.BookedSlot{
+				DateTime: start, EndsAt: &end, Doctor: "Dr Synthetic",
+				Practice: "Synthetic Practice One", ConfirmationCode: "RACE-CONF",
+			}}, wantStatus: domain.RequestCompleted, wantKind: domain.OutcomeBooked, wantAvailable: 1, wantCancelErr: calls.ErrAlreadyCompleted},
+		{name: "retryable system failure releases then cancel wins", outcome: domain.Outcome{
+			Kind: domain.OutcomeFailed, FailReason: "error", Detail: "system failed"},
+			wantStatus: domain.RequestCancelled, wantAvailable: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+			h.driveOnce(t)
+			if _, err := h.store.CallStore().MarkCalling(ctx, h.user.ID, h.request.ID, h.clock); err != nil {
+				t.Fatalf("MarkCalling: %v", err)
+			}
+			attempts, err := h.store.CallStore().ListAttemptsByRequest(ctx, h.user.ID, h.request.ID)
+			if err != nil || len(attempts) != 1 {
+				t.Fatalf("attempts = %+v err=%v", attempts, err)
+			}
+			for _, status := range []domain.CallAttemptStatus{domain.AttemptDialing, domain.AttemptRinging, domain.AttemptInCall} {
+				if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+					a.Status = status
+					return nil
+				}); err != nil {
+					t.Fatalf("advance attempt: %v", err)
+				}
+			}
+			if _, err := h.store.CallStore().UpdateAttempt(ctx, attempts[0].ID, func(a *domain.CallAttempt) error {
+				a.Status = domain.AttemptFinished
+				out := tc.outcome
+				a.Outcome = &out
+				return nil
+			}); err != nil {
+				t.Fatalf("finish attempt: %v", err)
+			}
+			blocking := &blockingFinalizeStore{CallStore: h.store.CallStore(), entered: make(chan struct{}), release: make(chan struct{})}
+			h.service.Store = blocking
+			runDone := make(chan error, 1)
+			go func() { runDone <- h.service.RunOnce(ctx) }()
+			select {
+			case <-blocking.entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("finalization did not reach the store fence")
+			}
+			cancelDone := make(chan error, 1)
+			go func() {
+				_, _, err := h.service.Cancel(ctx, h.user.ID, h.request.ID)
+				cancelDone <- err
+			}()
+			time.Sleep(20 * time.Millisecond)
+			// The cancel must be waiting on the same user lock while finalization holds it.
+			current, err := h.store.GetCallRequest(ctx, h.user.ID, h.request.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current.CancelRequestedAt != nil {
+				t.Fatalf("cancel committed between credit and finalization: %+v", current)
+			}
+			close(blocking.release)
+			if err := <-runDone; err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+			cancelErr := <-cancelDone
+			if tc.wantCancelErr != nil && !errors.Is(cancelErr, tc.wantCancelErr) {
+				t.Fatalf("cancel err = %v, want %v", cancelErr, tc.wantCancelErr)
+			}
+			detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if detail.Request.Status != tc.wantStatus {
+				t.Fatalf("request = %+v", detail.Request)
+			}
+			if tc.wantKind != "" && (detail.Request.Outcome == nil || detail.Request.Outcome.Kind != tc.wantKind) {
+				t.Fatalf("outcome = %+v", detail.Request.Outcome)
+			}
+			balance, err := h.credits.Balance(ctx, h.user.ID)
+			if err != nil || balance.Available != tc.wantAvailable || balance.Reserved != 0 {
+				t.Fatalf("balance = %+v err=%v want available=%d", balance, err, tc.wantAvailable)
+			}
+		})
+	}
+}
+
+type neverDialedCallsRunner struct{}
+
+func (neverDialedCallsRunner) Run(context.Context, domain.OrderID) (domain.Order, error) {
+	return domain.Order{}, errors.New("runner could not claim or dial")
+}
+
+func TestStage4AUncertainNotConnectedAttemptIsReleasedAndRescheduled(t *testing.T) {
+	ctx := context.Background()
+	h := newStage4aHarness(t, domain.Outcome{Kind: domain.OutcomeBooked, Detail: "booked"})
+	h.driveOnce(t)
+	h.service.Runner = neverDialedCallsRunner{}
+	h.driveOnce(t)
+	detail, err := h.service.GetRequestDetail(ctx, h.user.ID, h.request.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Request.Status != domain.RequestNeedsCredits || detail.Request.Outcome != nil {
+		t.Fatalf("provably not-connected failure should retry, request = %+v", detail.Request)
+	}
+	if len(detail.Attempts) != 1 || detail.Attempts[0].ConnectedAt != nil {
+		t.Fatalf("attempt = %+v", detail.Attempts)
+	}
+	if detail.Request.NextAttemptAt == nil {
+		t.Fatal("retry was not scheduled")
+	}
+	balance, err := h.credits.Balance(ctx, h.user.ID)
+	if err != nil || balance.Available != 2 || balance.Reserved != 0 {
+		t.Fatalf("not-connected failure should release: %+v err=%v", balance, err)
+	}
+}

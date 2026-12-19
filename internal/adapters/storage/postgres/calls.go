@@ -749,19 +749,15 @@ func (s *Store) FinalizeAttempt(ctx context.Context, in domain.AttemptFinalizati
 	if in.CandidateID != "" && in.CandidateID != a.CandidateID {
 		return domain.CallRequest{}, ports.ErrInvalidInput
 	}
-	if req.CancelRequestedAt != nil {
-		terminalBooked := in.RequestStatus == domain.RequestCompleted && in.RequestOutcome != nil &&
-			(in.RequestOutcome.Kind == domain.OutcomeBooked || in.RequestOutcome.Kind == domain.OutcomeCallbackNeeded)
-		if !terminalBooked && (in.RequestStatus == domain.RequestNeedsCredits ||
-			in.RequestStatus == domain.RequestCompleted ||
-			(in.RequestStatus == "" && req.Status == domain.RequestCalling)) {
-			in.RequestStatus = domain.RequestCompleted
-			in.RequestOutcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
-			in.Appointment = nil
-			in.NextAttemptAt = nil
-			in.BlockedReason = ""
-			in.CandidateStatus = domain.CandidateExhausted
-		}
+	if req.CancelRequestedAt != nil && in.RequestStatus == domain.RequestNeedsCredits {
+		// Only the retry/non-terminal path is fenced here. Terminal engine outcomes keep
+		// their own source and credit treatment.
+		in.RequestStatus = domain.RequestCompleted
+		in.RequestOutcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
+		in.Appointment = nil
+		in.NextAttemptAt = nil
+		in.BlockedReason = ""
+		in.CandidateStatus = domain.CandidateExhausted
 	}
 	if in.RequestStatus != "" && !requestTransitionAllowed(req.Status, in.RequestStatus) {
 		return domain.CallRequest{}, fmt.Errorf("postgres: request transition %s -> %s: %w", req.Status, in.RequestStatus, domain.ErrInvalidTransition)

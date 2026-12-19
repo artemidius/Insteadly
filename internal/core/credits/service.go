@@ -718,6 +718,16 @@ func (s *Service) WithUserLock(ctx context.Context, userID domain.UserID, fn fun
 	return s.Store.WithUserLock(ctx, userID, func(ports.CreditTx) error { return fn() })
 }
 
+// WithCreditTx runs fn with the per-user lock/transaction and the live CreditTx. The
+// calls finalization path uses it to make the cancel fence, credit decision and final
+// request write one serialized operation against owner cancellation.
+func (s *Service) WithCreditTx(ctx context.Context, userID domain.UserID, fn func(ports.CreditTx) error) error {
+	if s == nil || s.Store == nil || fn == nil {
+		return ports.ErrInvalidInput
+	}
+	return s.Store.WithUserLock(ctx, userID, fn)
+}
+
 // ReleaseOutstandingForRequest releases every still-reserved credit for one request. It
 // is idempotent and exists for the pre-dial cancel/recovery fence; scheduling itself
 // always releases the reservation it received from Reserve.
@@ -759,143 +769,159 @@ func (s *Service) ReleaseOutstandingForRequest(ctx context.Context, userID domai
 // for the calls scheduler's max-spend and candidate decisions.
 func (s *Service) RequestCreditUsage(ctx context.Context, userID domain.UserID, requestID domain.CallRequestID) (reserved, consumed int, err error) {
 	err = s.Store.WithUserLock(ctx, userID, func(tx ports.CreditTx) error {
-		reservations, err := tx.ListReservations(userID)
-		if err != nil {
-			return err
-		}
-		for _, r := range reservations {
-			if r.RequestID != requestID {
-				continue
-			}
-			switch r.State {
-			case domain.ReservationReserved:
-				reserved += r.Credits
-			case domain.ReservationConsumed:
-				consumed += r.Credits
-			}
-		}
-		return nil
+		reserved, consumed, err = s.RequestCreditUsageTx(tx, userID, requestID)
+		return err
 	})
 	return reserved, consumed, err
+}
+
+// RequestCreditUsageTx computes the same usage from an already-locked transaction.
+func (s *Service) RequestCreditUsageTx(tx ports.CreditTx, userID domain.UserID, requestID domain.CallRequestID) (reserved, consumed int, err error) {
+	reservations, err := tx.ListReservations(userID)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, r := range reservations {
+		if r.RequestID != requestID {
+			continue
+		}
+		switch r.State {
+		case domain.ReservationReserved:
+			reserved += r.Credits
+		case domain.ReservationConsumed:
+			consumed += r.Credits
+		}
+	}
+	return reserved, consumed, nil
 }
 
 // Consume marks an outstanding reservation consumed. Consuming an already consumed
 // reservation is idempotent and never appends a second consume entry.
 func (s *Service) Consume(ctx context.Context, in ConsumeInput) (domain.CreditReservation, error) {
+	var out domain.CreditReservation
+	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
+		var err error
+		out, err = s.ConsumeTx(ctx, tx, in)
+		return err
+	})
+	return out, err
+}
+
+// ConsumeTx marks a reservation consumed inside an existing user-lock transaction.
+func (s *Service) ConsumeTx(ctx context.Context, tx ports.CreditTx, in ConsumeInput) (domain.CreditReservation, error) {
 	if in.UserID == "" || in.ReservationID == "" {
 		return domain.CreditReservation{}, ports.ErrInvalidInput
 	}
 	if err := requireAudit(in.Actor, in.Reason, in.IdempotencyKey); err != nil {
 		return domain.CreditReservation{}, err
 	}
-	var out domain.CreditReservation
 	now := s.now()
-	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
-		res, err := tx.GetReservation(in.ReservationID)
-		if err != nil {
-			return err
-		}
-		if res.State == domain.ReservationConsumed {
-			out = res
-			return nil
-		}
-		if res.State != domain.ReservationReserved {
-			return ports.ErrReservationState
-		}
-		res.State = domain.ReservationConsumed
-		res.ConsumedAt = &now
-		if in.CallID != nil {
-			res.CallID = in.CallID
-		}
-		if err := tx.UpdateReservation(res); err != nil {
-			return err
-		}
-		entry := domain.CreditLedgerEntry{
-			ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: res.LotID,
-			ReservationID: &res.ID, RequestID: &res.RequestID, CallID: res.CallID,
-			Kind: domain.CreditConsume, Credits: res.Credits,
-			Actor: in.Actor, Reason: in.Reason,
-			IdempotencyKey: "consume:" + string(res.ID), CreatedAt: now,
-		}
-		if err := tx.InsertLedger(entry); err != nil {
-			return err
-		}
-		out = res
-		return nil
-	})
-	return out, err
+	res, err := tx.GetReservation(in.ReservationID)
+	if err != nil {
+		return domain.CreditReservation{}, err
+	}
+	if res.State == domain.ReservationConsumed {
+		return res, nil
+	}
+	if res.State != domain.ReservationReserved {
+		return domain.CreditReservation{}, ports.ErrReservationState
+	}
+	res.State = domain.ReservationConsumed
+	res.ConsumedAt = &now
+	if in.CallID != nil {
+		res.CallID = in.CallID
+	}
+	if err := tx.UpdateReservation(res); err != nil {
+		return domain.CreditReservation{}, err
+	}
+	entry := domain.CreditLedgerEntry{
+		ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: res.LotID,
+		ReservationID: &res.ID, RequestID: &res.RequestID, CallID: res.CallID,
+		Kind: domain.CreditConsume, Credits: res.Credits,
+		Actor: in.Actor, Reason: in.Reason,
+		IdempotencyKey: "consume:" + string(res.ID), CreatedAt: now,
+	}
+	if err := tx.InsertLedger(entry); err != nil {
+		return domain.CreditReservation{}, err
+	}
+	return res, nil
 }
 
 // Release returns an outstanding reservation's credit. A release after lot expiry or a
 // full refund/lost chargeback appends a paired expire entry so the credit never becomes
 // available again.
 func (s *Service) Release(ctx context.Context, in ReleaseInput) (domain.CreditReservation, error) {
+	var out domain.CreditReservation
+	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
+		var err error
+		out, err = s.ReleaseTx(ctx, tx, in)
+		return err
+	})
+	return out, err
+}
+
+// ReleaseTx returns a reservation inside an existing user-lock transaction.
+func (s *Service) ReleaseTx(ctx context.Context, tx ports.CreditTx, in ReleaseInput) (domain.CreditReservation, error) {
 	if in.UserID == "" || in.ReservationID == "" {
 		return domain.CreditReservation{}, ports.ErrInvalidInput
 	}
 	if err := requireAudit(in.Actor, in.Reason, in.IdempotencyKey); err != nil {
 		return domain.CreditReservation{}, err
 	}
-	var out domain.CreditReservation
 	now := s.now()
-	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
-		res, err := tx.GetReservation(in.ReservationID)
-		if err != nil {
-			return err
-		}
-		if res.State == domain.ReservationReleased {
-			out = res
-			return nil
-		}
-		if res.State != domain.ReservationReserved {
-			return ports.ErrReservationState
-		}
-		lot, err := tx.GetLot(res.LotID)
-		if err != nil {
-			return err
-		}
-		active := now.Before(lot.ExpiresAt)
-		if active && lot.PurchaseID != nil {
-			if p, err := tx.GetPurchase(*lot.PurchaseID); err == nil {
-				if p.Status == domain.PurchaseRefunded || p.Status == domain.PurchaseChargebackLost {
-					active = false
-				}
-			} else if !errors.Is(err, ports.ErrNotFound) {
-				return err
+	res, err := tx.GetReservation(in.ReservationID)
+	if err != nil {
+		return domain.CreditReservation{}, err
+	}
+	if res.State == domain.ReservationReleased {
+		return res, nil
+	}
+	if res.State != domain.ReservationReserved {
+		return domain.CreditReservation{}, ports.ErrReservationState
+	}
+	lot, err := tx.GetLot(res.LotID)
+	if err != nil {
+		return domain.CreditReservation{}, err
+	}
+	active := now.Before(lot.ExpiresAt)
+	if active && lot.PurchaseID != nil {
+		if p, err := tx.GetPurchase(*lot.PurchaseID); err == nil {
+			if p.Status == domain.PurchaseRefunded || p.Status == domain.PurchaseChargebackLost {
+				active = false
 			}
+		} else if !errors.Is(err, ports.ErrNotFound) {
+			return domain.CreditReservation{}, err
 		}
-		res.State = domain.ReservationReleased
-		res.ReleasedAt = &now
-		res.ReleaseReason = in.Reason
-		if err := tx.UpdateReservation(res); err != nil {
-			return err
-		}
-		releaseEntry := domain.CreditLedgerEntry{
+	}
+	res.State = domain.ReservationReleased
+	res.ReleasedAt = &now
+	res.ReleaseReason = in.Reason
+	if err := tx.UpdateReservation(res); err != nil {
+		return domain.CreditReservation{}, err
+	}
+	releaseEntry := domain.CreditLedgerEntry{
+		ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: res.LotID,
+		PurchaseID: lot.PurchaseID, ReservationID: &res.ID, RequestID: &res.RequestID,
+		Kind: domain.CreditRelease, Credits: res.Credits,
+		Actor: in.Actor, Reason: in.Reason,
+		IdempotencyKey: "release:" + string(res.ID), CreatedAt: now,
+	}
+	if err := tx.InsertLedger(releaseEntry); err != nil {
+		return domain.CreditReservation{}, err
+	}
+	if !active {
+		expireEntry := domain.CreditLedgerEntry{
 			ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: res.LotID,
 			PurchaseID: lot.PurchaseID, ReservationID: &res.ID, RequestID: &res.RequestID,
-			Kind: domain.CreditRelease, Credits: res.Credits,
-			Actor: in.Actor, Reason: in.Reason,
-			IdempotencyKey: "release:" + string(res.ID), CreatedAt: now,
+			Kind: domain.CreditExpire, Credits: res.Credits,
+			Actor: in.Actor, Reason: "released credit is not available: " + in.Reason,
+			IdempotencyKey: "release_expire:" + string(res.ID), CreatedAt: now,
 		}
-		if err := tx.InsertLedger(releaseEntry); err != nil {
-			return err
+		if err := tx.InsertLedger(expireEntry); err != nil {
+			return domain.CreditReservation{}, err
 		}
-		if !active {
-			expireEntry := domain.CreditLedgerEntry{
-				ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: res.LotID,
-				PurchaseID: lot.PurchaseID, ReservationID: &res.ID, RequestID: &res.RequestID,
-				Kind: domain.CreditExpire, Credits: res.Credits,
-				Actor: in.Actor, Reason: "released credit is not available: " + in.Reason,
-				IdempotencyKey: "release_expire:" + string(res.ID), CreatedAt: now,
-			}
-			if err := tx.InsertLedger(expireEntry); err != nil {
-				return err
-			}
-		}
-		out = res
-		return nil
-	})
-	return out, err
+	}
+	return res, nil
 }
 
 // GrantAdmin creates an admin/pilot lot with explicit expiry and audit fields.

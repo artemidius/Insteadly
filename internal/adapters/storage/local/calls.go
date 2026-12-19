@@ -678,22 +678,16 @@ func (c *localCallStore) FinalizeAttempt(ctx context.Context, in domain.AttemptF
 	if in.CandidateID != "" && in.CandidateID != attempt.CandidateID {
 		return domain.CallRequest{}, ports.ErrInvalidInput
 	}
-	if record.Request.CancelRequestedAt != nil {
-		terminalBooked := in.RequestStatus == domain.RequestCompleted && in.RequestOutcome != nil &&
-			(in.RequestOutcome.Kind == domain.OutcomeBooked || in.RequestOutcome.Kind == domain.OutcomeCallbackNeeded)
-		if !terminalBooked && (in.RequestStatus == domain.RequestNeedsCredits ||
-			in.RequestStatus == domain.RequestCompleted ||
-			(in.RequestStatus == "" && record.Request.Status == domain.RequestCalling)) {
-			// A durable owner cancel wins over a retry or a non-booked completion. The
-			// caller's credit step must already have applied the connected-call rule; the
-			// store's fence ensures the request can never be requeued after cancel committed.
-			in.RequestStatus = domain.RequestCompleted
-			in.RequestOutcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
-			in.Appointment = nil
-			in.NextAttemptAt = nil
-			in.BlockedReason = ""
-			in.CandidateStatus = domain.CandidateExhausted
-		}
+	if record.Request.CancelRequestedAt != nil && in.RequestStatus == domain.RequestNeedsCredits {
+		// Only the retry/non-terminal path is fenced here. Terminal engine outcomes
+		// (booked/callback/aborted/failed/appointment_invalid) keep their own source and
+		// credit treatment; the service decides that fence atomically before the credit step.
+		in.RequestStatus = domain.RequestCompleted
+		in.RequestOutcome = &domain.Outcome{Kind: domain.OutcomeAborted, Detail: "the call was aborted", AbortSource: domain.AbortConsumer}
+		in.Appointment = nil
+		in.NextAttemptAt = nil
+		in.BlockedReason = ""
+		in.CandidateStatus = domain.CandidateExhausted
 	}
 	if in.RequestStatus != "" && !requestTransitionAllowed(record.Request.Status, in.RequestStatus) {
 		return domain.CallRequest{}, fmt.Errorf("local calls: request transition %s -> %s: %w", record.Request.Status, in.RequestStatus, domain.ErrInvalidTransition)
