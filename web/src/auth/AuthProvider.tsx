@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 
-import { api } from '../api'
+import { api, onUnauthorized } from '../api'
 import type { PublicClientConfig, User } from '../types'
 import { initializeFirebase, signOutFirebase } from './firebase'
 
@@ -25,8 +25,6 @@ interface AuthContextValue {
   user: User | null
   loading: boolean
   config: PublicClientConfig | null
-  login: (email: string, password: string) => Promise<void>
-  register: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
   refresh: () => Promise<void>
   refreshConfig: () => Promise<void>
@@ -80,6 +78,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyConfig])
 
   useEffect(() => {
+    onUnauthorized(() => setUser(null))
+    return () => onUnauthorized(null)
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
     async function bootstrap() {
       let next: PublicClientConfig
@@ -110,14 +113,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true
     }
   }, [applyConfig])
-
-  const login = useCallback(async (email: string, password: string) => {
-    setUser(await api.login(email, password))
-  }, [])
-
-  const register = useCallback(async (email: string, password: string) => {
-    setUser(await api.register(email, password))
-  }, [])
 
   const logout = useCallback(async () => {
     let failure: unknown
@@ -150,8 +145,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       config,
-      login,
-      register,
       logout,
       refresh,
       refreshConfig,
@@ -159,7 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pendingIdentity,
       setPendingIdentity,
     }),
-    [user, loading, config, login, register, logout, refresh, refreshConfig, pendingIdentity],
+    [user, loading, config, logout, refresh, refreshConfig, pendingIdentity],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

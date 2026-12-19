@@ -21,21 +21,22 @@ export function LegalCheckboxes({ documents, checked, onChange, idPrefix }: Lega
         const key = legalDocumentKey(document)
         const id = `${idPrefix}-${document.document_id}-${document.version}`
         return (
-          <div className="legal-option" key={key}>
+          <div className="legal-option ds-field" key={key}>
             <input
+              className="ds-check"
               id={id}
               type="checkbox"
               checked={checked[key] === true}
               onChange={(event) => onChange(key, event.target.checked)}
             />
-            <label htmlFor={id}>
+            <label className="ds-field__label legal-option__label" htmlFor={id}>
               {t('signup_legal_item', {
                 title: document.title,
                 version: document.version,
                 date: formatDate(document.effective_date),
               })}
             </label>
-            <a href={document.path} target="_blank" rel="noreferrer">
+            <a className="ds-field__help" href={document.path} target="_blank" rel="noreferrer">
               {t('signup_legal_link', { title: document.title })}
             </a>
           </div>

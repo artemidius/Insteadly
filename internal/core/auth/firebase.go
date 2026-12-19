@@ -22,6 +22,10 @@ type FirebaseService struct {
 	ttl      time.Duration
 	now      func() time.Time
 	locale   string
+	// testPhoneFallback and environment drive the isolated, non-production test-only
+	// phone marker. They are configured by ConfigureTestPhoneFallback.
+	testPhoneFallback bool
+	environment       string
 }
 
 // NewFirebaseService builds the service. A non-positive TTL falls back to 24h.
@@ -286,12 +290,16 @@ func (s *FirebaseService) RequestDeletion(ctx context.Context, userID domain.Use
 }
 
 // RequireVerifiedPhone is the pure-core enforcement seam for later phone-protected
-// routes. Only the server's authoritative PhoneVerified state is accepted.
+// routes. Accepts the server's authoritative provider PhoneVerified state, or the
+// separate test-only marker only while the non-production test fallback is enabled.
 func (s *FirebaseService) RequireVerifiedPhone(user domain.User) error {
-	if !user.PhoneVerified {
-		return ports.ErrPhoneVerificationRequired
+	if user.PhoneVerified {
+		return nil
 	}
-	return nil
+	if s.testPhoneFallbackAllowed() && user.PhoneTestVerified && strings.TrimSpace(user.PhoneNumber) != "" {
+		return nil
+	}
+	return ports.ErrPhoneVerificationRequired
 }
 
 // UpToDate reports whether every current required document/version has been accepted.

@@ -101,4 +101,9 @@ export function signInPath(returnTo?: string | null): string {
   return pathWithReturn('/app/sign-in', returnTo)
 }
 
+export function verifyEmailPath(returnTo?: string | null): string {
+  const safe = safeAppPath(returnTo)
+  return safe ? `/app/verify-email?return=${encodeURIComponent(safe)}` : '/app/verify-email'
+}
+
 export { splitTarget }

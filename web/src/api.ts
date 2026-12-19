@@ -56,6 +56,14 @@ export function errorMessage(error: unknown): string {
   return 'Something went wrong'
 }
 
+let unauthorizedHandler: (() => void) | null = null
+
+// onUnauthorized registers the AuthProvider listener for a genuine 401 "unauthorized"
+// session expiry. Reauth-required and invalid-identity responses are not session expiry.
+export function onUnauthorized(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body !== undefined && !headers.has('Content-Type')) {
@@ -80,28 +88,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const envelope = body as Partial<ApiErrorBody> | undefined
     const code = envelope?.error?.code ?? 'http_error'
     const message = envelope?.error?.message ?? `request failed with status ${response.status}`
+    if (response.status === 401 && code === 'unauthorized') unauthorizedHandler?.()
     throw new ApiError(response.status, code, message)
   }
   return body as T
 }
 
 export const api = {
-  async register(email: string, password: string): Promise<User> {
-    const body = await request<{ user: User }>('/api/v1/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
-    return body.user
-  },
-
-  async login(email: string, password: string): Promise<User> {
-    const body = await request<{ user: User }>('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
-    return body.user
-  },
-
   logout(): Promise<void> {
     return request<void>('/api/v1/auth/logout', { method: 'POST' })
   },
@@ -135,6 +128,16 @@ export const api = {
     const body = await request<{ user: User }>('/api/v1/account/identity-sync', {
       method: 'POST',
       body: JSON.stringify({ id_token: idToken }),
+    })
+    return body.user
+  },
+
+  // Isolated, non-production test-only phone fallback. The server answers 404 when the
+  // flag is off or auth mode is not Firebase.
+  async testPhoneVerification(phone: string): Promise<User> {
+    const body = await request<{ user: User }>('/api/v1/account/test-phone-verification', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
     })
     return body.user
   },

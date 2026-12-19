@@ -200,6 +200,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"scheduler.no_answer_backoff", "scheduler.error_backoff", "scheduler.windows",
 		"api.idempotency_ttl", "environment",
 		"auth.mode", "auth.session_ttl", "auth.cookie_name", "auth.bcrypt_cost", "auth.methods",
+		"auth.test_phone_fallback",
 		"firebase.project_id", "firebase.credentials_configured", "firebase.emulator_configured",
 		"payments.provider", "stripe.secret_key", "stripe.webhook_secret", "stripe.price_id",
 		"public_site.origin", "public_site.google_site_verification",
@@ -929,6 +930,35 @@ func TestFirebaseModeRequiresClientConfigAndMethods(t *testing.T) {
 	if _, err := load("", []string{"INSTEADLY_ENVIRONMENT=staging"}); err == nil ||
 		!strings.Contains(err.Error(), "environment") {
 		t.Errorf("bad environment err = %v", err)
+	}
+}
+
+func TestTestPhoneFallbackConfig(t *testing.T) {
+	cfg, err := load("", append(firebaseEnv(), "INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.Auth.TestPhoneFallback || cfg.Summary()["auth.test_phone_fallback"] != true {
+		t.Errorf("test phone fallback = %+v summary=%v", cfg.Auth, cfg.Summary()["auth.test_phone_fallback"])
+	}
+	cfg, err = load("", firebaseEnv())
+	if err != nil || cfg.Auth.TestPhoneFallback {
+		t.Fatalf("default test phone fallback = %v, err=%v", cfg.Auth.TestPhoneFallback, err)
+	}
+	if _, err := load("", append(firebaseEnv(), "INSTEADLY_ENVIRONMENT=production",
+		"INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true")); err == nil ||
+		!strings.Contains(err.Error(), "auth.test_phone_fallback") {
+		t.Errorf("production test phone fallback err = %v", err)
+	}
+	if _, err := load("", append(firebaseEnv(), "INSTEADLY_AUTH_METHODS=password,google",
+		"INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true")); err == nil ||
+		!strings.Contains(err.Error(), "auth.test_phone_fallback") {
+		t.Errorf("test phone fallback without phone method err = %v", err)
+	}
+	if _, err := load("", []string{"INSTEADLY_AUTH_MODE=cookie",
+		"INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true"}); err == nil ||
+		!strings.Contains(err.Error(), "auth.test_phone_fallback") {
+		t.Errorf("test phone fallback outside firebase mode err = %v", err)
 	}
 }
 

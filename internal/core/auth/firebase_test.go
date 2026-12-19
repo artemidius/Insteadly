@@ -212,7 +212,7 @@ func TestSyncIdentityOwnsUIDPhoneAndOneTimeToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.PhoneNumber != "" || got.PhoneVerified {
-		t.Errorf("absent phone did not clear state: %+v", got)
+		t.Errorf("absent provider phone did not clear provider state: %+v", got)
 	}
 	legal.Docs[0].Version = "fixture-privacy-1"
 	if !UpToDate(mustDocs(t, service, ctx, user.ID), mustAccepted(t, store, ctx, user.ID)) {

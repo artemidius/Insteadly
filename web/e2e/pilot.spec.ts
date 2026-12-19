@@ -477,8 +477,8 @@ test('pilot export downloads reviewed classes, applies exclusions and denies IDO
     return (await response.json()) as Record<string, number>
   })()
 
-  await page.goto('/app/account')
-  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
+  await page.goto('/app/privacy')
+  await expect(page.getByRole('heading', { name: 'Privacy & data' })).toBeVisible()
   await page.getByRole('checkbox', { name: 'I understand the download contains my personal data.' }).check()
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download my data' }).click()
@@ -653,8 +653,8 @@ test('pilot account deletion is provider-once, session-revoking, proof-bearing a
   const activeAttempt = (await activeResponse.json()) as { attempt_id: string }
   const emailsBeforeDeletion = (await emailCapture(page)).length
 
-  await page.goto('/app/account')
-  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
+  await page.goto('/app/privacy')
+  await expect(page.getByRole('heading', { name: 'Privacy & data' })).toBeVisible()
   await page.getByRole('checkbox', { name: /I understand sign-in will be removed immediately/ }).check()
   await page.getByRole('button', { name: 'Delete my account' }).click()
   await expect(page.getByRole('heading', { name: 'Confirm your identity' })).toBeVisible()

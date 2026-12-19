@@ -83,8 +83,8 @@ https://insteadly.org as each stage merges):
 
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
-| 1 | 6B — shared design system, redesigned public site, provisional legal pages, pricing page entry | `phase6/design-public` | `docs/plans/6b-design-public.md` | 🔵 implemented; PR open (owner visual approval pending) |
-| 2 | 6C — real Firebase auth (email/Google/Apple), consent, phone-verification attempt + blocker report, app shell and new personal dashboard replacing the legacy order landing | `phase6/auth-app` | `docs/plans/6c-auth-app.md` | planned |
+| 1 | 6B — shared design system, redesigned public site, provisional legal pages, pricing page entry | `phase6/design-public` | `docs/plans/6b-design-public.md` | ✅ merged [PR #40](https://github.com/artemidius/Insteadly/pull/40) (`b4e2bfe`) |
+| 2 | 6C — real Firebase auth (email/Google/Apple), consent, phone-verification attempt + blocker report, app shell and new personal dashboard replacing the legacy order landing | `phase6/auth-app` | `docs/plans/6c-auth-app.md` | 🔵 implemented; [PR #41](https://github.com/artemidius/Insteadly/pull/41) open (owner live deployment pending) |
 | 3 | 6D — Stripe test-mode pricing/checkout, credit grants/expiry, balance, receipts and purchase history | `phase6/payments-test` | `docs/plans/6d-payments-test.md` | planned |
 | 4 | 6E — clearly separated mock-backed directory/search, call cards + assistant, requests, live transcript, outcomes and appointments | `phase6/mock-flows` | `docs/plans/6e-mock-flows.md` | planned |
 | 5 | 6F — Resend email integration (`insteadly@job-adapter.com`), live deployment, browser/E2E verification, screenshots, docs and final acceptance record | `phase6/email-launch` | `docs/plans/6f-email-launch.md` | planned |

@@ -150,7 +150,7 @@ The full identity/legal/deletion contract, env matrix and fail-closed gates are 
 
 | Method/path | Auth | Request/result |
 |---|---|---|
-| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics; `no-store`; no credentials or user data. |
+| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics; `no-store`; no credentials or user data. `auth.test_phone_fallback` is present only while the isolated non-production flag is enabled. |
 | `POST /api/v1/auth/firebase/exchange` | ID token in JSON body | `{"id_token","accepted_legal":[…]}`, `200 {"user","created"}` plus the existing `Set-Cookie`; errors `400/401/409/503`. |
 | `POST /api/v1/account/identity-sync` | `requireAccountSession` | `{"id_token"}`; `200 {"user"}`; never creates a user or changes the session. |
 | `GET /api/v1/account/consents` | `requireAccountSession` | `{"ready","current","accepted","up_to_date"}`; `503 legal_unavailable` if the reviewed source is unavailable. |
@@ -163,14 +163,41 @@ The four `/api/v1/account/*` routes use the dedicated fail-closed `requireAccoun
 responses are `no-store`. The existing `/auth/me`, `/auth/logout`, orders and checkout routes
 remain mode-aware; order ownership uses the session user. In firebase mode `app.Auth` is nil,
 no password hasher is built and `/auth/register`/`/auth/login` answer `404 not_found`.
-`/auth/me` and exchange return `email_verified`, optional `phone_number` and
-`phone_verified`; password hashes, Firebase UID, auth source and status are never emitted.
+`/auth/me` and exchange return `email_verified`, optional `phone_number`,
+`phone_verified` and `phone_test_verified`; password hashes, Firebase UID, auth source and
+status are never emitted.
 The ID token is accepted only in the POST body, never in a URL; all new bodies are strict
 JSON with the existing 16 KiB cap and no CORS.
 
 `requireVerifiedPhone` is the tested seam for later phone-protected routes
 (`403 phone_verification_required`). No Stage 2 call-request route is added. `off`-mode order
 passthrough and unchanged Stage 1 public-site URLs remain.
+
+## MVP Stage 6C — app shell and isolated test phone marker
+
+The customer SPA is Firebase-only (email/password, Google, and Apple when the provider is
+usable), with the shared `ds-*` auth layout and app shell. The legacy cookie login/register
+and order UI were removed from the SPA; `/api/v1/auth/register`, `/api/v1/auth/login`, the
+order API and cookie-mode server behavior remain for compatibility/tooling. Password
+sign-up sends Firebase's verification email; forgot-password uses
+`sendPasswordResetEmail` with a same-origin continue URL and a generic success response.
+
+`POST /api/v1/account/test-phone-verification` is the isolated fallback for the
+non-production Firebase billing blocker:
+
+| Method/path | Auth | Contract |
+|---|---|---|
+| `POST /api/v1/account/test-phone-verification` | account session, wrapped by the flag guard | Strict JSON `{"phone":"+E.164"}`. `404 not_found` unless `INSTEADLY_AUTH_TEST_PHONE_FALLBACK=true` with `auth.mode=firebase` and a non-production environment. On success returns `200 {"user":{…}}` with the phone recorded and `phone_test_verified:true`; provider `phone_verified` remains false and `phone_verified_at` is never set. |
+
+The marker is persisted separately (`test_phone_verified_at`) in local JSON and Postgres
+migration `0012_test_phone_verification.sql`. A sync without a provider phone clears the
+provider-authoritative verification and phone number, preserving the stored phone only while
+the test marker exists; a real provider phone replaces provider state and clears the marker;
+deletion clears both. Turning the flag off makes it inert. `RequireVerifiedPhone` accepts the marker only while the flag is
+enabled outside production; the call runner still requires the real provider state, so the
+marker can never authorize a real call. The client exposes a visually separate
+"Test mode — no SMS is sent" panel only after the real SMS send reports its billing/phone
+failure; the real path stays visible and default.
 
 ## Checkout and payments (C6)
 

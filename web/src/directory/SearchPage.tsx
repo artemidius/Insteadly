@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError } from '../api'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { DirectorySearchResponse, Practice, PublicMarket } from '../types'
 
 const DAY_KEYS = ['card_day_mon', 'card_day_tue', 'card_day_wed', 'card_day_thu', 'card_day_fri', 'card_day_sat', 'card_day_sun']
@@ -161,17 +162,9 @@ export function SearchPage() {
   }
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('search_title')}</h1>
-          <p className="muted">{t('search_body')}</p>
-        </div>
-        <button type="button" className="link" onClick={() => navigate('/app/')}>
-          {t('back_to_app')}
-        </button>
-      </header>
-      <main className="page-body">
+    <div className="app-page">
+      <PageHeader title={t('search_title')} description={t('search_body')} />
+      <div className="page-body">
         <p role="note" className="notice-warning">
           {t('not_for_emergencies')}
         </p>
@@ -270,7 +263,7 @@ export function SearchPage() {
             </div>
           </section>
         )}
-      </main>
+      </div>
     </div>
   )
 }

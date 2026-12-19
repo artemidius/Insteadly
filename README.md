@@ -217,22 +217,25 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/orders \
 ```
 
 Zero configuration is required: all providers default to `stub`, storage to `./data`, and
-the scheduler is enabled. In the default `auth.mode=off` the web UI's auth calls answer
-`501`; set `INSTEADLY_AUTH_MODE=cookie` to use registration/login and owner-scoped orders
-(the default stub payments simulate checkout without a Stripe account):
-
-```bash
-INSTEADLY_AUTH_MODE=cookie ./bin/insteadly
-# http://127.0.0.1:8080/app/ -> Create account -> Place order -> Pay and schedule
-```
+the scheduler is enabled. In the default `auth.mode=off` the web app is a fail-closed
+sign-in-disabled screen. The customer app is Firebase-only: use `INSTEADLY_AUTH_MODE=firebase`
+with the Firebase web/Admin configuration described in [docs/identity.md](docs/identity.md),
+or run the repository's fake-Firebase/Go Playwright fixture for local interactive work
+(`make build`, then `cd web && npm run test:e2e`). `INSTEADLY_AUTH_MODE=cookie` and the order
+API remain for legacy server-side tests/tooling; the SPA no longer renders the cookie login,
+registration or order screens.
 
 For frontend development with hot reload, run the Go API and Vite separately; Vite proxies
 `/api`, `/webhooks`, `/healthz`, and `/site` to `127.0.0.1:8080`:
 
 ```bash
-INSTEADLY_AUTH_MODE=cookie ./bin/insteadly       # terminal 1 (public site at /en/)
-cd web && npm ci && npm run dev                  # terminal 2 -> http://127.0.0.1:5173/ (SPA only)
+INSTEADLY_AUTH_MODE=off ./bin/insteadly          # terminal 1 (public site at /en/)
+cd web && npm ci && npm run dev                  # terminal 2 -> http://127.0.0.1:5173/ (SPA; sign-in disabled unless Firebase is configured)
 ```
+
+The Vite SPA is the Firebase customer app. For a local sign-in flow, point it at a
+`auth.mode=firebase` API with Firebase web/Admin config, or use the Playwright fixture; the
+legacy cookie/order screens are not part of the customer app.
 
 Backend-only builds and CI do **not** need Node: `make verify` uses `make build-go` and the
 `web` package compiles its placeholder handler. `make web` runs `npm ci`, the Vite build,
@@ -312,7 +315,8 @@ ignored.
 | `INSTEADLY_API_IDEMPOTENCY_TTL` | `10m` | in-process idempotency-key lifetime |
 | `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires `auth.mode=firebase` |
 | `INSTEADLY_AUTH_MODE` | `off` | `off` (C5 unauthenticated API), legacy dev/test `cookie`, or `firebase` |
-| `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode |
+| `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode; omit `apple` while its provider configuration is incomplete |
+| `INSTEADLY_AUTH_TEST_PHONE_FALLBACK` | `false` | isolated test-only phone marker; requires firebase mode + `phone` method; refused in production; default off; never sets provider verification or authorizes a real call |
 | `INSTEADLY_AUTH_SESSION_TTL` | `24h` | session lifetime; also the cookie `Max-Age` |
 | `INSTEADLY_AUTH_COOKIE_NAME` | `insteadly_session` | 1–64 letters/digits/`_`/`-` |
 | `INSTEADLY_AUTH_BCRYPT_COST` | `12` | bcrypt cost, 4–31 (not built in firebase mode) |

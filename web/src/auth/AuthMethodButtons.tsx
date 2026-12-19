@@ -19,7 +19,7 @@ export function AuthMethodButtons({ methods, disabled, onProvider }: AuthMethodB
         <button
           key={provider.key}
           type="button"
-          className="secondary"
+          className="ds-button ds-button--secondary ds-button--block"
           disabled={disabled}
           onClick={() => onProvider(provider.key)}
         >

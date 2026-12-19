@@ -22,7 +22,7 @@ var (
 )
 
 const userColumns = `id, email, password_hash, created_at, email_verified, phone_number,
-	phone_verified_at, firebase_uid, auth_source, status, updated_at`
+	phone_verified_at, firebase_uid, auth_source, status, updated_at, test_phone_verified_at`
 
 // CreateUser inserts a user with an already-hashed password. A duplicate email
 // (case-insensitive because the stored form is normalized) returns ports.ErrConflict.
@@ -285,7 +285,11 @@ func updateFirebaseUserTx(ctx context.Context, tx pgx.Tx, existing domain.User, 
 		return domain.User{}, fmt.Errorf("postgres: lookup email owner: %w", err)
 	}
 	_, err = tx.Exec(ctx,
-		`UPDATE users SET email=$2, email_verified=$3, phone_number=$4, phone_verified_at=$5,
+		`UPDATE users SET email=$2, email_verified=$3,
+			phone_number = CASE WHEN $4::text IS NOT NULL THEN $4::text
+				WHEN test_phone_verified_at IS NOT NULL THEN phone_number ELSE NULL END,
+			phone_verified_at = CASE WHEN $4::text IS NOT NULL THEN $5::timestamptz ELSE NULL END,
+			test_phone_verified_at = CASE WHEN $4::text IS NOT NULL THEN NULL ELSE test_phone_verified_at END,
 			firebase_uid=$6, password_hash=NULL, auth_source='firebase', status='active', updated_at=$7
 		 WHERE id=$1`,
 		string(existing.ID), in.Email, in.EmailVerified, nullString(in.PhoneNumber), phoneAt,
@@ -298,9 +302,22 @@ func updateFirebaseUserTx(ctx context.Context, tx pgx.Tx, existing domain.User, 
 	}
 	existing.Email = in.Email
 	existing.EmailVerified = in.EmailVerified
-	existing.PhoneNumber = in.PhoneNumber
-	existing.PhoneVerified = phoneAt != nil
-	existing.PhoneVerifiedAt = phoneAt
+	if strings.TrimSpace(in.PhoneNumber) != "" {
+		// A real provider phone replaces provider state and the test-only marker.
+		existing.PhoneNumber = in.PhoneNumber
+		existing.PhoneVerified = phoneAt != nil
+		existing.PhoneVerifiedAt = phoneAt
+		existing.PhoneTestVerified = false
+		existing.PhoneTestVerifiedAt = nil
+	} else {
+		// An absent provider phone clears the provider-authoritative verification. Only
+		// the separate test-only marker (and its phone) survives when present.
+		existing.PhoneVerified = false
+		existing.PhoneVerifiedAt = nil
+		if existing.PhoneTestVerifiedAt == nil {
+			existing.PhoneNumber = ""
+		}
+	}
 	existing.FirebaseUID = in.FirebaseUID
 	existing.PasswordHash = ""
 	existing.AuthSource = domain.AuthSourceFirebase
@@ -420,6 +437,29 @@ func (s *Store) CreateOrGetDeletionRequest(ctx context.Context, userID domain.Us
 	return request, nil
 }
 
+// SetTestPhoneVerified records the phone and the separate test-only marker. It never
+// changes phone_verified_at, so the provider state remains authoritative.
+func (s *Store) SetTestPhoneVerified(ctx context.Context, userID domain.UserID, phone string, at time.Time) (domain.User, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.User{}, err
+	}
+	phone = strings.TrimSpace(phone)
+	if phone == "" {
+		return domain.User{}, fmt.Errorf("postgres: phone is required")
+	}
+	user, err := scanUser(s.pool.QueryRow(ctx,
+		`UPDATE users SET phone_number=$2, test_phone_verified_at=$3, updated_at=$3
+		 WHERE id=$1 RETURNING `+userColumns,
+		string(userID), phone, at.UTC()))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, fmt.Errorf("postgres: user %s: %w", userID, ports.ErrNotFound)
+	}
+	if err != nil {
+		return domain.User{}, fmt.Errorf("postgres: set test phone: %w", err)
+	}
+	return user, nil
+}
+
 // CompleteIdentityDeletion scrubs identity fields, releases the email via a tombstone,
 // revokes every session and marks the request atomically.
 func (s *Store) CompleteIdentityDeletion(ctx context.Context, userID domain.UserID, at time.Time) error {
@@ -434,7 +474,7 @@ func (s *Store) CompleteIdentityDeletion(ctx context.Context, userID domain.User
 	at = at.UTC()
 	tag, err := tx.Exec(ctx,
 		`UPDATE users SET email=$2, email_verified=false, phone_number=NULL, phone_verified_at=NULL,
-			password_hash=NULL, status='deletion_requested', updated_at=$3
+			test_phone_verified_at=NULL, password_hash=NULL, status='deletion_requested', updated_at=$3
 		 WHERE id=$1`,
 		string(userID), domain.DeletionTombstoneEmail(userID), at)
 	if err != nil {
@@ -485,9 +525,10 @@ func scanUser(row rowScanner) (domain.User, error) {
 		source      string
 		status      string
 		updatedAt   time.Time
+		testPhoneAt sql.NullTime
 	)
 	if err := row.Scan(&id, &email, &hash, &createdAt, &emailVerify, &phone, &phoneAt,
-		&uid, &source, &status, &updatedAt); err != nil {
+		&uid, &source, &status, &updatedAt, &testPhoneAt); err != nil {
 		return domain.User{}, err
 	}
 	user.ID = domain.UserID(id)
@@ -501,6 +542,11 @@ func scanUser(row rowScanner) (domain.User, error) {
 		t := phoneAt.Time
 		user.PhoneVerifiedAt = &t
 		user.PhoneVerified = true
+	}
+	if testPhoneAt.Valid {
+		t := testPhoneAt.Time
+		user.PhoneTestVerifiedAt = &t
+		user.PhoneTestVerified = true
 	}
 	user.FirebaseUID = uid.String
 	user.AuthSource = domain.AuthSource(source)

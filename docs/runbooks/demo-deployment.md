@@ -65,10 +65,13 @@ INSTEADLY_RECORDING_ENABLED=false
 INSTEADLY_PUBLIC_ANALYTICS_PROVIDER=off
 ```
 
-No provider key, Stripe secret, Firebase Admin credential, email credential, staff
-credential or real user data is on the host for this demo. `INSTEADLY_API_KEY` is unset;
-the legacy scheduler is disabled. `firebase.credentials_configured` is false. The
-Firebase project ID is recorded for the later auth gate, but accounts are disabled.
+No provider key, Stripe secret, email credential, staff credential or real user data is on
+the host for this demo. `INSTEADLY_API_KEY` is unset; the legacy scheduler is disabled.
+The Firebase project ID is recorded for the later auth gate, and the owner has since
+provisioned a Firebase Admin service-account file plus Firebase web config on the host for
+the Stage 6C rollout (referenced through `INSTEADLY_FIREBASE_CREDENTIALS_FILE`; not
+committed). They are not used while `INSTEADLY_AUTH_MODE=off`; `firebase.credentials_configured`
+stays false until the owner deploys Stage 6C with that environment.
 
 **Accounts:** `auth.mode=off` is intentional. `/app/` loads the real SPA and redirects to
 its safe “Sign-in is not available — user accounts are not configured for this deployment”
@@ -159,6 +162,52 @@ Browser (Playwright/Chrome):
 The placeholder title “Coming soon in Vienna” is gone; the live response is the real
 Insteadly site.
 
+## Stage 6C deployment inputs (owner action; not applied by this pass)
+
+The Stage 6C branch is implemented and tested locally only. The live host above still runs
+`INSTEADLY_AUTH_MODE=off`; do not treat the branch as deployed until the owner installs the
+artifact and applies these inputs. Never commit or print the service-account JSON or
+Firebase API secrets.
+
+```text
+# Keep the current live environment label for now.
+INSTEADLY_ENVIRONMENT=development
+
+# Customer app auth (Firebase is the only customer path in the SPA).
+INSTEADLY_AUTH_MODE=firebase
+INSTEADLY_AUTH_METHODS=password,google,phone    # add apple only after Apple is configured
+INSTEADLY_FIREBASE_PROJECT_ID=insteadly-2b9ad
+INSTEADLY_FIREBASE_API_KEY=<owner-provided public Firebase web API key>
+INSTEADLY_FIREBASE_AUTH_DOMAIN=<owner-provided Firebase auth domain>
+INSTEADLY_FIREBASE_APP_ID=<owner-provided Firebase web app id>
+INSTEADLY_FIREBASE_CREDENTIALS_FILE=/etc/insteadly/firebase-adminsdk.json
+
+# Isolation flag: default off. Only meaningful in non-production with firebase mode and
+# the phone method; config refuses it in production.
+INSTEADLY_AUTH_TEST_PHONE_FALLBACK=false
+```
+
+Deployment checks and constraints:
+
+- Deploy the 6B design-system/legal artifact first and verify the public legal pages are
+  served. `GET /api/v1/public/client-config` must show `legal.ready=true` before any auth
+  screen is usable; never fake reviewed versions.
+- Verify startup logs show `auth.mode=firebase`, `environment=development`,
+  `auth.test_phone_fallback=false` (unless intentionally enabled for a non-production test)
+  and `firebase.credentials_configured=true`. `/healthz` exposes only the sanitized summary.
+- Do not flip `INSTEADLY_ENVIRONMENT=production` yet: production currently refuses test-mode
+  call packs and Stage 5 notifications/support. Coordinate the label change with 6D/6F.
+  The production startup gate (legal readiness, zero legacy password users, no emulator, no
+  test-phone fallback) is exercised by Go tests rather than by this deployment.
+- Recommended launch methods while providers are blocked: omit `apple` (Firebase reports
+  client ID `Insteadly.org` with an empty `appleSignInConfig`) and keep `phone` only for the
+  verification path. Live phone sending is blocked by Firebase billing
+  (`BILLING_NOT_ENABLED`); the isolated test fallback is not live phone verification.
+- After deployment, re-run the live browser checks for email/password and Google sign-in,
+  password reset, email verification, consent recording, reload/session, sign-out, account
+  and privacy pages, and record the exact Apple and phone provider errors. Those live
+  results are not claimed by this branch's local fixture/Playwright pass.
+
 ## Remaining owner gates (accounts and live features)
 
 The demo is intentionally not a pilot. The following are still required before enabling
@@ -167,13 +216,14 @@ accounts, calls, payments, or production use:
 - **Legal/account gate:** owner/counsel approval of legal identity, privacy, terms,
   cookie, call/transcript consent and published legal versions; then enable the real auth
   mode. The current legal pages are drafts/noindex.
-- **Firebase auth gate:** the Firebase project `insteadly-2b9ad` exists (the web SDK
-  config snippet is in the preserved primary checkout; it is not committed here), but the
-  host has no Firebase Admin credentials and no live staff/auth configuration. To enable
-  accounts, provide a Firebase Admin service account (or workload identity), configure
-  Firebase Auth providers/authorized domains (including `insteadly.org`), phone/reCAPTCHA
-  if used, and set `INSTEADLY_AUTH_MODE=firebase`. Current `firebase.credentials_configured`
-  is false. The auth-off `/app/` sign-in is safe; do not bypass this gate.
+- **Firebase auth gate:** the Firebase project `insteadly-2b9ad` exists; its web config and
+  Admin service-account file are provisioned on the host (not committed). The live demo
+  still runs `INSTEADLY_AUTH_MODE=off`, so `firebase.credentials_configured` is false and
+  accounts remain disabled. To enable accounts the owner deploys the Stage 6C artifact,
+  validates legal readiness and provider configuration, and applies the inputs in
+  “Stage 6C deployment inputs” above. Apple's provider configuration and Firebase billing
+  for phone verification remain blocked; the auth-off `/app/` sign-in is safe; do not
+  bypass this gate.
 - **Calls/providers:** real telephony, STT/TTS, dialogue and translation provider approval
   and credentials; calls enabled only after the legal/provider/call gates.
 - **Payments:** Stripe test/live keys, webhook secret, products/prices, tax/consumer/

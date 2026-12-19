@@ -2,28 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { CallCard, CallCardRequirements } from '../types'
-
-function Gate() {
-  const { t } = useI18n()
-  const { navigate } = useRouter()
-  return (
-    <main className="page-body">
-      <h2>{t('phone_gate_title')}</h2>
-      <p>{t('phone_gate_body')}</p>
-      <button type="button" onClick={() => navigate('/app/account')}>
-        {t('phone_gate_link')}
-      </button>
-    </main>
-  )
-}
 
 export function CallCardListPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const [cards, setCards] = useState<CallCard[]>([])
   const [requirements, setRequirements] = useState<CallCardRequirements | null>(null)
   const [loading, setLoading] = useState(true)
@@ -47,33 +36,23 @@ export function CallCardListPage() {
   }, [t])
 
   useEffect(() => {
-    if (user?.phone_verified) void load()
+    if (phoneReady) void load()
     else setLoading(false)
-  }, [load, user?.phone_verified])
+  }, [load, phoneReady])
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{t('cards_title')}</h1>
-          <p className="muted">{t('cards_body')}</p>
-        </div>
-        <div className="account">
-          <button type="button" className="link" onClick={() => navigate('/app/search')}>
-            {t('nav_search')}
+    <div className="app-page">
+      <PageHeader title={t('cards_title')} description={t('cards_body')} />
+      {!phoneReady ? (
+        <section className="page-body">
+          <h2>{t('phone_gate_title')}</h2>
+          <p>{t('phone_gate_body')}</p>
+          <button type="button" onClick={() => navigate('/app/account')}>
+            {t('phone_gate_link')}
           </button>
-          <button type="button" className="link" onClick={() => navigate('/app/requests')}>
-            {t('nav_requests')}
-          </button>
-          <button type="button" className="link" onClick={() => navigate('/app/')}>
-            {t('back_to_app')}
-          </button>
-        </div>
-      </header>
-      {!user?.phone_verified ? (
-        <Gate />
+        </section>
       ) : (
-        <main className="page-body">
+        <div className="page-body">
           <p role="note" className="notice">
             {t('search_availability')}
           </p>
@@ -124,7 +103,7 @@ export function CallCardListPage() {
               ))}
             </ul>
           )}
-        </main>
+        </div>
       )}
     </div>
   )

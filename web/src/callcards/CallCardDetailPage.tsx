@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
+import { PageHeader } from '../shell/AppShell'
 import type { CallCard, CallCardRequirements } from '../types'
 import { CallCardForm } from './CallCardForm'
 
@@ -35,7 +37,8 @@ function StopCallCardSummary({ card }: { card: CallCard }) {
 export function CallCardDetailPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
-  const { user } = useAuth()
+  const { user, config } = useAuth()
+  const phoneReady = phoneRequirementMet(user, config)
   const [card, setCard] = useState<CallCard | null>(null)
   const [requirements, setRequirements] = useState<CallCardRequirements | null>(null)
   const [loading, setLoading] = useState(true)
@@ -64,9 +67,9 @@ export function CallCardDetailPage() {
   }, [])
 
   useEffect(() => {
-    if (user?.phone_verified) void load()
+    if (phoneReady) void load()
     else setLoading(false)
-  }, [load, user?.phone_verified])
+  }, [load, phoneReady])
 
   async function confirm() {
     if (!card || !requirements?.legal.ready) return
@@ -92,30 +95,27 @@ export function CallCardDetailPage() {
     }
   }
 
-  if (!user?.phone_verified) {
+  if (!phoneReady) {
     return (
-      <main className="page-body">
-        <h1 data-route-heading>{t('phone_gate_title')}</h1>
-        <p>{t('phone_gate_body')}</p>
-        <button type="button" onClick={() => navigate('/app/account')}>
-          {t('phone_gate_link')}
-        </button>
-      </main>
+      <div className="app-page">
+        <PageHeader title={t('phone_gate_title')} />
+        <section className="page-body">
+          <p>{t('phone_gate_body')}</p>
+          <button type="button" onClick={() => navigate('/app/account')}>
+            {t('phone_gate_link')}
+          </button>
+        </section>
+      </div>
     )
   }
 
   return (
-    <div className="page">
-      <header className="topbar">
-        <div>
-          <h1 data-route-heading>{card?.status === 'confirmed' ? t('card_confirmed_title') : t('card_edit_title')}</h1>
-          <p className="muted">{t('card_body')}</p>
-        </div>
-        <button type="button" className="link" onClick={() => navigate('/app/call-cards')}>
-          {t('card_back_to_list')}
-        </button>
-      </header>
-      <main className="page-body">
+    <div className="app-page">
+      <PageHeader
+        title={card?.status === 'confirmed' ? t('card_confirmed_title') : t('card_edit_title')}
+        description={t('card_body')}
+      />
+      <div className="page-body">
         <p role="note" className="notice">
           {t('search_availability')}
         </p>
@@ -202,7 +202,7 @@ export function CallCardDetailPage() {
             )}
           </>
         )}
-      </main>
+      </div>
     </div>
   )
 }
