@@ -268,6 +268,34 @@ var registry = map[string]setter{
 	"INSTEADLY_TRANSCRIPT_RETENTION": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Transcript.Retention = v }),
 	},
+	"INSTEADLY_NOTIFICATIONS_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Notifications.Enabled = v }),
+	},
+	"INSTEADLY_NOTIFICATIONS_POLICY_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Notifications.PolicyFile = v }),
+	},
+	"INSTEADLY_NOTIFICATIONS_TICK": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Notifications.Tick = v }),
+	},
+	"INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER": {
+		apply: strSetter(func(c *Config, v string) { c.Notifications.EmailProvider = v }),
+	},
+	"INSTEADLY_NOTIFICATIONS_EMAIL_FROM": {
+		apply: strSetter(func(c *Config, v string) { c.Notifications.EmailFrom = v }),
+	},
+	"INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY": {
+		apply:  strSetter(func(c *Config, v string) { c.Notifications.EmailHashKey = v }),
+		secret: true,
+	},
+	"INSTEADLY_CREDIT_EXPIRY_INTERVAL": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Notifications.CreditExpiryInterval = v }),
+	},
+	"INSTEADLY_SUPPORT_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Support.Enabled = v }),
+	},
+	"INSTEADLY_SUPPORT_MAX_GRANT_TTL": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Support.MaxGrantTTL = v }),
+	},
 	"INSTEADLY_TRANSLATOR_PROVIDER": {
 		apply: strSetter(func(c *Config, v string) { c.Translator.Provider = v }),
 	},
@@ -407,6 +435,10 @@ func defaults() Config {
 		},
 		Transcript: Transcript{Enabled: false},
 		Translator: Translator{Provider: "off", Timeout: 20 * time.Second, MaxAttempts: 3},
+		Notifications: Notifications{
+			Enabled: false, Tick: 30 * time.Second, EmailProvider: "off",
+		},
+		Support: Support{Enabled: false, MaxGrantTTL: time.Hour},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",
 			DialogueModel: "gpt-4o-mini",
@@ -487,6 +519,10 @@ func load(path string, environ []string) (Config, error) {
 	c.CallPacks.Mode = strings.TrimSpace(c.CallPacks.Mode)
 	c.CallPacks.StripeCreditsWebhookSecret = strings.TrimSpace(c.CallPacks.StripeCreditsWebhookSecret)
 	c.Notify.Provider = strings.TrimSpace(c.Notify.Provider)
+	c.Notifications.PolicyFile = strings.TrimSpace(c.Notifications.PolicyFile)
+	c.Notifications.EmailProvider = strings.TrimSpace(c.Notifications.EmailProvider)
+	c.Notifications.EmailFrom = strings.TrimSpace(c.Notifications.EmailFrom)
+	c.Notifications.EmailHashKey = strings.TrimSpace(c.Notifications.EmailHashKey)
 	c.Notify.Webhook.URL = strings.TrimSpace(c.Notify.Webhook.URL)
 	c.Notify.Webhook.Channel = strings.TrimSpace(c.Notify.Webhook.Channel)
 	// Config only trims the DSN; parsing/validating it belongs to the adapter, keeping

@@ -18,10 +18,13 @@
   appointments is merged as [PR #32](https://github.com/artemidius/Insteadly/pull/32)
   (`8bf1034`)** (migration `0007_call_requests_scheduling.sql`; applied set
   `{1,2,4,5,6,7}`; no version 3). **Stage 4B owner-only live translated transcript and
-  migration `0008_transcript_segments.sql` are in review/open as
-  [PR #33](https://github.com/artemidius/Insteadly/pull/33) on `feat/mvp-phase4b`**
-  (applied set `{1,2,4,5,6,7,8}`; no version 3); real-phone, G3a/b/c, legal/provider,
-  live-translation and consumer/tax/credit-term/retention gates remain open.
+  migration `0008_transcript_segments.sql` merged as
+  [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`)** (applied set
+  `{1,2,4,5,6,7,8}`; no version 3). Stage 4 is complete. **Stage 5A notifications +
+  audited support is in review/open as [PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a`** (migrations `0009`, `0010`;
+  applied set `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent). 5B retention/export/delete/
+  operations and 5C SEO/pilot remain unimplemented. Real-phone, G3a/b/c, legal/provider,
+  live-translation and consumer/tax/credit-term/retention/support gates remain open.
 - **Phase:** C0 ✅; **C1 code complete** (live audio + outbound DTMF blocked by Twilio
   trial); **C2 ✅** (Mistral adapters, fake suites green, live smoke passed); **C3 ✅ code
   complete** (call runner + agent engine v0; real-Mistral no-phone live gate passed);
@@ -127,15 +130,16 @@
   closed; tax/consumer/refund/credit-expiry terms, legal, production auth, G1/G2, AI
   provider and real-phone gates remain open.** See
   [docs/credits.md](docs/credits.md).
-- **Current chunk:** MVP Phase 3 Stage 4B — live translated transcript, translation
-  worker/adapters, transcript storage/SSE/UI and migration 0008 on `feat/mvp-phase4b`,
-  **in review/open**. Stage 4A is merged. Active stack = Giggy (STT/TTS) + DeepSeek
-  (dialogue). Stage 4B capture/translator default off; the real translator requires the
-  explicit health-data approval flag.
-- **First action of the next session:** review/merge 4B without changing 4A
-  scheduling/credit/outcome/appointment/cancel semantics; keep all live/legal/provider/
-  retention/support gates open. Promote the existing real-phone M0/M1 gates when an
-  operator and controlled destination are ready.
+- **Current chunk:** MVP Phase 4 Stage 5A — notifications/outbox/preferences and audited
+  support read path in review/open as [PR #34](https://github.com/artemidius/Insteadly/pull/34) on `feat/mvp-phase5a` (migrations 0009/0010). Stage
+  4A/4B are merged. Active stack = Giggy (STT/TTS) + DeepSeek (dialogue). Stage 4B
+  capture/translator default off; the real translator requires explicit health-data
+  approval. Notifications/email/support default off and are refused in production;
+  email is off/log only and the support path uses seeded test-only staff grants.
+- **First action of the next session:** review/merge 5A, then implement 5B only with
+  owner/counsel retention policy and synthetic fixtures; keep 5C SEO/pilot separate and
+  keep all live/legal/provider/support/retention gates open. Promote the existing
+  real-phone M0/M1 gates when an operator and controlled destination are ready.
 - **Blockers:** real-phone M0/M1 have NOT been run end-to-end yet (Twilio is operational
   now; Media Streams + outbound DTMF were live-verified on the upgraded account). What the
   phone walk still needs: operator availability, a current public tunnel, the account's
@@ -187,10 +191,34 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
 
 ## Session log (most recent first)
 
-### 2026-12-19 — MVP Stage 4B implemented and in review/open (Europe/Vienna)
+### 2026-12-19 — MVP Stage 5A notifications + audited support in review/open (Europe/Vienna)
 
-- Opened [PR #33](https://github.com/artemidius/Insteadly/pull/33) from `feat/mvp-phase4b`
-  to `main` (in review/open). Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
+- Implemented Stage 5A only: `0009_notifications.sql` (events, preferences, in-app read
+  model, email outbox, keyed suppressions, source watermarks/lease, source scan indexes)
+  and `0010_support_audit.sql` (staff allowlist, JIT grants, append-only content-free
+  audit with an UPDATE/DELETE trigger); applied set `{1,2,4,5,6,7,8,9,10}`, no version 3.
+- Added `internal/core/notifications` exact event sweeps, reviewed-policy loader, owner
+  preferences/in-app reads, retry/lease/idempotent email worker, keyed suppression
+  feedback and fixed generic templates; `internal/adapters/email/{log,fake}` only (fake
+  test-only, never config-selectable); local/Postgres notification stores and sources;
+  optional periodic `ExpireDueAll` wiring (off by default).
+- Added `internal/core/support` allowlist + JIT grant authorization, no self-grant,
+  TTL ceiling, least-privilege metadata/credit/transcript views and audit-before-return;
+  local/Postgres support stores and append-only audit; GET-only no-store/nosniff HTTP
+  routes; owner notification routes; `cmd/insteadly-support` and `cmd/insteadly-notify`;
+  notification centre/preferences, appointments view and staff support view in the SPA.
+- Notifications/email/support default off and are refused in production. No live email
+  provider/domain/credential, staff account/credential, provider webhook, 5B retention/
+  export/delete/ops, 5C SEO/pilot, legal/consent/retention period or hard-coded policy
+  default is added. Legacy Order notify, call/credit/transcript semantics, public
+  indexability and prior tests are unchanged. Evidence is recorded on the 5A PR; live
+  gates remain open.
+
+### 2026-12-19 — MVP Stage 4B merged; Stage 4 complete (Europe/Vienna)
+
+- Merged [PR #33](https://github.com/artemidius/Insteadly/pull/33) (`e53d6bd`); all four
+  CI jobs were green and the independent review approved after the live-ordering fix.
+  Implemented Stage 4B only: `TranscriptSegment`/translation-state domain, `TranscriptStore`
   + `Translator`/`TranscriptSink` ports, owner-only `internal/core/transcript` service
   (bounded queue/overflow marker, per-request sequence, retention read filter, translation
   lease/retry worker, snapshot-first hub), deterministic test translator fake and

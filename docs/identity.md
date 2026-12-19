@@ -226,3 +226,19 @@ closed in `off`/`cookie` modes (`501`/`404`) and without a session (`401`); a mi
 identity service is `501`. The phone flag remains server-owned. Browser verification uses
 the existing test-only seeded-session fixture; the real phone/Firebase providers and
 production auth remain open because legal/provider gates are unchanged.
+
+
+## Staff support access (MVP Stage 5A)
+
+Support reads reuse the existing Firebase account/session and pass through the same
+fail-closed account middleware; there is no separate staff password, API key or admin
+portal. A DB allowlist (`support_operators`, managed only by `cmd/insteadly-support`)
+grants the `support_agent` or `privacy_admin` role. Content access additionally requires
+an active, scoped, expiring grant for a different staff actor, created by an active
+privacy admin with actor/reason/ticket and an expiry at or below
+`INSTEADLY_SUPPORT_MAX_GRANT_TTL` (default 1h). No self-grant; no free-text user search;
+GET-only; operator/audit tables are not linked to subject rows so audit survives account
+deletion. Allowed and denied authenticated reads are audited content-free, and an audit
+failure fails the read. Production staff accounts, allowlist provisioning, privacy-admin
+operators and credentials remain owner/security gates; support defaults off and is
+refused in production in this increment. See [notifications](notifications.md).

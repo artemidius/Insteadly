@@ -11,6 +11,7 @@ import (
 
 	dialoguedeepseek "github.com/artemidius/insteadly/internal/adapters/dialogue/deepseek"
 	dialogueopenai "github.com/artemidius/insteadly/internal/adapters/dialogue/openai"
+	emaillog "github.com/artemidius/insteadly/internal/adapters/email/log"
 	identityfirebase "github.com/artemidius/insteadly/internal/adapters/identity/firebase"
 	"github.com/artemidius/insteadly/internal/adapters/intake/llm"
 	notifylog "github.com/artemidius/insteadly/internal/adapters/notify/log"
@@ -80,6 +81,19 @@ func (s compositeStorage) Blobs() ports.BlobStore { return s.blobs }
 type nopCloser struct{}
 
 func (nopCloser) Close() error { return nil }
+
+// buildEmailSender wires the no-network Stage 5A sender. "fake" is never selectable
+// through configuration; only test composition imports the fake package.
+func buildEmailSender(c config.Notifications, log *slog.Logger) (ports.EmailSender, error) {
+	switch c.EmailProvider {
+	case "", "off":
+		return nil, nil
+	case "log":
+		return emaillog.New(log), nil
+	default:
+		return nil, fmt.Errorf("unsupported email provider %q", c.EmailProvider)
+	}
+}
 
 func buildTelephony(c config.Telephony, publicURL string, log *slog.Logger) (ports.Telephony, http.Handler, error) {
 	switch c.Provider {

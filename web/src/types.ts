@@ -538,3 +538,156 @@ export interface CreditPurchase {
   created_at: string
   updated_at: string
 }
+
+export type NotificationKind = 'call_outcome' | 'credit_expiring' | 'credit_expired'
+
+export interface NotificationItem {
+  id: string
+  kind: NotificationKind
+  outcome?: 'booked' | 'callback_needed' | 'failed' | 'aborted'
+  subject_type: 'call_request' | 'credit_lot'
+  subject_id: string
+  credit_expires_at?: string
+  created_at: string
+  read_at?: string
+}
+
+export interface NotificationPage {
+  notifications: NotificationItem[]
+  next_cursor?: string
+}
+
+export interface NotificationPreferences {
+  locale: string
+  call_outcomes_email: boolean
+  call_outcomes_in_app: boolean
+  credit_expiry_email: boolean
+  credit_expiry_in_app: boolean
+  email_available: boolean
+  reviewed_locales?: string[]
+  updated_at?: string
+}
+
+export interface NotificationPreferenceUpdate {
+  locale: string
+  call_outcomes_email: boolean
+  call_outcomes_in_app: boolean
+  credit_expiry_email: boolean
+  credit_expiry_in_app: boolean
+}
+
+export interface SupportGrant {
+  id: string
+  subject_type: 'call_request' | 'purchase' | 'credit_lot'
+  subject_id: string
+  scope: 'metadata' | 'transcript' | 'credits'
+  ticket_ref: string
+  reason: string
+  created_at: string
+  expires_at: string
+  revoked_at?: string
+  revoked_by?: string
+}
+
+export interface SupportMe {
+  role: 'support_agent' | 'privacy_admin'
+  grants: SupportGrant[]
+}
+
+export interface SupportAttempt {
+  id: string
+  status: string
+  outcome?: string
+  abort_source?: string
+  started_at?: string
+  finished_at?: string
+}
+
+export interface SupportCallRequest {
+  id: string
+  status: string
+  outcome?: string
+  abort_source?: string
+  confirmed_at?: string
+  completed_at?: string
+  cancel_requested_at?: string
+  cancelled_at?: string
+  attempts: SupportAttempt[]
+  credits_reserved: number
+  credits_consumed: number
+  transcript_segments: number
+  transcript_translation_states?: Record<string, number>
+}
+
+export interface SupportLot {
+  id: string
+  source: string
+  offer_id: string
+  market_id: string
+  credits_granted: number
+  available: number
+  reserved: number
+  state: string
+  expires_at: string
+  created_at: string
+}
+
+export interface SupportPurchase {
+  id: string
+  status: string
+  offer_id: string
+  offer_version: string
+  market_id: string
+  credits: number
+  validity_months: number
+  price_minor: number
+  currency: string
+  tax_treatment: string
+  refunded_amount_minor: number
+  receipt_reference?: string
+  dispute_status?: string
+  paid_at?: string
+  created_at: string
+  updated_at: string
+  lots: SupportLot[]
+  reservation_count: number
+  ledger: {
+    count: number
+    granted: number
+    reserved: number
+    consumed: number
+    released: number
+    expired: number
+    refunded: number
+    adjusted: number
+  }
+}
+
+export interface SupportSegment {
+  id: string
+  request_id: string
+  call_id: string
+  seq: number
+  speaker: string
+  original_text: string
+  original_language: string
+  translated_text?: string
+  translated_language?: string
+  translation_state: string
+  occurred_at: string
+  created_at: string
+}
+
+export interface SupportAuditEvent {
+  id: string
+  occurred_at: string
+  actor_kind: string
+  actor_role: string
+  action: string
+  subject_type?: string
+  subject_id?: string
+  grant_id?: string
+  request_id?: string
+  outcome: string
+  reason_code: string
+}

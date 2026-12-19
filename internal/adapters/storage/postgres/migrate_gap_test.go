@@ -42,8 +42,14 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage1 := withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(full,
-		"0004_firebase_identity.sql"), "0005_directory_call_cards.sql"), "0006_purchases_credits.sql"), "0007_call_requests_scheduling.sql"), "0008_transcript_segments.sql")
+	stage1 := full
+	for _, name := range []string{
+		"0004_firebase_identity.sql", "0005_directory_call_cards.sql", "0006_purchases_credits.sql",
+		"0007_call_requests_scheduling.sql", "0008_transcript_segments.sql",
+		"0009_notifications.sql", "0010_support_audit.sql",
+	} {
+		stage1 = withoutMigration(stage1, name)
+	}
 
 	run := func(fsys fs.FS) {
 		t.Helper()
@@ -95,8 +101,8 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		t.Fatalf("after stage 1 = %v, want [1 2]", got)
 	}
 	run(full)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8}) {
-		t.Fatalf("after Stage 4A = %v, want [1 2 4 5 6 7 8]", got)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10}) {
+		t.Fatalf("after Stage 5A = %v, want [1 2 4 5 6 7 8 9 10]", got)
 	}
 	var appliedAt4 time.Time
 	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&appliedAt4); err != nil {
@@ -109,8 +115,8 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		Data: []byte("CREATE TABLE synthetic_three (id integer);"),
 	}
 	run(withSynthetic)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
-		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5 6 7 8]", got)
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
+		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5 6 7 8 9 10]", got)
 	}
 	var after time.Time
 	if err := conn.QueryRow(ctx, "SELECT applied_at FROM schema_migrations WHERE version = 4").Scan(&after); err != nil {

@@ -759,3 +759,32 @@ test-composition only, and the real adapter requires explicit health-data approv
 existing provider configuration. No live provider, recording or retention deletion/export
 job is added. See [api.md](api.md), [agent.md](agent.md) and
 [plans/mvp-phase4.md](plans/mvp-phase4.md).
+
+
+## Durable notifications and audited support (MVP Stage 5A)
+
+The Stage 5A additions stay inside the existing hexagon. `internal/core/notifications`
+depends on `NotificationStore`/`NotificationSource`/`EmailSender`/`AuthStore` ports and
+derives events only by sweeping committed call-request and credit-ledger state; call and
+credit finalization code is unchanged. The source adapters expose read-only facts; the
+store adapters own event/channel atomic inserts, preferences, in-app reads, outbox
+claim/lease state, keyed suppressions and source watermarks (`migrations/0009`). Email
+senders are `internal/adapters/email/log` (no network) and a test-only `fake`. No real
+provider adapter exists.
+
+`internal/core/support` owns staff authorization, grant rules (different actor, scope,
+TTL ceiling), least-privilege projections and the audit-before-return rule over
+`SupportStore`. `migrations/0010` adds the allowlist, grants and append-only audit; the
+Postgres audit table rejects UPDATE/DELETE with a trigger and the local adapter uses an
+append-only JSONL file. The operator CLIs construct the core services directly with the
+same storage adapters; no support write surface is mounted in `internal/httpapi`.
+
+Composition (`app.New`) only builds the notification service when
+`notifications.enabled` plus a valid owner-reviewed policy are present, and only builds
+support when `support.enabled` is true with Firebase auth mode. Both and any email sender
+are refused in production in this increment. `App.Start` starts the notification loop
+(idempotent sweeps + email worker) and `App.Close` stops it. The legacy
+`internal/core/notify` worker, SMS/patient-phone fallback and Order semantics are
+untouched. Migrations are additive and the applied set is
+`{1,2,4,5,6,7,8,9,10}`; version 3 stays absent. No retention/deletion/export/operations/
+SEO work (5B/5C) is included.

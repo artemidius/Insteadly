@@ -93,3 +93,113 @@ buffer overflows (it closes that subscription). A slow `webhook` endpoint can th
 a `finished` event; the worker then exits its loop as the hub closes the channel. This is
 accepted for C7 and is why the `log` notifier is the low-risk choice; a durable outbox with
 retry is the next hardening step.
+
+---
+
+## Stage 5A — durable notifications (separate from the C7 Order path)
+
+Stage 5A adds a durable notification module for Stage 4 call requests and credit lots.
+The legacy `internal/core/notify` Order/patient-phone/SMS path above is unchanged and is
+not used for these events. No SMS/WhatsApp, live email provider, sender domain or
+credential is added. Production notifications stay **off**; the module is stage/test
+composition only in this increment.
+
+### Event set and exactness
+
+- `call_outcome` — one per call request that reaches terminal `completed`, generated from
+  the committed request/outcome (safe category `booked`, `callback_needed`, `failed`,
+  `aborted`). Pre-dial `cancelled` never emits. Completed outcomes whose trusted abort
+  source is the owner's `consumer` cancellation are suppressed. Attempts/intermediate
+  states never emit.
+- `credit_expired` — one per lot derived from the actual append-only ledger
+  `expire` entry materialized by the existing `ExpireDue*` primitives.
+- `credit_expiring` — optional reminder, only when the reviewed policy supplies a positive
+  lead and the lot still has available credits. A zero/consumed or refunded lot never
+  reminds.
+
+Dedupe keys are fixed: `call_outcome:<request_id>`, `credit_expired:<lot_id>`,
+`credit_expiring:<lot_id>:<expires_at_unix>`. Events are derived by idempotent sweeps over
+committed state, never inside call/credit finalization. Per-source watermarks prevent
+historical backfill; the first enable initializes them to the enable time. The event row
+is recorded even when preferences suppress every channel, so a later preference change
+does not replay it. A singleton dispatcher lease bounds concurrent sweepers, and event +
+channel rows are inserted in one store transaction.
+
+### Policy, preferences and content
+
+`INSTEADLY_NOTIFICATIONS_POLICY_FILE` must point to an owner-reviewed JSON document when
+notifications are enabled. It supplies `version`, all four defaults
+(`call_outcomes.{email,in_app}`, `credit_expiry.{email,in_app}`) and an optional
+ISO-8601 `credit_expiry_reminder_lead`. Missing/invalid/unknown shapes fail closed. **No
+policy file or legal/consent period is committed in the repository**; tests use a
+synthetic fixture clearly labelled as such.
+
+Preferences are per category/channel and store all four booleans plus a reviewed locale.
+Absence of a row uses the policy defaults. Saving email-off cancels queued email for the
+category. Effective locale falls back to the reviewed default.
+
+In-app rows hold only id, kind, safe outcome, subject type/id, optional credit expiry and
+read state. Email is supplied by a fixed generic server template with a login-requiring
+link to the generic app path and no subject IDs, tracking, attachments or health/card/
+transcript/practice/doctor/appointment/reason content. Recipient addresses are resolved
+only at send time and are never stored in the outbox; a keyed HMAC hash is used for
+bounce/suppression mapping.
+
+### Outbox, sender and configuration
+
+`INSTEADLY_NOTIFICATIONS_ENABLED` (default `false`) starts the loop only with a valid
+policy. `INSTEADLY_NOTIFICATIONS_TICK` bounds each pass.
+`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` is `off` (default) or `log` only; a `fake`
+sender exists solely in tests and is never config-selectable. Enabling email also requires
+`INSTEADLY_NOTIFICATIONS_EMAIL_FROM`, the secret
+`INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY`, and a configured
+`INSTEADLY_PUBLIC_SITE_ORIGIN` for generic links. The log sender performs no network I/O.
+`INSTEADLY_CREDIT_EXPIRY_INTERVAL` (default `0`/off) wires the existing periodic
+`ExpireDueAll` and gates **both** `credit_expired` and `credit_expiring` derivation; when
+off, neither is claimed even if a reviewed reminder lead exists. Source watermarks are
+initialized at enablement time before the first `ExpireDueAll`, and a lot whose expiry
+predates enablement is treated as historical (its expiry ledger fact is skipped rather
+than notified). Enabling either feature in `production` is refused by
+config/composition until the owner/provider/legal gates close.
+
+Email delivery is durable at-least-once: claim with a one-minute lease, max 5 attempts,
+exponential backoff from one minute capped at six hours, a stable per-message idempotency
+key, and terminal `failed`/`suppressed`/`cancelled` states. Send-time re-checks cover
+account status, verified email, preference and suppression. A crash after provider
+acceptance leaves the row retryable with the same key; the fake deduplicates. Both local
+and Postgres stores reclaim an expired `sending` row and terminalize it as `failed` once
+max attempts are exhausted (not left stuck). An internal
+`ApplyEmailFeedback(providerMessageID, bounce|complaint)` records a keyed suppression and
+future sends for that hash are suppressed. **No live provider feedback webhook is added.**
+
+Operator status/cancel is `cmd/insteadly-notify` (`status` counts/oldest by state with no
+recipient/body; `cancel --user` with actor/reason, audited). Tests cover no duplicate/
+backfill, consumer-abort and opt-out exclusions, retries/leases/max attempts, suppression,
+unverified accounts, and absence of content in templates/logs/state.
+
+## Stage 5A — audited support read path
+
+`INSTEADLY_SUPPORT_ENABLED` (default `false`) enables GET-only support routes and the
+`/app/support` staff view. It requires the existing Firebase account session and a DB
+allowlist (`support_operators`); a privacy admin creates scoped, expiring grants in
+`support_access_grants` for a **different** active staff actor. No self-grant, no free-text
+user search, no bulk export, no HTTP write/admin portal. `INSTEADLY_SUPPORT_MAX_GRANT_TTL`
+(default `1h`, positive and at most 24h) is a hard ceiling enforced **always**, including
+when support is disabled and in the CLI; it is not a legal retention period. Production
+staff accounts/credentials/provisioning remain an owner gate; support is refused in
+production.
+
+Reads are metadata (call-request diagnostic with no card/patient/reason/practice/doctor/
+transcript text), credit-scoped purchase/lot views, or an explicit transcript-scoped view.
+Cross-subject/wrong-scope/expired/revoked/inactive-staff/unknown are safe 404s. Every
+authenticated allowed **or denied** read — including `/support/me`, `/support/grants` and
+non-staff audit-list denials — appends a content-free `operator_audit_events` row in the
+same service step; if audit cannot be written the read fails closed with no content.
+Audit is insert/list only; Postgres has an UPDATE/DELETE trigger, and the local adapter
+writes an append-only JSONL file. Audit IDs are not FKs to subjects/users so rows survive
+account deletion. Audit retention is an open policy gate; no period is invented.
+`cmd/insteadly-support` provides `operator add|revoke` and `grant create|revoke|list`
+(actor/reason required). Bootstrap is initial-only: it works only for the first privacy
+admin while no `support_operators` row exists, never after any operator/admin state exists,
+and never bypasses the privacy-admin requirement for revoke. Output contains no raw health
+data.

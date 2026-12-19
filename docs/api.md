@@ -474,3 +474,33 @@ reviewed retention value and no call-consent scope; the test-only translator fak
 selectable by production config. Translator `openai`/`deepseek` reuses existing dialogue
 provider configuration and requires the explicit health-data approval flag; no live
 translation provider or real clinic call is exercised by the normal suite.
+
+
+## MVP Stage 5A — notifications and audited support
+
+All Stage 5A routes require the existing fail-closed account session and are
+`Cache-Control: no-store`; support routes additionally set
+`X-Content-Type-Options: nosniff`. Owner cross-user/unknown ids are `404`. Support routes
+are GET-only and require an active DB allowlist entry plus a just-in-time grant; when
+support is disabled or the caller is not staff they answer `404`. No client-supplied
+user, role, outcome, grant or subject text is trusted, and no support write route exists.
+Production notifications/email/support stay off in this increment.
+
+| Method / path | Auth | Contract |
+|---|---|---|
+| `GET /api/v1/notifications?limit=&cursor=` | owner account session | Newest-first safe in-app rows: id, kind, safe outcome category, subject type/id, credit expiry if applicable, created/read times. No card/transcript/practice/doctor/reason text. `limit` 1..100; cursor is the last row id. |
+| `POST /api/v1/notifications/{id}/read` | owner account session | Idempotent owner-scoped mark-read; cross-user/unknown → `404`; returns the safe row. |
+| `GET /api/v1/account/notification-preferences` | owner account session | Effective preferences (saved row or reviewed policy defaults), locale, `email_available`, reviewed locales. Never provider/secret configuration. |
+| `PUT /api/v1/account/notification-preferences` | owner account session; strict JSON | Body has exactly the four booleans plus a requested locale. Unknown fields are `400`; an unreviewed locale falls back to the reviewed default. Turning email off cancels queued email for that category. Responses remain no-store. |
+| `GET /api/v1/support/me` | staff session | Current role and the caller's own active grant summaries only; `404` when support is disabled or not staff. |
+| `GET /api/v1/support/grants` | staff session | Caller's own grants (subject type/id, scope, times); no other operator's grants or internal staff IDs. |
+| `GET /api/v1/support/call-requests/{id}` | staff + active `metadata` or `transcript` grant for that request | Minimal diagnostic projection: status, safe outcome/abort source, timestamps, attempt statuses, credit reserved/consumed counts, transcript segment count/translation states. No card/patient/reason/preferences/practice/doctor text. |
+| `GET /api/v1/support/call-requests/{id}/transcript` | staff + active `transcript` grant for that request | Explicit owner-equivalent segment text/translation state for the granted request; audited. No transcript text enters URLs/logs. |
+| `GET /api/v1/support/purchases/{id}` | staff + active `credits` grant for that purchase | Purchase amounts/tax/refund/dispute/receipt-reference metadata plus lot/ledger/reservation summary; no card data, Stripe secret or raw provider payload. |
+| `GET /api/v1/support/credit-lots/{id}` | staff + active `credits` grant for that lot | Lot grant metadata/expiry/availability and audited ledger summary for a purchase or operator/pilot grant. |
+| `GET /api/v1/support/audit?limit=&cursor=` | active `privacy_admin` | Append-only content-free audit list; reading it is itself audited. No free-text search. |
+
+If the audit append fails, the support read fails closed (`503`/no content). Operator-only
+staff/grant writes are `cmd/insteadly-support`; notification status/cancel is
+`cmd/insteadly-notify`. Neither command is mounted over HTTP. No live email provider,
+staff credential, real support data or production deployment is claimed.
