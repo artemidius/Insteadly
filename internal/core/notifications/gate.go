@@ -110,7 +110,7 @@ func NewProductionGate(policy Policy, approval Approval, legal LegalStatus) (*Pr
 		return nil, errors.New("notification gate: policy is not the approved versioned policy shape")
 	}
 	if err := policy.ValidateConfirmations(); err != nil {
-		return nil, fmt.Errorf("notification gate: %v", err)
+		return nil, fmt.Errorf("notification gate: %w", err)
 	}
 	for _, legacy := range []domain.NotificationKind{
 		domain.NotificationCallOutcome, domain.NotificationCreditExpiring, domain.NotificationCreditExpired,

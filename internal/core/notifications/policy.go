@@ -297,7 +297,7 @@ func ParsePolicy(data []byte) (Policy, error) {
 			return Policy{}, fmt.Errorf("%w: template %s text contains invalid control characters", errInvalidPolicy, name)
 		}
 		if err := validateTemplatePlaceholders(text); err != nil {
-			return Policy{}, fmt.Errorf("%w: template %s %v", errInvalidPolicy, name, err)
+			return Policy{}, fmt.Errorf("%w: template %s: %w", errInvalidPolicy, name, err)
 		}
 		if category.Classification == OptionalService && !strings.Contains(text, "{{unsubscribe_url}}") {
 			return Policy{}, fmt.Errorf("%w: optional template %s must include {{unsubscribe_url}}", errInvalidPolicy, name)
@@ -370,7 +370,7 @@ func (p Policy) ValidateConfirmations() error {
 				return fmt.Errorf("%w: %s must use kind withdrawal_received", errInvalidPolicy, entry.Trigger)
 			}
 		case ConfirmationTriggerWithdrawalStatus:
-			allowedKind := domain.NotificationWithdrawalStatus
+			var allowedKind domain.NotificationKind
 			switch domain.WithdrawalStatus(entry.Status) {
 			case domain.WithdrawalRefunded:
 				allowedKind = domain.NotificationWithdrawalRefunded
