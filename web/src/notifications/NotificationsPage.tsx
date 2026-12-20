@@ -37,19 +37,19 @@ function categoryLabel(t: (key: string) => string, kind: NotificationCategoryPre
     case 'call_outcome':
       return t('notifications_call_outcomes')
     case 'credit_expiring':
-      return t('notifications_kind_credit_expiring')
+      return t('notifications_pref_credit_expiring')
     case 'credit_expired':
-      return t('notifications_kind_credit_expired')
+      return t('notifications_pref_credit_expired')
     case 'withdrawal_received':
-      return t('notifications_kind_withdrawal_received')
+      return t('notifications_pref_withdrawal_received')
     case 'withdrawal_status':
-      return t('notifications_kind_withdrawal_status')
+      return t('notifications_pref_withdrawal_status')
     case 'withdrawal_refunded':
-      return t('notifications_kind_withdrawal_refunded')
+      return t('notifications_pref_withdrawal_refunded')
     case 'withdrawal_rejected':
-      return t('notifications_kind_withdrawal_rejected')
+      return t('notifications_pref_withdrawal_rejected')
     case 'withdrawal_closed_no_refund':
-      return t('notifications_kind_withdrawal_closed_no_refund')
+      return t('notifications_pref_withdrawal_closed_no_refund')
     default:
       return String(kind).replace(/_/g, ' ')
   }

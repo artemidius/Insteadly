@@ -28,7 +28,7 @@ const item = {
   created_at: '2027-01-01T10:00:00Z',
 }
 
-function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable?: boolean; required?: boolean } = {}) {
+function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable?: boolean; required?: boolean; creditExpired?: boolean } = {}) {
   let currentPrefs = {
     ...prefs,
     email_available: options.emailAvailable ?? false,
@@ -46,7 +46,23 @@ function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable
     const url = typeof input === 'string' ? input : input.toString()
     if (url.includes('/api/v1/notifications?')) {
       if (options.fail) return json({ error: { code: 'unavailable', message: 'unavailable' } }, 503)
-      return json({ notifications: options.empty ? [] : [item] })
+      return json({
+        notifications: options.empty
+          ? []
+          : [
+              options.creditExpired
+                ? {
+                    ...item,
+                    id: 'notice-credit',
+                    kind: 'credit_expired',
+                    outcome: undefined,
+                    subject_type: 'credit_lot',
+                    subject_id: 'lot-1',
+                    credit_expires_at: '2027-01-01T10:00:00Z',
+                  }
+                : item,
+            ],
+      })
     }
     if (url.endsWith('/api/v1/notifications/notice-1/read') && init?.method === 'POST') {
       return new Response(null, { status: 204 })
@@ -125,6 +141,14 @@ describe('NotificationsPage', () => {
     await waitFor(() => expect(screen.getByText('Read')).toBeInTheDocument())
   })
 
+  it('does not duplicate notification copy as a preference legend', async () => {
+    vi.stubGlobal('fetch', installFetch({ creditExpired: true }))
+    renderPage()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Credits expired' })).toBeInTheDocument())
+    expect(screen.getAllByText('Credits expired')).toHaveLength(1)
+    expect(screen.getByRole('group', { name: 'Expired call credits' })).toBeInTheDocument()
+  })
+
   it('uses effective category state for required confirmations', async () => {
     vi.stubGlobal('fetch', installFetch({ empty: true, required: true }))
     renderPage()
@@ -137,12 +161,12 @@ describe('NotificationsPage', () => {
     expect(within(callGroup).getByLabelText('In app')).not.toBeChecked()
     expect(within(callGroup).getByLabelText('In app')).toBeDisabled()
     // Required withdrawal confirmations are surfaced with their approved effective state.
-    const receivedGroup = screen.getByRole('group', { name: 'Withdrawal request received' })
+    const receivedGroup = screen.getByRole('group', { name: 'Withdrawal receipts' })
     expect(within(receivedGroup).getByLabelText('Email')).toBeChecked()
     expect(within(receivedGroup).getByLabelText('Email')).toBeDisabled()
     expect(within(receivedGroup).getByLabelText('In app')).toBeChecked()
     expect(within(receivedGroup).getByLabelText('In app')).toBeDisabled()
-    const statusGroup = screen.getByRole('group', { name: 'Withdrawal update' })
+    const statusGroup = screen.getByRole('group', { name: 'Withdrawal status updates' })
     expect(within(statusGroup).getByLabelText('Email')).toBeChecked()
     expect(within(statusGroup).getByLabelText('In app')).not.toBeChecked()
   })
