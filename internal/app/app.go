@@ -171,8 +171,22 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Environment == "production" && cfg.Calls.Enabled && (!cfg.Transcript.Enabled || cfg.Transcript.Retention <= 0) {
 		return nil, fmt.Errorf("calls: production call execution requires transcript capture with a reviewed retention policy")
 	}
-	if cfg.Environment == "production" && (cfg.Notifications.Enabled || cfg.Support.Enabled) {
-		return nil, fmt.Errorf("stage 5A notifications/support are refused in production; owner gates remain open")
+	if cfg.Environment == "production" && cfg.Support.Enabled {
+		return nil, fmt.Errorf("stage 5A support is refused in production; owner gates remain open")
+	}
+	if !cfg.Notifications.Enabled && strings.TrimSpace(cfg.Notifications.ApprovalFile) != "" {
+		return nil, fmt.Errorf("notifications: approval_file requires notifications.enabled")
+	}
+	if cfg.Environment == "production" && cfg.Notifications.Enabled {
+		if strings.TrimSpace(cfg.Notifications.ApprovalFile) == "" {
+			return nil, fmt.Errorf("notifications: an approved approval file is required in production")
+		}
+		if cfg.Notifications.EmailProvider != "resend" {
+			return nil, fmt.Errorf("notifications: production requires the resend email provider")
+		}
+		if strings.TrimSpace(cfg.Notifications.ResendWebhookSecret) == "" {
+			return nil, fmt.Errorf("notifications: the Resend webhook signing secret is required in production")
+		}
 	}
 	if cfg.Support.Enabled && cfg.Auth.Mode != "firebase" {
 		return nil, fmt.Errorf("support: auth.mode=firebase is required")
@@ -270,6 +284,49 @@ func New(cfg config.Config) (*App, error) {
 		if err := publicSite.ValidateProductionLegal(); err != nil {
 			return nil, err
 		}
+	}
+	// Production notifications require the final versioned policy, an explicit
+	// owner/counsel approval record and final legal versions. The 7A legal gate above
+	// has already run; this gate never replaces or bypasses it. Development/test
+	// fixtures keep their previous behavior and no approval record is invented.
+	var productionNotificationPolicy notifications.Policy
+	var notificationGate *notifications.ProductionGate
+	if cfg.Environment == "production" && cfg.Notifications.Enabled {
+		if strings.TrimSpace(cfg.Notifications.ApprovalFile) == "" {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("notifications: an approved approval file is required in production")
+		}
+		policy, err := notifications.LoadPolicy(cfg.Notifications.PolicyFile)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("notifications: %w", err)
+		}
+		approval, err := notifications.LoadApproval(cfg.Notifications.ApprovalFile)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("notifications: %w", err)
+		}
+		locale := publicSite.DefaultLocaleCode()
+		terms := publicSite.FinalLegalDocument(locale, "terms")
+		privacy := publicSite.FinalLegalDocument(locale, "privacy")
+		gate, err := notifications.NewProductionGate(policy, approval, notifications.LegalStatus{
+			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
+			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,
+		})
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("notifications: %w", err)
+		}
+		productionNotificationPolicy = policy
+		notificationGate = gate
 	}
 	// The consumer withdrawal function has its own legal gate: an explicit approval
 	// record matched against the final published policy and terms. The disabled default
@@ -596,14 +653,16 @@ func New(cfg config.Config) (*App, error) {
 
 	var notificationsService *notifications.Service
 	if cfg.Notifications.Enabled {
-		var policy notifications.Policy
-		if demoMock && strings.TrimSpace(cfg.Notifications.PolicyFile) == "" {
-			policy, err = notifications.ParsePolicy([]byte(demoNotificationPolicyJSON))
-		} else {
-			policy, err = notifications.LoadPolicy(cfg.Notifications.PolicyFile)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("notifications: %w", err)
+		policy := productionNotificationPolicy
+		if policy.Version == "" {
+			if demoMock && strings.TrimSpace(cfg.Notifications.PolicyFile) == "" {
+				policy, err = notifications.ParsePolicy([]byte(demoNotificationPolicyJSON))
+			} else {
+				policy, err = notifications.LoadPolicy(cfg.Notifications.PolicyFile)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("notifications: %w", err)
+			}
 		}
 		if notificationStore == nil || notificationSource == nil {
 			return nil, fmt.Errorf("notifications: storage has no notification store")
@@ -621,7 +680,7 @@ func New(cfg config.Config) (*App, error) {
 			Policy: policy, EmailFrom: cfg.Notifications.EmailFrom, HashKey: cfg.Notifications.EmailHashKey,
 			PublicOrigin: cfg.PublicSite.Origin, ReviewedLocales: reviewedLocales, DefaultLocale: defaultLocale,
 			Expiry: creditsService, ExpiryInterval: cfg.Notifications.CreditExpiryInterval,
-			Tick: cfg.Notifications.Tick, Log: log,
+			Tick: cfg.Notifications.Tick, Log: log, Gate: notificationGate,
 		}
 	}
 	var supportService *support.Service

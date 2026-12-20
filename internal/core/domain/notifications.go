@@ -6,9 +6,11 @@ import "time"
 type NotificationKind string
 
 const (
-	NotificationCallOutcome    NotificationKind = "call_outcome"
-	NotificationCreditExpiring NotificationKind = "credit_expiring"
-	NotificationCreditExpired  NotificationKind = "credit_expired"
+	NotificationCallOutcome        NotificationKind = "call_outcome"
+	NotificationCreditExpiring     NotificationKind = "credit_expiring"
+	NotificationCreditExpired      NotificationKind = "credit_expired"
+	NotificationWithdrawalReceived NotificationKind = "withdrawal_received"
+	NotificationWithdrawalStatus   NotificationKind = "withdrawal_status"
 )
 
 // NotificationOutcome is the safe call-outcome category. Detail/fail text, practice,
@@ -26,8 +28,9 @@ const (
 type NotificationSubjectType string
 
 const (
-	NotificationSubjectCallRequest NotificationSubjectType = "call_request"
-	NotificationSubjectCreditLot   NotificationSubjectType = "credit_lot"
+	NotificationSubjectCallRequest       NotificationSubjectType = "call_request"
+	NotificationSubjectCreditLot         NotificationSubjectType = "credit_lot"
+	NotificationSubjectWithdrawalRequest NotificationSubjectType = "withdrawal_request"
 )
 
 // NotificationEvent is one durable, deduplicated fact-derived event. There is no
@@ -45,16 +48,24 @@ type NotificationEvent struct {
 	DedupeKey       string                  `json:"dedupe_key"`
 }
 
-// NotificationPreference stores all four category/channel choices. Absence of a row
-// means the owner-reviewed policy defaults.
+// NotificationCategoryPreference is the owner choice for an optional category that is
+// not one of the four legacy booleans. Absence means the approved policy default.
+type NotificationCategoryPreference struct {
+	Email bool `json:"email"`
+	InApp bool `json:"in_app"`
+}
+
+// NotificationPreference stores the legacy category/channel choices plus explicit
+// per-category choices. Absence of a row means the owner-reviewed policy defaults.
 type NotificationPreference struct {
-	UserID            UserID    `json:"user_id"`
-	Locale            string    `json:"locale"`
-	CallOutcomesEmail bool      `json:"call_outcomes_email"`
-	CallOutcomesInApp bool      `json:"call_outcomes_in_app"`
-	CreditExpiryEmail bool      `json:"credit_expiry_email"`
-	CreditExpiryInApp bool      `json:"credit_expiry_in_app"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	UserID              UserID                                    `json:"user_id"`
+	Locale              string                                    `json:"locale"`
+	CallOutcomesEmail   bool                                      `json:"call_outcomes_email"`
+	CallOutcomesInApp   bool                                      `json:"call_outcomes_in_app"`
+	CreditExpiryEmail   bool                                      `json:"credit_expiry_email"`
+	CreditExpiryInApp   bool                                      `json:"credit_expiry_in_app"`
+	CategoryPreferences map[string]NotificationCategoryPreference `json:"category_preferences,omitempty"`
+	UpdatedAt           time.Time                                 `json:"updated_at"`
 }
 
 // InAppNotification is the owner read projection.
@@ -135,6 +146,15 @@ type CreditReminderFact struct {
 	UserID    UserID
 	ExpiresAt time.Time
 	Available int
+}
+
+// WithdrawalNotificationFact is the safe confirmation trigger derived from committed
+// withdrawal state. It carries no amount, card, reason or free text.
+type WithdrawalNotificationFact struct {
+	RequestID  string
+	UserID     UserID
+	OccurredAt time.Time
+	Status     WithdrawalStatus
 }
 
 // NewNotificationEventID returns a fresh opaque event identifier.

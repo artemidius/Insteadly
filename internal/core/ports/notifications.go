@@ -62,6 +62,10 @@ type NotificationSource interface {
 	ListCompletedCallOutcomeFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.CallOutcomeFact, error)
 	ListCreditExpiryFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.CreditExpiryFact, error)
 	ListCreditReminderFacts(ctx context.Context, now time.Time, lead time.Duration, limit int) ([]domain.CreditReminderFact, error)
+	// ListWithdrawalReceivedFacts and ListWithdrawalStatusFacts are the committed
+	// withdrawal confirmation triggers. They return safe ids, times and status only.
+	ListWithdrawalReceivedFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error)
+	ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error)
 }
 
 // NotificationStoreFactory is implemented by storage adapters that own notification
@@ -94,6 +98,9 @@ type EmailMessage struct {
 	Subject        string
 	Text           string
 	HTML           string
+	// Headers are the fixed RFC 8058 unsubscribe headers for an optional category.
+	// They never carry content, tracking or identifiers beyond the opaque signed link.
+	Headers map[string]string
 }
 
 // EmailDeliveryError classifies a send failure using a safe class only.

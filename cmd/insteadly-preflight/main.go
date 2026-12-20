@@ -74,13 +74,23 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("configuration: %w", err)
 	}
 
-	var notificationPolicyVersion string
+	var notificationPolicyVersion, notificationTemplatesVersion, notificationCatalogVersion string
 	if strings.TrimSpace(cfg.Notifications.PolicyFile) != "" {
 		policy, err := notifications.LoadPolicy(cfg.Notifications.PolicyFile)
 		if err != nil {
 			return fmt.Errorf("notifications policy: %w", err)
 		}
 		notificationPolicyVersion = policy.Version
+		notificationTemplatesVersion = policy.TemplatesVersion
+		notificationCatalogVersion = policy.ConfirmationCatalogVersion
+	}
+	var notificationApprovalPolicyVersion string
+	if strings.TrimSpace(cfg.Notifications.ApprovalFile) != "" {
+		approval, err := notifications.LoadApproval(cfg.Notifications.ApprovalFile)
+		if err != nil {
+			return fmt.Errorf("notifications approval: %w", err)
+		}
+		notificationApprovalPolicyVersion = approval.PolicyVersion
 	}
 	var retentionPolicyVersion string
 	if strings.TrimSpace(cfg.Retention.PolicyFile) != "" {
@@ -242,8 +252,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "notifications.enabled=%t\n", cfg.Notifications.Enabled)
 	fmt.Fprintf(stdout, "notifications.policy_file_configured=%t\n", strings.TrimSpace(cfg.Notifications.PolicyFile) != "")
 	fmt.Fprintf(stdout, "notifications.policy_version=%s\n", valueOrNone(notificationPolicyVersion))
+	fmt.Fprintf(stdout, "notifications.templates_version=%s\n", valueOrNone(notificationTemplatesVersion))
+	fmt.Fprintf(stdout, "notifications.confirmation_catalog_version=%s\n", valueOrNone(notificationCatalogVersion))
+	fmt.Fprintf(stdout, "notifications.approval_file_configured=%t\n", strings.TrimSpace(cfg.Notifications.ApprovalFile) != "")
+	fmt.Fprintf(stdout, "notifications.approval_policy_version=%s\n", valueOrNone(notificationApprovalPolicyVersion))
 	fmt.Fprintf(stdout, "notifications.email_provider=%s\n", cfg.Notifications.EmailProvider)
 	fmt.Fprintf(stdout, "notifications.email_key_configured=%t\n", strings.TrimSpace(cfg.Notifications.ResendAPIKey) != "")
+	fmt.Fprintf(stdout, "notifications.webhook_secret_configured=%t\n", strings.TrimSpace(cfg.Notifications.ResendWebhookSecret) != "")
 	fmt.Fprintf(stdout, "notifications.credit_expiry_interval=%s\n", cfg.Notifications.CreditExpiryInterval.String())
 	fmt.Fprintf(stdout, "notifications.outbox.pending=%d\n", notificationStatus.Pending)
 	for _, state := range emailStates {

@@ -117,7 +117,7 @@ func TestResendProviderSelectorsAndProductionRefusal(t *testing.T) {
 		"INSTEADLY_FIREBASE_AUTH_DOMAIN=demo.example.test",
 		"INSTEADLY_FIREBASE_APP_ID=app-id",
 	)
-	if _, err := load("", env); err == nil || !strings.Contains(err.Error(), "notifications are refused in production") {
+	if _, err := load("", env); err == nil || !strings.Contains(err.Error(), "notifications.approval_file") {
 		t.Fatalf("production resend error = %v", err)
 	}
 }
@@ -161,5 +161,41 @@ func TestEmailSenderAllowsDisplayNameButNotInjection(t *testing.T) {
 		if _, err := load("", env); err == nil {
 			t.Errorf("sender %q was accepted", sender)
 		}
+	}
+}
+
+func TestProductionNotificationsRequireApprovalAndFeedbackSecret(t *testing.T) {
+	production := append(append([]string{}, resendNotificationEnv()...),
+		"INSTEADLY_ENVIRONMENT=production",
+		"INSTEADLY_AUTH_MODE=firebase",
+		"INSTEADLY_FIREBASE_PROJECT_ID=demo",
+		"INSTEADLY_FIREBASE_API_KEY=public-key",
+		"INSTEADLY_FIREBASE_AUTH_DOMAIN=demo.example.test",
+		"INSTEADLY_FIREBASE_APP_ID=app-id",
+		"INSTEADLY_STORAGE_PROVIDER=postgres",
+		"INSTEADLY_POSTGRES_DSN=postgres://synthetic:secret@127.0.0.1:5432/insteadly?sslmode=disable",
+		"INSTEADLY_HTTP_PUBLIC_URL=https://app.example.test",
+	)
+	if _, err := load("", production); err == nil || !strings.Contains(err.Error(), "notifications.approval_file") {
+		t.Fatalf("production without approval error = %v", err)
+	}
+	withApproval := append(append([]string{}, production...),
+		"INSTEADLY_NOTIFICATIONS_APPROVAL_FILE=/synthetic/notifications-approval.json")
+	if _, err := load("", withApproval); err == nil || !strings.Contains(err.Error(), "notifications.resend_webhook_secret") {
+		t.Fatalf("production without webhook secret error = %v", err)
+	}
+	withSecret := append(append([]string{}, withApproval...),
+		"INSTEADLY_RESEND_WEBHOOK_SECRET=whsec_synthetic_secret")
+	// The notification-specific config gates are satisfied; startup still loads and
+	// matches the policy, approval record and 7A legal gate before enabling anything.
+	if _, err := load("", withSecret); err != nil {
+		t.Fatalf("notification-enabled production config rejected: %v", err)
+	}
+	if _, err := load("", []string{"INSTEADLY_NOTIFICATIONS_APPROVAL_FILE=/synthetic/notifications-approval.json"}); err == nil ||
+		!strings.Contains(err.Error(), "notifications.approval_file requires notifications.enabled") {
+		t.Fatalf("approval without enabled error = %v", err)
+	}
+	if _, err := load("", []string{"INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_RESEND_WEBHOOK_SECRET=whsec_synthetic"}); err == nil {
+		t.Fatal("webhook secret without resend accepted")
 	}
 }

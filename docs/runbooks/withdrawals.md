@@ -135,8 +135,11 @@ evidence. It is not a substitute for the account function.
   `idle_in_transaction_session_timeout` must be disabled (`0`) or above 30 seconds. The
   local store's in-process lock is bounded by the same call. Do not lower a DB timeout
   below the command timeout.
-- In-account confirmation is immediate; email confirmation is blocked on 7E production
-  notifications and the legal gate and is not promised by this stage.
+- In-account confirmation is immediate. Stage 7E PR1 implements approved
+  `withdrawal_received`/`withdrawal_status` confirmation triggers with fixed dedupe
+  keys, but production email remains blocked on the 7E notification approval/policy,
+  sender and 7A legal gate and is not promised by this stage; no withdrawal wording is
+  committed.
 - Records are financial/audit records: do not delete them on rollback. Disable the gate or
   pack mode instead. No card or health data belongs in the request evidence/reason fields.
 

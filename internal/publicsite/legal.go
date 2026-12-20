@@ -264,3 +264,39 @@ func (s *Site) WithdrawalPolicyStatus(locale string) WithdrawalPolicyStatus {
 	}
 	return status
 }
+
+// LegalDocumentStatus is the read-only finality/version record for one published legal
+// page. It is used by startup gates that must match an explicit approval record against
+// a final document without re-deriving legal content in the caller.
+type LegalDocumentStatus struct {
+	ID      string
+	Version string
+	Final   bool
+	Issue   string
+}
+
+// FinalLegalDocument reports whether one page is final (reviewed, versioned, dated,
+// non-provisional and free of unresolved tokens) and its version. Missing pages are not
+// final. It never changes the 7A production legal gate.
+func (s *Site) FinalLegalDocument(locale, id string) LegalDocumentStatus {
+	status := LegalDocumentStatus{ID: id}
+	if s == nil || s.content == nil {
+		status.Issue = "content unavailable"
+		return status
+	}
+	if strings.TrimSpace(locale) == "" {
+		locale = s.content.DefaultLocale
+	}
+	page := s.content.PageByID(locale, id)
+	if page == nil {
+		status.Issue = "page missing"
+		return status
+	}
+	status.Version = strings.TrimSpace(page.Version)
+	if issue := finalLegalPageIssue(page, s.content.Identity); issue != "" {
+		status.Issue = issue
+		return status
+	}
+	status.Final = true
+	return status
+}

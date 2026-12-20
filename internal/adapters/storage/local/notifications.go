@@ -794,3 +794,70 @@ func localRawAvailable(entries []domain.CreditLedgerEntry) int {
 	}
 	return available
 }
+
+func (s *Store) ListWithdrawalReceivedFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.creditsMu.RLock()
+	state, err := s.loadCreditState()
+	s.creditsMu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	facts := make([]domain.WithdrawalNotificationFact, 0)
+	for _, req := range state.Withdrawals {
+		occurred := req.CreatedAt.UTC()
+		if occurred.After(until) || occurred.Before(afterAt) || (occurred.Equal(afterAt) && string(req.ID) <= afterID) {
+			continue
+		}
+		facts = append(facts, domain.WithdrawalNotificationFact{
+			RequestID: string(req.ID), UserID: req.UserID, OccurredAt: occurred, Status: req.Status,
+		})
+	}
+	sort.Slice(facts, func(i, j int) bool {
+		if !facts[i].OccurredAt.Equal(facts[j].OccurredAt) {
+			return facts[i].OccurredAt.Before(facts[j].OccurredAt)
+		}
+		return facts[i].RequestID < facts[j].RequestID
+	})
+	if limit > 0 && len(facts) > limit {
+		facts = facts[:limit]
+	}
+	return facts, nil
+}
+
+func (s *Store) ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.creditsMu.RLock()
+	state, err := s.loadCreditState()
+	s.creditsMu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	facts := make([]domain.WithdrawalNotificationFact, 0)
+	for _, req := range state.Withdrawals {
+		if !req.Status.Terminal() || req.ClosedAt == nil {
+			continue
+		}
+		occurred := req.ClosedAt.UTC()
+		if occurred.After(until) || occurred.Before(afterAt) || (occurred.Equal(afterAt) && string(req.ID) <= afterID) {
+			continue
+		}
+		facts = append(facts, domain.WithdrawalNotificationFact{
+			RequestID: string(req.ID), UserID: req.UserID, OccurredAt: occurred, Status: req.Status,
+		})
+	}
+	sort.Slice(facts, func(i, j int) bool {
+		if !facts[i].OccurredAt.Equal(facts[j].OccurredAt) {
+			return facts[i].OccurredAt.Before(facts[j].OccurredAt)
+		}
+		return facts[i].RequestID < facts[j].RequestID
+	})
+	if limit > 0 && len(facts) > limit {
+		facts = facts[:limit]
+	}
+	return facts, nil
+}

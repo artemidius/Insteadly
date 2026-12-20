@@ -12,6 +12,10 @@ function kindLabel(t: (key: string) => string, kind: NotificationItem['kind']): 
       return t('notifications_kind_call_outcome')
     case 'credit_expiring':
       return t('notifications_kind_credit_expiring')
+    case 'withdrawal_received':
+      return t('notifications_kind_withdrawal_received')
+    case 'withdrawal_status':
+      return t('notifications_kind_withdrawal_status')
     default:
       return t('notifications_kind_credit_expired')
   }
@@ -111,6 +115,14 @@ export function NotificationsPage() {
   }
 
   const locales = prefs?.reviewed_locales?.length ? prefs.reviewed_locales : prefs ? [prefs.locale] : []
+  const required = (kinds: string[]) =>
+    Boolean(
+      prefs?.categories?.some(
+        (category) => kinds.includes(category.kind) && category.classification === 'required_confirmation',
+      ),
+    )
+  const callOutcomesRequired = required(['call_outcome'])
+  const creditExpiryRequired = required(['credit_expiring', 'credit_expired'])
 
   return (
     <div className="app-page">
@@ -169,10 +181,12 @@ export function NotificationsPage() {
             {!prefs.email_available && <p className="muted">{t('notifications_email_unavailable')}</p>}
             <fieldset>
               <legend>{t('notifications_call_outcomes')}</legend>
+              {callOutcomesRequired && <p className="muted">{t('notifications_required_note')}</p>}
               <label>
                 <input
                   type="checkbox"
                   checked={prefs.call_outcomes_email}
+                  disabled={callOutcomesRequired}
                   onChange={() => toggle('call_outcomes_email')}
                 />
                 {t('notifications_email')}
@@ -181,6 +195,7 @@ export function NotificationsPage() {
                 <input
                   type="checkbox"
                   checked={prefs.call_outcomes_in_app}
+                  disabled={callOutcomesRequired}
                   onChange={() => toggle('call_outcomes_in_app')}
                 />
                 {t('notifications_in_app')}
@@ -188,10 +203,12 @@ export function NotificationsPage() {
             </fieldset>
             <fieldset>
               <legend>{t('notifications_credit_expiry')}</legend>
+              {creditExpiryRequired && <p className="muted">{t('notifications_required_note')}</p>}
               <label>
                 <input
                   type="checkbox"
                   checked={prefs.credit_expiry_email}
+                  disabled={creditExpiryRequired}
                   onChange={() => toggle('credit_expiry_email')}
                 />
                 {t('notifications_email')}
@@ -200,6 +217,7 @@ export function NotificationsPage() {
                 <input
                   type="checkbox"
                   checked={prefs.credit_expiry_in_app}
+                  disabled={creditExpiryRequired}
                   onChange={() => toggle('credit_expiry_in_app')}
                 />
                 {t('notifications_in_app')}

@@ -327,3 +327,33 @@ func TestLocalOutboxTerminalizesExpiredSendingAtMaxAttempts(t *testing.T) {
 		t.Fatalf("counts after max attempts = %+v", counts)
 	}
 }
+
+func TestLocalNotificationSourceWithdrawalConfirmationFacts(t *testing.T) {
+	ctx := context.Background()
+	store := newLocalTestStore(t)
+	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	closed := t0.Add(2 * time.Minute)
+	writeCreditState(t, store, func(state *creditState) {
+		state.Withdrawals["w-received"] = domain.WithdrawalRequest{
+			ID: "w-received", UserID: "u1", Status: domain.WithdrawalReceived, CreatedAt: t0.Add(time.Minute),
+		}
+		state.Withdrawals["w-rejected"] = domain.WithdrawalRequest{
+			ID: "w-rejected", UserID: "u1", Status: domain.WithdrawalRejected, CreatedAt: t0, ClosedAt: &closed,
+		}
+		state.Withdrawals["w-active"] = domain.WithdrawalRequest{
+			ID: "w-active", UserID: "u1", Status: domain.WithdrawalApproved, CreatedAt: t0.Add(3 * time.Minute),
+		}
+	})
+	received, err := store.ListWithdrawalReceivedFacts(ctx, t0, "", t0.Add(time.Hour), 100)
+	if err != nil || len(received) != 3 {
+		t.Fatalf("received facts = %+v, err=%v", received, err)
+	}
+	if received[0].RequestID != "w-rejected" || received[1].RequestID != "w-received" || received[2].RequestID != "w-active" {
+		t.Fatalf("received order = %+v", received)
+	}
+	status, err := store.ListWithdrawalStatusFacts(ctx, t0, "", t0.Add(time.Hour), 100)
+	if err != nil || len(status) != 1 || status[0].RequestID != "w-rejected" ||
+		status[0].Status != domain.WithdrawalRejected {
+		t.Fatalf("status facts = %+v, err=%v", status, err)
+	}
+}

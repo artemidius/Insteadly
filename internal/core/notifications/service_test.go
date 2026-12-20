@@ -19,10 +19,12 @@ import (
 // fakeSource is a test-only notification fact source. Its facts are synthetic and it
 // never reads or writes real health content.
 type fakeSource struct {
-	mu        sync.Mutex
-	callFacts []domain.CallOutcomeFact
-	expFacts  []domain.CreditExpiryFact
-	reminders []domain.CreditReminderFact
+	mu             sync.Mutex
+	callFacts      []domain.CallOutcomeFact
+	expFacts       []domain.CreditExpiryFact
+	reminders      []domain.CreditReminderFact
+	withdrawalIn   []domain.WithdrawalNotificationFact
+	withdrawalDone []domain.WithdrawalNotificationFact
 }
 
 func (f *fakeSource) ListCompletedCallOutcomeFacts(_ context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.CallOutcomeFact, error) {
@@ -77,6 +79,33 @@ func (f *fakeSource) ListCreditReminderFacts(_ context.Context, now time.Time, l
 		}
 	}
 	return out, nil
+}
+
+func filterWithdrawalFacts(facts []domain.WithdrawalNotificationFact, afterAt time.Time, afterID string, until time.Time, limit int) []domain.WithdrawalNotificationFact {
+	out := make([]domain.WithdrawalNotificationFact, 0)
+	for _, fact := range facts {
+		if fact.OccurredAt.After(until) || fact.OccurredAt.Before(afterAt) ||
+			(fact.OccurredAt.Equal(afterAt) && fact.RequestID <= afterID) {
+			continue
+		}
+		out = append(out, fact)
+		if limit > 0 && len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+func (f *fakeSource) ListWithdrawalReceivedFacts(_ context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return filterWithdrawalFacts(f.withdrawalIn, afterAt, afterID, until, limit), nil
+}
+
+func (f *fakeSource) ListWithdrawalStatusFacts(_ context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return filterWithdrawalFacts(f.withdrawalDone, afterAt, afterID, until, limit), nil
 }
 
 func (f *fakeSource) addCall(fact domain.CallOutcomeFact) {

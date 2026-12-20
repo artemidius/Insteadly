@@ -132,8 +132,10 @@ With the gate open and the owner-approved inputs above:
    before live use. `-confirm` is required and the command refuses a test/live mismatch.
 4. **Confirm** from signed refund events and `insteadly-credits withdrawal-inspect`; the
    account page shows request status and `provider_refund_status`. A provider-confirmed
-   success cancels only the unused credits through one idempotent ledger entry. Email
-   confirmation remains blocked on 7E production notifications and the legal wording gate.
+   success cancels only the unused credits through one idempotent ledger entry. Stage 7E
+   PR1 implements approved withdrawal receipt/status confirmation triggers, but email
+   confirmation remains blocked on the approved 7E notification policy, sender and legal
+   wording gate and is not promised here.
 5. **Reconcile** with `insteadly-credits reconcile`. It is read-only and mode-scoped. It
    lists provider refunds by PaymentIntent and reports local-refund/provider-missing,
    provider-success/local-settlement and credit-cancellation gaps (plus the existing

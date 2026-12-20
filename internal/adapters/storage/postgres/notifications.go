@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -73,35 +74,53 @@ func (s *Store) EnqueueNotification(ctx context.Context, event domain.Notificati
 
 func (s *Store) GetNotificationPreference(ctx context.Context, userID domain.UserID) (domain.NotificationPreference, bool, error) {
 	var pref domain.NotificationPreference
+	var categories string
 	err := s.pool.QueryRow(ctx, `
 		SELECT user_id, locale, call_outcomes_email, call_outcomes_in_app,
-		       credit_expiry_email, credit_expiry_in_app, updated_at
+		       credit_expiry_email, credit_expiry_in_app, category_preferences, updated_at
 		FROM notification_preferences WHERE user_id=$1`, string(userID),
 	).Scan(&pref.UserID, &pref.Locale, &pref.CallOutcomesEmail, &pref.CallOutcomesInApp,
-		&pref.CreditExpiryEmail, &pref.CreditExpiryInApp, &pref.UpdatedAt)
+		&pref.CreditExpiryEmail, &pref.CreditExpiryInApp, &categories, &pref.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.NotificationPreference{}, false, nil
 	}
 	if err != nil {
 		return domain.NotificationPreference{}, false, err
 	}
+	if categories != "" {
+		if err := json.Unmarshal([]byte(categories), &pref.CategoryPreferences); err != nil {
+			return domain.NotificationPreference{}, false, errors.New("postgres notifications: invalid category preferences")
+		}
+	}
+	if pref.CategoryPreferences == nil {
+		pref.CategoryPreferences = map[string]domain.NotificationCategoryPreference{}
+	}
 	return pref, true, nil
 }
 
 func (s *Store) SaveNotificationPreference(ctx context.Context, pref domain.NotificationPreference) error {
-	_, err := s.pool.Exec(ctx, `
+	categories := pref.CategoryPreferences
+	if categories == nil {
+		categories = map[string]domain.NotificationCategoryPreference{}
+	}
+	encoded, err := json.Marshal(categories)
+	if err != nil {
+		return errors.New("postgres notifications: encode category preferences")
+	}
+	_, err = s.pool.Exec(ctx, `
 		INSERT INTO notification_preferences
-			(user_id, locale, call_outcomes_email, call_outcomes_in_app, credit_expiry_email, credit_expiry_in_app, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+			(user_id, locale, call_outcomes_email, call_outcomes_in_app, credit_expiry_email, credit_expiry_in_app, category_preferences, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 		ON CONFLICT (user_id) DO UPDATE SET
 			locale=EXCLUDED.locale,
 			call_outcomes_email=EXCLUDED.call_outcomes_email,
 			call_outcomes_in_app=EXCLUDED.call_outcomes_in_app,
 			credit_expiry_email=EXCLUDED.credit_expiry_email,
 			credit_expiry_in_app=EXCLUDED.credit_expiry_in_app,
+			category_preferences=EXCLUDED.category_preferences,
 			updated_at=EXCLUDED.updated_at`,
 		string(pref.UserID), pref.Locale, pref.CallOutcomesEmail, pref.CallOutcomesInApp,
-		pref.CreditExpiryEmail, pref.CreditExpiryInApp, pref.UpdatedAt.UTC())
+		pref.CreditExpiryEmail, pref.CreditExpiryInApp, string(encoded), pref.UpdatedAt.UTC())
 	return err
 }
 
@@ -559,6 +578,51 @@ func (s *Store) ListCreditReminderFacts(ctx context.Context, now time.Time, lead
 	for rows.Next() {
 		var fact domain.CreditReminderFact
 		if err := rows.Scan(&fact.LotID, &fact.UserID, &fact.ExpiresAt, &fact.Available); err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, rows.Err()
+}
+
+func (s *Store) ListWithdrawalReceivedFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, created_at, status
+		FROM withdrawal_requests
+		WHERE (created_at, id) > ($1,$2) AND created_at <= $3
+		ORDER BY created_at, id LIMIT $4`,
+		afterAt.UTC(), afterID, until.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facts := make([]domain.WithdrawalNotificationFact, 0)
+	for rows.Next() {
+		var fact domain.WithdrawalNotificationFact
+		if err := rows.Scan(&fact.RequestID, &fact.UserID, &fact.OccurredAt, &fact.Status); err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, rows.Err()
+}
+
+func (s *Store) ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, closed_at, status
+		FROM withdrawal_requests
+		WHERE status IN ('refunded','closed_no_refund','rejected') AND closed_at IS NOT NULL
+		  AND (closed_at, id) > ($1,$2) AND closed_at <= $3
+		ORDER BY closed_at, id LIMIT $4`,
+		afterAt.UTC(), afterID, until.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facts := make([]domain.WithdrawalNotificationFact, 0)
+	for rows.Next() {
+		var fact domain.WithdrawalNotificationFact
+		if err := rows.Scan(&fact.RequestID, &fact.UserID, &fact.OccurredAt, &fact.Status); err != nil {
 			return nil, err
 		}
 		facts = append(facts, fact)

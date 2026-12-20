@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -42,11 +43,35 @@ func TestStage6FWiresResendAndFailsSafelyWithoutKey(t *testing.T) {
 		t.Fatalf("startup error leaked a secret: %v", err)
 	}
 
-	// Production refuses notifications even when the development Resend sender is
-	// fully configured; the production refusal is unchanged by Stage 6F.
+	// Production still fails closed: a development policy/approval cannot open the
+	// production gate, and the production store/legal prerequisites are unchanged.
 	cfg.Environment = "production"
 	cfg.Notifications.ResendAPIKey = "re_synthetic_secret_key"
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "refused in production") {
-		t.Fatalf("production resend error = %v", err)
+	if _, err := New(cfg); err == nil {
+		t.Fatal("production notifications must fail closed without the approved gate and store")
+	}
+}
+
+func TestProductionNotificationCompositionFailsFastWithoutApprovedInputs(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Environment = "production"
+	cfg.Notifications = config.Notifications{
+		Enabled: true, PolicyFile: writeSyntheticPolicy(t), Tick: time.Second,
+		EmailProvider: "resend", EmailFrom: "contact@insteadly.org",
+		EmailHashKey: "synthetic-hash-key", ResendAPIKey: "re_synthetic_secret_key",
+	}
+	cfg.PublicSite.Origin = "https://insteadly.org"
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "approval file is required") {
+		t.Fatalf("production without approval error = %v", err)
+	}
+	cfg.Notifications.ApprovalFile = filepath.Join(t.TempDir(), "notifications-approval.json")
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "webhook signing secret") {
+		t.Fatalf("production without feedback secret error = %v", err)
+	}
+	cfg.Notifications.ResendWebhookSecret = "whsec_synthetic_secret"
+	// The early notification gate is satisfied; the unchanged production store gate
+	// still refuses this local development composition.
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "production requires storage.provider=postgres") {
+		t.Fatalf("production store gate error = %v", err)
 	}
 }

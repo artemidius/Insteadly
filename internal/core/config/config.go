@@ -375,15 +375,19 @@ type Translator struct {
 // Enabled defaults false and requires a policy file (the only committed one is the
 // provisional, unreviewed Stage 6F development fixture). Email provider "off" is the
 // default; "log" is no-network and "resend" is the development transactional sender.
-// A test-only fake sender is never config-selectable. Production stays refused.
+// A test-only fake sender is never config-selectable. Production additionally requires
+// an explicit owner/counsel approval record, the versioned final policy and the Resend
+// sender/feedback secret; a configuration flag alone opens nothing.
 type Notifications struct {
 	Enabled              bool
 	PolicyFile           string // notification policy JSON; required when enabled
+	ApprovalFile         string // owner/counsel approval record; required in production
 	Tick                 time.Duration
 	EmailProvider        string        // "off" | "log" | "resend"
 	EmailFrom            string        // owner-supplied sender address; required for email
 	EmailHashKey         string        // secret; required for bounce/suppression hashing
 	ResendAPIKey         string        // secret; required when email_provider=resend
+	ResendWebhookSecret  string        // secret; required for signed feedback in production
 	CreditExpiryInterval time.Duration // 0 = off; positive wires ExpireDueAll
 }
 
@@ -618,9 +622,6 @@ func (c Config) ValidateProductionGates() error {
 // valid settings; the test-only fake sender is not an enum value. Email requires a
 // sender address, hash key and the configured public origin for generic app links.
 func (c Config) validateNotifications() error {
-	if c.Environment == "production" && c.Notifications.Enabled {
-		return fmt.Errorf("config: notifications are refused in production (Stage 5A contract only)")
-	}
 	if c.Notifications.Tick <= 0 {
 		return fmt.Errorf("config: notifications.tick: must be positive")
 	}
@@ -632,6 +633,15 @@ func (c Config) validateNotifications() error {
 	}
 	if c.Notifications.Enabled && strings.TrimSpace(c.Notifications.PolicyFile) == "" {
 		return fmt.Errorf("config: notifications.policy_file: required when notifications are enabled")
+	}
+	if !c.Notifications.Enabled && strings.TrimSpace(c.Notifications.ApprovalFile) != "" {
+		return fmt.Errorf("config: notifications.approval_file requires notifications.enabled")
+	}
+	if c.Environment == "production" && c.Notifications.Enabled && strings.TrimSpace(c.Notifications.ApprovalFile) == "" {
+		return fmt.Errorf("config: notifications.approval_file: required when notifications are enabled in production")
+	}
+	if c.Environment == "production" && c.Notifications.Enabled && c.Notifications.EmailProvider != "resend" {
+		return fmt.Errorf("config: notifications.email_provider: production requires resend")
 	}
 	email := c.Notifications.EmailProvider != "" && c.Notifications.EmailProvider != "off"
 	if email {
@@ -656,6 +666,19 @@ func (c Config) validateNotifications() error {
 				return fmt.Errorf("config: notifications.resend_api_key: must not contain whitespace or control characters")
 			}
 		}
+	}
+	webhookSecret := strings.TrimSpace(c.Notifications.ResendWebhookSecret)
+	if webhookSecret != "" {
+		if c.Notifications.EmailProvider != "resend" {
+			return fmt.Errorf("config: notifications.resend_webhook_secret requires notifications.email_provider=resend")
+		}
+		if strings.IndexFunc(webhookSecret, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return fmt.Errorf("config: notifications.resend_webhook_secret: must not contain whitespace or control characters")
+		}
+	}
+	if c.Environment == "production" && c.Notifications.Enabled && c.Notifications.EmailProvider == "resend" &&
+		webhookSecret == "" {
+		return fmt.Errorf("config: notifications.resend_webhook_secret: required when notifications are enabled in production")
 	}
 	return nil
 }
@@ -1597,111 +1620,113 @@ func redacted(value string) string {
 // NEVER include AccountSID, AuthToken, APIKey, or the Postgres DSN.
 func (c Config) Summary() map[string]any {
 	return map[string]any{
-		"http.addr":                              c.HTTP.Addr,
-		"http.public_url":                        c.HTTP.PublicURL,
-		"telephony.provider":                     c.Telephony.Provider,
-		"telephony.twilio.mode":                  c.Telephony.Twilio.Mode,
-		"telephony.twilio.ring_timeout_seconds":  c.Telephony.Twilio.RingTimeoutSeconds,
-		"telephony.telnyx.connection_id":         c.Telephony.Telnyx.ConnectionID,
-		"telephony.telnyx.from_number":           c.Telephony.Telnyx.FromNumber,
-		"telephony.telnyx.ring_timeout_seconds":  c.Telephony.Telnyx.RingTimeoutSeconds,
-		"telnyx.api_key":                         redacted(c.Telephony.Telnyx.APIKey),
-		"stt.provider":                           c.STT.Provider,
-		"tts.provider":                           c.TTS.Provider,
-		"dialogue.provider":                      c.Dialogue.Provider,
-		"openai.base_url":                        c.OpenAI.BaseURL,
-		"openai.dialogue_model":                  c.OpenAI.DialogueModel,
-		"openai.api_key":                         redacted(c.OpenAI.APIKey),
-		"deepseek.base_url":                      c.DeepSeek.BaseURL,
-		"deepseek.dialogue_model":                c.DeepSeek.DialogueModel,
-		"deepseek.api_key":                       redacted(c.DeepSeek.APIKey),
-		"notify.provider":                        c.Notify.Provider,
-		"notify.webhook.channel":                 c.Notify.Webhook.Channel,
-		"notify.webhook.url":                     redacted(c.Notify.Webhook.URL),
-		"notifications.enabled":                  c.Notifications.Enabled,
-		"notifications.policy_file_configured":   strings.TrimSpace(c.Notifications.PolicyFile) != "",
-		"notifications.email_provider":           c.Notifications.EmailProvider,
-		"notifications.email_from":               c.Notifications.EmailFrom,
-		"notifications.email_key_configured":     strings.TrimSpace(c.Notifications.ResendAPIKey) != "",
-		"storage.provider":                       c.Storage.Provider,
-		"storage.local.dir":                      c.Storage.Local.Dir,
-		"postgres.dsn":                           redacted(c.Storage.Postgres.DSN),
-		"scheduler.enabled":                      c.Scheduler.Enabled,
-		"scheduler.tick":                         c.Scheduler.Tick.String(),
-		"scheduler.max_attempts":                 c.Scheduler.MaxAttempts,
-		"scheduler.max_concurrent":               c.Scheduler.MaxConcurrent,
-		"scheduler.lease":                        c.Scheduler.Lease.String(),
-		"scheduler.busy_backoff":                 c.Scheduler.BusyBackoff.String(),
-		"scheduler.no_answer_backoff":            c.Scheduler.NoAnswerBackoff.String(),
-		"scheduler.error_backoff":                c.Scheduler.ErrorBackoff.String(),
-		"scheduler.windows":                      c.Scheduler.WindowsJSON,
-		"api.idempotency_ttl":                    c.API.IdempotencyTTL.String(),
-		"environment":                            c.Environment,
-		"auth.mode":                              c.Auth.Mode,
-		"auth.session_ttl":                       c.Auth.SessionTTL.String(),
-		"auth.cookie_name":                       c.Auth.CookieName,
-		"auth.bcrypt_cost":                       c.Auth.BcryptCost,
-		"auth.methods":                           strings.Join(c.Auth.Methods, ","),
-		"firebase.project_id":                    c.Firebase.ProjectID,
-		"firebase.credentials_configured":        strings.TrimSpace(c.Firebase.CredentialsFile) != "",
-		"firebase.emulator_configured":           strings.TrimSpace(c.Firebase.EmulatorHost) != "",
-		"public_site.origin":                     c.PublicSite.Origin,
-		"public_site.google_site_verification":   c.PublicSite.GoogleSiteVerification,
-		"public_site.bing_site_verification":     c.PublicSite.BingSiteVerification,
-		"public_site.analytics_provider":         c.PublicSite.AnalyticsProvider,
-		"public_site.ga4_measurement_id":         c.PublicSite.GA4MeasurementID,
-		"payments.provider":                      c.Payments.Provider,
-		"stripe.secret_key":                      redacted(c.Payments.Stripe.SecretKey),
-		"stripe.webhook_secret":                  redacted(c.Payments.Stripe.WebhookSecret),
-		"stripe.price_id":                        c.Payments.Stripe.PriceID,
-		"recording.enabled":                      c.Recording.RecordingEnabled,
-		"transcript.enabled":                     c.Recording.TranscriptEnabled,
-		"audio.enabled":                          c.Recording.AudioEnabled,
-		"log.level":                              c.Log.Level,
-		"log.format":                             c.Log.Format,
-		"giggy.api_base_url":                     c.Giggy.BaseURL,
-		"giggy.tts.voice":                        c.Giggy.TTS.DefaultVoice,
-		"giggy.tts.mode":                         c.Giggy.TTS.Mode,
-		"giggy.api_key":                          redacted(c.Giggy.APIKey),
-		"intake_assistant.provider":              c.IntakeAssistant.Provider,
-		"intake_assistant.health_data_approved":  c.IntakeAssistant.HealthDataApproved,
-		"intake_assistant.rate_limit_per_hour":   c.IntakeAssistant.RateLimitPerHour,
-		"intake_assistant.max_concurrent":        c.IntakeAssistant.MaxConcurrent,
-		"intake_assistant.timeout":               c.IntakeAssistant.Timeout.String(),
-		"call_cards.max_credit_spend":            c.CallCards.MaxCreditSpend,
-		"call_packs.mode":                        c.CallPacks.Mode,
-		"call_packs.live_prices_configured":      c.CallPacks.LivePriceCalls5 != "" && c.CallPacks.LivePriceCalls10 != "" && c.CallPacks.LivePriceCalls20 != "",
-		"call_packs.tax_treatment":               c.CallPacks.TaxTreatment,
-		"call_packs.stripe_tax":                  c.CallPacks.StripeTax,
-		"call_packs.invoice_creation":            c.CallPacks.InvoiceCreation,
-		"call_packs.tax_display_configured":      strings.TrimSpace(c.CallPacks.TaxDisplay) != "",
-		"call_packs.product_tax_code_configured": strings.TrimSpace(c.CallPacks.ProductTaxCode) != "",
-		"call_packs.live_webhook_secret":         redacted(c.CallPacks.StripeCreditsLiveWebhookSecret),
-		"catalogue.mode":                         c.Catalogue.Mode,
-		"demo.mode":                              c.Demo.Mode,
-		"calls.enabled":                          c.Calls.Enabled,
-		"calls.tick":                             c.Calls.Tick.String(),
-		"calls.max_concurrent":                   c.Calls.MaxConcurrent,
-		"calls.max_candidates":                   c.Calls.MaxCandidates,
-		"calls.lease":                            c.Calls.Lease.String(),
-		"calls.window_horizon_days":              c.Calls.WindowHorizonDays,
-		"call_transcript.enabled":                c.Transcript.Enabled,
-		"call_transcript.retention":              c.Transcript.Retention.String(),
-		"translator.provider":                    c.Translator.Provider,
-		"translator.health_data_approved":        c.Translator.HealthDataApproved,
-		"translator.timeout":                     c.Translator.Timeout.String(),
-		"translator.max_attempts":                c.Translator.MaxAttempts,
-		"stripe.credits_webhook_secret":          redacted(c.CallPacks.StripeCreditsWebhookSecret),
-		"retention.enabled":                      c.Retention.Enabled,
-		"retention.policy_file_configured":       strings.TrimSpace(c.Retention.PolicyFile) != "",
-		"retention.tick":                         c.Retention.Tick.String(),
-		"retention.batch":                        c.Retention.Batch,
-		"retention.account_deletion_tick":        c.Retention.AccountDeletionTick.String(),
-		"withdrawals.enabled":                    c.Withdrawals.Enabled,
-		"withdrawals.approval_file_configured":   strings.TrimSpace(c.Withdrawals.ApprovalFile) != "",
-		"metrics.enabled":                        c.Metrics.Enabled,
-		"metrics.addr":                           c.Metrics.Addr,
-		"rate_limits.enabled":                    c.RateLimits.Enabled,
-		"rate_limits.overrides_configured":       strings.TrimSpace(c.RateLimits.JSON) != "",
+		"http.addr":                               c.HTTP.Addr,
+		"http.public_url":                         c.HTTP.PublicURL,
+		"telephony.provider":                      c.Telephony.Provider,
+		"telephony.twilio.mode":                   c.Telephony.Twilio.Mode,
+		"telephony.twilio.ring_timeout_seconds":   c.Telephony.Twilio.RingTimeoutSeconds,
+		"telephony.telnyx.connection_id":          c.Telephony.Telnyx.ConnectionID,
+		"telephony.telnyx.from_number":            c.Telephony.Telnyx.FromNumber,
+		"telephony.telnyx.ring_timeout_seconds":   c.Telephony.Telnyx.RingTimeoutSeconds,
+		"telnyx.api_key":                          redacted(c.Telephony.Telnyx.APIKey),
+		"stt.provider":                            c.STT.Provider,
+		"tts.provider":                            c.TTS.Provider,
+		"dialogue.provider":                       c.Dialogue.Provider,
+		"openai.base_url":                         c.OpenAI.BaseURL,
+		"openai.dialogue_model":                   c.OpenAI.DialogueModel,
+		"openai.api_key":                          redacted(c.OpenAI.APIKey),
+		"deepseek.base_url":                       c.DeepSeek.BaseURL,
+		"deepseek.dialogue_model":                 c.DeepSeek.DialogueModel,
+		"deepseek.api_key":                        redacted(c.DeepSeek.APIKey),
+		"notify.provider":                         c.Notify.Provider,
+		"notify.webhook.channel":                  c.Notify.Webhook.Channel,
+		"notify.webhook.url":                      redacted(c.Notify.Webhook.URL),
+		"notifications.enabled":                   c.Notifications.Enabled,
+		"notifications.policy_file_configured":    strings.TrimSpace(c.Notifications.PolicyFile) != "",
+		"notifications.approval_file_configured":  strings.TrimSpace(c.Notifications.ApprovalFile) != "",
+		"notifications.email_provider":            c.Notifications.EmailProvider,
+		"notifications.email_from":                c.Notifications.EmailFrom,
+		"notifications.email_key_configured":      strings.TrimSpace(c.Notifications.ResendAPIKey) != "",
+		"notifications.webhook_secret_configured": strings.TrimSpace(c.Notifications.ResendWebhookSecret) != "",
+		"storage.provider":                        c.Storage.Provider,
+		"storage.local.dir":                       c.Storage.Local.Dir,
+		"postgres.dsn":                            redacted(c.Storage.Postgres.DSN),
+		"scheduler.enabled":                       c.Scheduler.Enabled,
+		"scheduler.tick":                          c.Scheduler.Tick.String(),
+		"scheduler.max_attempts":                  c.Scheduler.MaxAttempts,
+		"scheduler.max_concurrent":                c.Scheduler.MaxConcurrent,
+		"scheduler.lease":                         c.Scheduler.Lease.String(),
+		"scheduler.busy_backoff":                  c.Scheduler.BusyBackoff.String(),
+		"scheduler.no_answer_backoff":             c.Scheduler.NoAnswerBackoff.String(),
+		"scheduler.error_backoff":                 c.Scheduler.ErrorBackoff.String(),
+		"scheduler.windows":                       c.Scheduler.WindowsJSON,
+		"api.idempotency_ttl":                     c.API.IdempotencyTTL.String(),
+		"environment":                             c.Environment,
+		"auth.mode":                               c.Auth.Mode,
+		"auth.session_ttl":                        c.Auth.SessionTTL.String(),
+		"auth.cookie_name":                        c.Auth.CookieName,
+		"auth.bcrypt_cost":                        c.Auth.BcryptCost,
+		"auth.methods":                            strings.Join(c.Auth.Methods, ","),
+		"firebase.project_id":                     c.Firebase.ProjectID,
+		"firebase.credentials_configured":         strings.TrimSpace(c.Firebase.CredentialsFile) != "",
+		"firebase.emulator_configured":            strings.TrimSpace(c.Firebase.EmulatorHost) != "",
+		"public_site.origin":                      c.PublicSite.Origin,
+		"public_site.google_site_verification":    c.PublicSite.GoogleSiteVerification,
+		"public_site.bing_site_verification":      c.PublicSite.BingSiteVerification,
+		"public_site.analytics_provider":          c.PublicSite.AnalyticsProvider,
+		"public_site.ga4_measurement_id":          c.PublicSite.GA4MeasurementID,
+		"payments.provider":                       c.Payments.Provider,
+		"stripe.secret_key":                       redacted(c.Payments.Stripe.SecretKey),
+		"stripe.webhook_secret":                   redacted(c.Payments.Stripe.WebhookSecret),
+		"stripe.price_id":                         c.Payments.Stripe.PriceID,
+		"recording.enabled":                       c.Recording.RecordingEnabled,
+		"transcript.enabled":                      c.Recording.TranscriptEnabled,
+		"audio.enabled":                           c.Recording.AudioEnabled,
+		"log.level":                               c.Log.Level,
+		"log.format":                              c.Log.Format,
+		"giggy.api_base_url":                      c.Giggy.BaseURL,
+		"giggy.tts.voice":                         c.Giggy.TTS.DefaultVoice,
+		"giggy.tts.mode":                          c.Giggy.TTS.Mode,
+		"giggy.api_key":                           redacted(c.Giggy.APIKey),
+		"intake_assistant.provider":               c.IntakeAssistant.Provider,
+		"intake_assistant.health_data_approved":   c.IntakeAssistant.HealthDataApproved,
+		"intake_assistant.rate_limit_per_hour":    c.IntakeAssistant.RateLimitPerHour,
+		"intake_assistant.max_concurrent":         c.IntakeAssistant.MaxConcurrent,
+		"intake_assistant.timeout":                c.IntakeAssistant.Timeout.String(),
+		"call_cards.max_credit_spend":             c.CallCards.MaxCreditSpend,
+		"call_packs.mode":                         c.CallPacks.Mode,
+		"call_packs.live_prices_configured":       c.CallPacks.LivePriceCalls5 != "" && c.CallPacks.LivePriceCalls10 != "" && c.CallPacks.LivePriceCalls20 != "",
+		"call_packs.tax_treatment":                c.CallPacks.TaxTreatment,
+		"call_packs.stripe_tax":                   c.CallPacks.StripeTax,
+		"call_packs.invoice_creation":             c.CallPacks.InvoiceCreation,
+		"call_packs.tax_display_configured":       strings.TrimSpace(c.CallPacks.TaxDisplay) != "",
+		"call_packs.product_tax_code_configured":  strings.TrimSpace(c.CallPacks.ProductTaxCode) != "",
+		"call_packs.live_webhook_secret":          redacted(c.CallPacks.StripeCreditsLiveWebhookSecret),
+		"catalogue.mode":                          c.Catalogue.Mode,
+		"demo.mode":                               c.Demo.Mode,
+		"calls.enabled":                           c.Calls.Enabled,
+		"calls.tick":                              c.Calls.Tick.String(),
+		"calls.max_concurrent":                    c.Calls.MaxConcurrent,
+		"calls.max_candidates":                    c.Calls.MaxCandidates,
+		"calls.lease":                             c.Calls.Lease.String(),
+		"calls.window_horizon_days":               c.Calls.WindowHorizonDays,
+		"call_transcript.enabled":                 c.Transcript.Enabled,
+		"call_transcript.retention":               c.Transcript.Retention.String(),
+		"translator.provider":                     c.Translator.Provider,
+		"translator.health_data_approved":         c.Translator.HealthDataApproved,
+		"translator.timeout":                      c.Translator.Timeout.String(),
+		"translator.max_attempts":                 c.Translator.MaxAttempts,
+		"stripe.credits_webhook_secret":           redacted(c.CallPacks.StripeCreditsWebhookSecret),
+		"retention.enabled":                       c.Retention.Enabled,
+		"retention.policy_file_configured":        strings.TrimSpace(c.Retention.PolicyFile) != "",
+		"retention.tick":                          c.Retention.Tick.String(),
+		"retention.batch":                         c.Retention.Batch,
+		"retention.account_deletion_tick":         c.Retention.AccountDeletionTick.String(),
+		"withdrawals.enabled":                     c.Withdrawals.Enabled,
+		"withdrawals.approval_file_configured":    strings.TrimSpace(c.Withdrawals.ApprovalFile) != "",
+		"metrics.enabled":                         c.Metrics.Enabled,
+		"metrics.addr":                            c.Metrics.Addr,
+		"rate_limits.enabled":                     c.RateLimits.Enabled,
+		"rate_limits.overrides_configured":        strings.TrimSpace(c.RateLimits.JSON) != "",
 	}
 }

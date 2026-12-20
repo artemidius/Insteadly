@@ -101,9 +101,10 @@ retry is the next hardening step.
 Stage 5A adds a durable notification module for Stage 4 call requests and credit lots.
 The legacy `internal/core/notify` Order/patient-phone/SMS path above is unchanged and is
 not used for these events. No SMS/WhatsApp, live email provider, sender domain or
-credential is added. Production notifications stay **off**; the module is stage/test
-composition only in this increment. (Stage 6F below adds the development Resend sender;
-production notifications remain refused.)
+credential is added in this increment. (Stage 6F below adds the development Resend
+sender.) Production notifications remain fail-closed behind the explicit Stage 7E
+approval and 7A legal gates described below; no approved policy, copy or sender is
+committed.
 
 ### Event set and exactness
 
@@ -167,8 +168,10 @@ requires the secret `INSTEADLY_RESEND_API_KEY`. The log sender performs no netwo
 off, neither is claimed even if a reviewed reminder lead exists. Source watermarks are
 initialized at enablement time before the first `ExpireDueAll`, and a lot whose expiry
 predates enablement is treated as historical (its expiry ledger fact is skipped rather
-than notified). Enabling either feature in `production` is refused by
-config/composition until the owner/provider/legal gates close.
+than notified). Enabling either feature in `production` requires the Stage 7E notification approval
+gate, the final 7A legal gate and the production sender/webhook/hash inputs described
+in [docs/runbooks/notifications-production.md](runbooks/notifications-production.md);
+without them startup refuses. The repository supplies none of those approved inputs.
 
 Email delivery is durable at-least-once: claim with a one-minute lease, max 5 attempts,
 exponential backoff from one minute capped at six hours, a stable per-message idempotency
@@ -179,7 +182,8 @@ outbox ID as Resend's `Idempotency-Key` and the fake deduplicates. Both local
 and Postgres stores reclaim an expired `sending` row and terminalize it as `failed` once
 max attempts are exhausted (not left stuck). An internal
 `ApplyEmailFeedback(providerMessageID, bounce|complaint)` records a keyed suppression and
-future sends for that hash are suppressed. **No live provider feedback webhook is added.**
+future sends for that hash are suppressed. Stage 7E PR1 adds the signed Resend
+bounce/complaint webhook; see below and the production runbook.
 
 Operator status/cancel is `cmd/insteadly-notify` (`status` counts/oldest by state with no
 recipient/body; `cancel --user` with actor/reason, audited). Tests cover no duplicate/
@@ -259,12 +263,13 @@ revive failed rows. The adapter never logs or returns the key, recipient, subjec
 provider response body. The worker's five-attempt bounded backoff remains the only retry
 policy, and context cancellation/timeout is retryable.
 
-`INSTEADLY_RESEND_API_KEY` is the only Resend credential, read from that exact environment
-name and registered with `secret: true`. Config validation fails with a key-free error
-when the provider is `resend` without a usable key, and the config summary/preflight report
-only `notifications.email_provider` and `notifications.email_key_configured` (never the
-value). Notifications remain refused in `production`, and no live bounce/complaint webhook
-is added; `ApplyEmailFeedback` remains an internal seam.
+`INSTEADLY_RESEND_API_KEY` is the only Resend API credential, read from that exact
+environment name and registered with `secret: true`. Config validation fails with a
+key-free error when the provider is `resend` without a usable key, and the config
+summary/preflight report only presence flags/versions (never secret values). Stage 7E
+PR1 adds the separate `INSTEADLY_RESEND_WEBHOOK_SECRET` signing secret, the signed
+`POST /webhooks/email/resend` route and the production approval gate. Production still
+refuses startup until those approved inputs and the final 7A legal gate exist.
 
 The Stage 6F policy fixture is `deploy/phase6f/notifications-policy.provisional.json`
 (version above). It is a development-only, not owner/counsel reviewed fixture: in-app
@@ -277,3 +282,46 @@ Host-side deployment, the separate demo data store, secret-file presence checks 
 rollback are documented in [docs/runbooks/demo-deployment.md](runbooks/demo-deployment.md)
 and [docs/runbooks/secrets.md](runbooks/secrets.md). The live host remains
 `INSTEADLY_ENVIRONMENT=development`; this is not a production launch.
+
+## Stage 7E PR1 — production notification enablement gates
+
+The code now has the mechanics for production notifications, not their approval:
+`config`/`app` refuse production notifications unless the 7A legal gate is open and the
+versioned final policy, explicit owner/counsel approval record (matching policy,
+template, confirmation-catalog and final terms/privacy versions), sender, hash key,
+public origin and Resend API/webhook secrets are present. Missing, provisional or
+mismatched inputs fail startup; a config flag alone opens nothing. The repository
+commits no production policy, approval record, final template copy, sender/public
+contact confirmation, retention period or legal approval.
+
+- **Versioned classification.** A production policy must name every category's
+  `classification` (`optional_service` or `required_confirmation`), channel defaults
+  and template version; templates carry the approved subject/text and version. Optional
+  templates include `{{unsubscribe_url}}`; required confirmations exclude it. The code
+  follows the approved classification instead of deciding which messages are
+  transactional.
+- **Preferences and unsubscribe.** Optional email renders the approved link and the RFC
+  8058 `List-Unsubscribe`/`List-Unsubscribe-Post` headers with an opaque AES-GCM
+  authenticated token derived from the email hash secret. The token contains no raw
+  user ID, address or content. `GET /unsubscribe` only confirms; `POST /unsubscribe`
+  (form or one-click) saves email-off for that category and cancels queued mail.
+  Required confirmations refuse unsubscribe and follow approved channel defaults.
+- **Signed feedback.** `POST /webhooks/email/resend` verifies the Svix-style
+  `whsec_...` signature and timestamp window, maps `email.bounced`/`email.complained`
+  provider message IDs through `ApplyEmailFeedback`, and suppresses the keyed hash.
+  Unknown events are acknowledged; malformed/unsigned requests change nothing. No
+  recipient, subject, body, payload or secret is logged or retained.
+- **Approved confirmation triggers.** `withdrawal_received` and `withdrawal_status` are
+  derived by committed-state watermarks with fixed dedupe keys
+  (`withdrawal_received:<id>`, `withdrawal_status:<id>`), never inside the withdrawal
+  transaction, with no backfill. Only an approved policy that names those categories
+  enables them. Support-intake/deletion confirmations are not added here; deletion has
+  the safe no-post-deletion-email default until counsel decides.
+- **Tests.** Fake Resend/SMTP-free servers and synthetic policy/approval/legal/trigger
+  fixtures cover approved and refused versions, optional vs required behavior, signed
+  tokens and one-click cancellation, signed feedback suppression, stable idempotency and
+  no content leakage. No normal test sends real email or calls Resend.
+
+The exact owner/counsel inputs, config names, presence checks and rollback steps are in
+[the production notifications runbook](runbooks/notifications-production.md). Production
+remains disabled today because those inputs and the 7A legal gate are open.

@@ -6,13 +6,19 @@ package notifications
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -23,16 +29,25 @@ import (
 )
 
 const (
-	MaxAttempts       = 5
-	BaseBackoff       = time.Minute
-	MaxBackoff        = 6 * time.Hour
-	ClaimBatch        = 20
-	DispatcherLease   = time.Minute
-	sourceCallFacts   = "call_outcome"
-	sourceCreditFacts = "credit_expired"
+	MaxAttempts          = 5
+	BaseBackoff          = time.Minute
+	MaxBackoff           = 6 * time.Hour
+	ClaimBatch           = 20
+	DispatcherLease      = time.Minute
+	sourceCallFacts      = "call_outcome"
+	sourceCreditFacts    = "credit_expired"
+	sourceWithdrawalIn   = "withdrawal_received"
+	sourceWithdrawalDone = "withdrawal_status"
 	// sourceCreditEnabled stores the enablement time used to exclude lots whose expiry
 	// predates notifications. It is a cursor, not a notification source.
 	sourceCreditEnabled = "credit_expiry_enabled"
+)
+
+var (
+	// ErrInvalidUnsubscribeToken is returned for missing, tampered or unknown tokens.
+	ErrInvalidUnsubscribeToken = errors.New("notifications: invalid unsubscribe token")
+	// ErrNotUnsubscribable is returned for a required confirmation category.
+	ErrNotUnsubscribable = errors.New("notifications: category is not optional")
 )
 
 // ExpiryExpirer is the narrow existing credit-expiry surface wired only when a
@@ -60,6 +75,9 @@ type Service struct {
 	Now             func() time.Time
 	Metrics         *metrics.Registry
 	Log             *slog.Logger
+	// Gate is the in-memory production approval gate, nil outside an approved
+	// production composition. It is never a bypass flag.
+	Gate *ProductionGate
 
 	startMu sync.Mutex
 	started bool
@@ -74,6 +92,16 @@ type PreferenceResult struct {
 	Preference      domain.NotificationPreference `json:"preference"`
 	EmailAvailable  bool                          `json:"email_available"`
 	ReviewedLocales []string                      `json:"reviewed_locales,omitempty"`
+	Categories      []CategoryPreference          `json:"categories,omitempty"`
+}
+
+// CategoryPreference is the owner-visible classification and effective channel choice.
+// Required confirmations are marked so a preference UI cannot present them as optional.
+type CategoryPreference struct {
+	Kind           string `json:"kind"`
+	Classification string `json:"classification"`
+	Email          bool   `json:"email"`
+	InApp          bool   `json:"in_app"`
 }
 
 // SavePreferenceInput carries the four booleans and a requested locale.
@@ -227,6 +255,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
 		return err
 	}
+	if err := s.initWithdrawalWatermarks(ctx, now); err != nil {
+		return err
+	}
 	if s.creditExpiryEnabled() {
 		if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
 			return err
@@ -239,6 +270,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 		}
 	}
 	if err := s.sweepCallFacts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.sweepWithdrawalFacts(ctx, now); err != nil {
 		return err
 	}
 	if s.creditExpiryEnabled() {
@@ -328,6 +362,9 @@ func (s *Service) SweepFacts(ctx context.Context) error {
 	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
 		return err
 	}
+	if err := s.initWithdrawalWatermarks(ctx, now); err != nil {
+		return err
+	}
 	if s.creditExpiryEnabled() {
 		if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
 			return err
@@ -337,6 +374,9 @@ func (s *Service) SweepFacts(ctx context.Context) error {
 		}
 	}
 	if err := s.sweepCallFacts(ctx, now); err != nil {
+		return err
+	}
+	if err := s.sweepWithdrawalFacts(ctx, now); err != nil {
 		return err
 	}
 	if s.creditExpiryEnabled() {
@@ -448,19 +488,94 @@ func (s *Service) sweepReminders(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+// initWithdrawalWatermarks initializes only the confirmation triggers that the
+// approved policy actually enables. A later policy that adds a trigger starts at its
+// enablement time and never backfills historical withdrawals.
+func (s *Service) initWithdrawalWatermarks(ctx context.Context, now time.Time) error {
+	for _, item := range []struct {
+		kind   domain.NotificationKind
+		source string
+	}{
+		{domain.NotificationWithdrawalReceived, sourceWithdrawalIn},
+		{domain.NotificationWithdrawalStatus, sourceWithdrawalDone},
+	} {
+		if _, ok := s.Policy.Category(item.kind); !ok {
+			continue
+		}
+		if err := s.initWatermark(ctx, item.source, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sweepWithdrawalFacts derives approved confirmation events from committed withdrawal
+// state with fixed dedupe keys. It never runs inside the withdrawal transaction.
+func (s *Service) sweepWithdrawalFacts(ctx context.Context, now time.Time) error {
+	if _, ok := s.Policy.Category(domain.NotificationWithdrawalReceived); ok {
+		wm, exists, err := s.Store.GetSourceWatermark(ctx, sourceWithdrawalIn)
+		if err != nil {
+			return err
+		}
+		if exists {
+			facts, err := s.Source.ListWithdrawalReceivedFacts(ctx, wm.At, wm.ID, now, 100)
+			if err != nil {
+				return err
+			}
+			for _, fact := range facts {
+				event := domain.NotificationEvent{
+					ID: domain.NewNotificationEventID(), UserID: fact.UserID,
+					Kind: domain.NotificationWithdrawalReceived, SubjectType: domain.NotificationSubjectWithdrawalRequest,
+					SubjectID: fact.RequestID, OccurredAt: fact.OccurredAt, CreatedAt: now,
+					DedupeKey: "withdrawal_received:" + fact.RequestID,
+				}
+				if _, err := s.enqueue(ctx, event); err != nil {
+					return err
+				}
+				if err := s.Store.SetSourceWatermark(ctx, sourceWithdrawalIn, fact.OccurredAt, fact.RequestID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if _, ok := s.Policy.Category(domain.NotificationWithdrawalStatus); ok {
+		wm, exists, err := s.Store.GetSourceWatermark(ctx, sourceWithdrawalDone)
+		if err != nil {
+			return err
+		}
+		if exists {
+			facts, err := s.Source.ListWithdrawalStatusFacts(ctx, wm.At, wm.ID, now, 100)
+			if err != nil {
+				return err
+			}
+			for _, fact := range facts {
+				event := domain.NotificationEvent{
+					ID: domain.NewNotificationEventID(), UserID: fact.UserID,
+					Kind: domain.NotificationWithdrawalStatus, SubjectType: domain.NotificationSubjectWithdrawalRequest,
+					SubjectID: fact.RequestID, OccurredAt: fact.OccurredAt, CreatedAt: now,
+					DedupeKey: "withdrawal_status:" + fact.RequestID,
+				}
+				if _, err := s.enqueue(ctx, event); err != nil {
+					return err
+				}
+				if err := s.Store.SetSourceWatermark(ctx, sourceWithdrawalDone, fact.OccurredAt, fact.RequestID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) enqueue(ctx context.Context, event domain.NotificationEvent) (bool, error) {
 	pref, err := s.effectivePreference(ctx, event.UserID)
 	if err != nil {
 		return false, err
 	}
 	channels := ports.NotificationChannels{}
-	switch event.Kind {
-	case domain.NotificationCallOutcome:
-		channels.InApp = pref.CallOutcomesInApp
-		channels.Email = pref.CallOutcomesEmail && s.EmailAvailable()
-	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
-		channels.InApp = pref.CreditExpiryInApp
-		channels.Email = pref.CreditExpiryEmail && s.EmailAvailable()
+	if _, ok := s.Policy.Category(event.Kind); ok {
+		channels.InApp = s.inAppEnabled(pref, event.Kind)
+		channels.Email = s.emailEnabled(pref, event.Kind) && s.EmailAvailable()
 	}
 	created, err := s.Store.EnqueueNotification(ctx, event, channels)
 	if err != nil {
@@ -486,6 +601,8 @@ func (s *Service) effectivePreference(ctx context.Context, userID domain.UserID)
 		return domain.NotificationPreference{}, err
 	}
 	if !ok {
+		call, callOK := s.Policy.Category(domain.NotificationCallOutcome)
+		credit, creditOK := s.Policy.Category(domain.NotificationCreditExpiring)
 		pref = domain.NotificationPreference{
 			UserID: userID, Locale: s.defaultLocale(),
 			CallOutcomesEmail: s.Policy.Defaults.CallOutcomesEmail,
@@ -493,11 +610,73 @@ func (s *Service) effectivePreference(ctx context.Context, userID domain.UserID)
 			CreditExpiryEmail: s.Policy.Defaults.CreditExpiryEmail,
 			CreditExpiryInApp: s.Policy.Defaults.CreditExpiryInApp,
 		}
+		if callOK {
+			pref.CallOutcomesEmail, pref.CallOutcomesInApp = call.Email, call.InApp
+		}
+		if creditOK {
+			pref.CreditExpiryEmail, pref.CreditExpiryInApp = credit.Email, credit.InApp
+		}
 	}
 	if !s.localeReviewed(pref.Locale) {
 		pref.Locale = s.defaultLocale()
 	}
+	if pref.CategoryPreferences == nil {
+		pref.CategoryPreferences = map[string]domain.NotificationCategoryPreference{}
+	}
 	return pref, nil
+}
+
+// channelChoice applies the approved classification: required confirmations use the
+// policy channel defaults and ignore preferences; optional categories are
+// preference-controlled.
+func (s *Service) channelChoice(pref domain.NotificationPreference, kind domain.NotificationKind) (Category, bool, bool, bool) {
+	category, ok := s.Policy.Category(kind)
+	if !ok {
+		return Category{}, false, false, false
+	}
+	if category.Classification == RequiredConfirmation {
+		return category, true, category.Email, category.InApp
+	}
+	switch kind {
+	case domain.NotificationCallOutcome:
+		return category, true, pref.CallOutcomesEmail, pref.CallOutcomesInApp
+	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
+		return category, true, pref.CreditExpiryEmail, pref.CreditExpiryInApp
+	default:
+		if choice, found := pref.CategoryPreferences[string(kind)]; found {
+			return category, true, choice.Email, choice.InApp
+		}
+		return category, true, category.Email, category.InApp
+	}
+}
+
+func (s *Service) emailEnabled(pref domain.NotificationPreference, kind domain.NotificationKind) bool {
+	_, ok, email, _ := s.channelChoice(pref, kind)
+	return ok && email
+}
+
+func (s *Service) inAppEnabled(pref domain.NotificationPreference, kind domain.NotificationKind) bool {
+	_, ok, _, inApp := s.channelChoice(pref, kind)
+	return ok && inApp
+}
+
+// Categories returns the effective policy categories in the fixed kind order.
+func (s *Service) Categories(ctx context.Context, userID domain.UserID) ([]CategoryPreference, error) {
+	pref, err := s.effectivePreference(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CategoryPreference, 0, len(knownKinds))
+	for _, kind := range knownKinds {
+		category, ok, email, inApp := s.channelChoice(pref, kind)
+		if !ok {
+			continue
+		}
+		out = append(out, CategoryPreference{
+			Kind: string(kind), Classification: string(category.Classification), Email: email, InApp: inApp,
+		})
+	}
+	return out, nil
 }
 
 // Preferences returns the owner's effective preference and email availability.
@@ -507,6 +686,11 @@ func (s *Service) Preferences(ctx context.Context, userID domain.UserID) (Prefer
 		return PreferenceResult{}, err
 	}
 	result := PreferenceResult{Preference: pref, EmailAvailable: s.EmailAvailable()}
+	categories, err := s.Categories(ctx, userID)
+	if err != nil {
+		return PreferenceResult{}, err
+	}
+	result.Categories = categories
 	if s.localeReviewed(s.defaultLocale()) {
 		result.ReviewedLocales = append([]string(nil), s.ReviewedLocales...)
 		if len(result.ReviewedLocales) == 0 {
@@ -524,21 +708,28 @@ func (s *Service) SavePreference(ctx context.Context, userID domain.UserID, in S
 		locale = s.defaultLocale()
 	}
 	now := s.now()
+	existing, err := s.effectivePreference(ctx, userID)
+	if err != nil {
+		return domain.NotificationPreference{}, err
+	}
 	pref := domain.NotificationPreference{
 		UserID: userID, Locale: locale,
 		CallOutcomesEmail: in.CallOutcomesEmail, CallOutcomesInApp: in.CallOutcomesInApp,
 		CreditExpiryEmail: in.CreditExpiryEmail, CreditExpiryInApp: in.CreditExpiryInApp,
-		UpdatedAt: now,
+		CategoryPreferences: existing.CategoryPreferences,
+		UpdatedAt:           now,
 	}
 	if err := s.Store.SaveNotificationPreference(ctx, pref); err != nil {
 		return domain.NotificationPreference{}, err
 	}
 	var cancelledKinds []domain.NotificationKind
-	if !pref.CallOutcomesEmail {
-		cancelledKinds = append(cancelledKinds, domain.NotificationCallOutcome)
-	}
-	if !pref.CreditExpiryEmail {
-		cancelledKinds = append(cancelledKinds, domain.NotificationCreditExpiring, domain.NotificationCreditExpired)
+	for _, kind := range knownKinds {
+		if _, ok := s.Policy.Category(kind); !ok {
+			continue
+		}
+		if !s.emailEnabled(pref, kind) {
+			cancelledKinds = append(cancelledKinds, kind)
+		}
 	}
 	if len(cancelledKinds) > 0 {
 		if _, err := s.Store.CancelPendingEmailsForUserKinds(ctx, userID, cancelledKinds, now); err != nil {
@@ -620,6 +811,169 @@ func (s *Service) deliverDue(ctx context.Context, now time.Time) (int, error) {
 	return sent, nil
 }
 
+// renderEmail applies the approved template and, for an optional versioned category,
+// adds the signed preference/unsubscribe link plus RFC 8058 headers. The legacy
+// development/test template keeps its previous behavior.
+func (s *Service) renderEmail(userID domain.UserID, kind domain.NotificationKind) (subject, text string, headers map[string]string, ok bool) {
+	category, ok := s.Policy.Category(kind)
+	if !ok {
+		return "", "", nil, false
+	}
+	template, ok := s.Policy.Template(kind)
+	if !ok {
+		return "", "", nil, false
+	}
+	base := strings.TrimRight(strings.TrimSpace(s.PublicOrigin), "/")
+	if len(s.Policy.Templates) == 0 {
+		subject, text, ok = messageFor(kind, base)
+		return subject, text, nil, ok
+	}
+	subject = template.Subject
+	text = strings.ReplaceAll(template.Text, "{{app_origin}}", base)
+	if category.Classification == OptionalService {
+		token, err := s.UnsubscribeToken(userID, kind)
+		if err != nil {
+			return "", "", nil, false
+		}
+		unsubscribeURL := base + "/unsubscribe?token=" + url.QueryEscape(token)
+		text = strings.ReplaceAll(text, "{{unsubscribe_url}}", unsubscribeURL)
+		headers = map[string]string{
+			"List-Unsubscribe":      "<" + unsubscribeURL + ">",
+			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		}
+	}
+	return subject, text, headers, true
+}
+
+// UnsubscribeToken returns an opaque, authenticated token for one optional category.
+// The token encrypts the internal user/category reference with AES-GCM under a key
+// derived from the existing email hash secret; no raw user ID, email address or content
+// appears in the URL. A tampered, truncated or required-category token is rejected.
+func (s *Service) UnsubscribeToken(userID domain.UserID, kind domain.NotificationKind) (string, error) {
+	category, ok := s.Policy.Category(kind)
+	if !ok {
+		return "", ErrInvalidUnsubscribeToken
+	}
+	if category.Classification != OptionalService {
+		return "", ErrNotUnsubscribable
+	}
+	if s == nil || strings.TrimSpace(s.HashKey) == "" || strings.TrimSpace(string(userID)) == "" {
+		return "", errors.New("notifications: unsubscribe signing material is unavailable")
+	}
+	key := sha256.Sum256([]byte("insteadly-unsubscribe-v1:" + s.HashKey))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return "", err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	plaintext, err := json.Marshal(struct {
+		UserID string `json:"u"`
+		Kind   string `json:"k"`
+	}{string(userID), string(kind)})
+	if err != nil {
+		return "", err
+	}
+	sealed := make([]byte, 0, len(nonce)+len(plaintext)+aead.Overhead())
+	sealed = append(sealed, nonce...)
+	sealed = aead.Seal(sealed, nonce, plaintext, []byte("insteadly-unsubscribe-v1"))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+func (s *Service) parseUnsubscribeToken(token string) (domain.UserID, domain.NotificationKind, error) {
+	if s == nil || strings.TrimSpace(s.HashKey) == "" {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
+	if err != nil || len(raw) < 12 || len(raw) > 512 {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	key := sha256.Sum256([]byte("insteadly-unsubscribe-v1:" + s.HashKey))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	nonce := raw[:aead.NonceSize()]
+	plaintext, err := aead.Open(nil, nonce, raw[aead.NonceSize():], []byte("insteadly-unsubscribe-v1"))
+	if err != nil {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	var payload struct {
+		UserID string `json:"u"`
+		Kind   string `json:"k"`
+	}
+	if err := json.Unmarshal(plaintext, &payload); err != nil {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	kind := domain.NotificationKind(payload.Kind)
+	category, ok := s.Policy.Category(kind)
+	if !ok || category.Classification != OptionalService || strings.TrimSpace(payload.UserID) == "" {
+		return "", "", ErrInvalidUnsubscribeToken
+	}
+	return domain.UserID(payload.UserID), kind, nil
+}
+
+// UnsubscribeKind validates a token for the GET confirmation page without changing
+// any preference.
+func (s *Service) UnsubscribeKind(token string) (domain.NotificationKind, error) {
+	_, kind, err := s.parseUnsubscribeToken(token)
+	return kind, err
+}
+
+// Unsubscribe applies the one-click change: email off for that optional category and
+// cancellation of queued mail for it. Required confirmations are refused.
+func (s *Service) Unsubscribe(ctx context.Context, token string) (domain.NotificationKind, error) {
+	userID, kind, err := s.parseUnsubscribeToken(token)
+	if err != nil {
+		return "", err
+	}
+	if s.Auth != nil {
+		if _, err := s.Auth.GetUser(ctx, userID); err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				return "", ErrInvalidUnsubscribeToken
+			}
+			return "", err
+		}
+	}
+	pref, err := s.effectivePreference(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	category, _ := s.Policy.Category(kind)
+	switch kind {
+	case domain.NotificationCallOutcome:
+		pref.CallOutcomesEmail = false
+	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
+		pref.CreditExpiryEmail = false
+	default:
+		choice, found := pref.CategoryPreferences[string(kind)]
+		if !found {
+			choice = domain.NotificationCategoryPreference{Email: category.Email, InApp: category.InApp}
+		}
+		choice.Email = false
+		pref.CategoryPreferences[string(kind)] = choice
+	}
+	now := s.now()
+	pref.UpdatedAt = now
+	if err := s.Store.SaveNotificationPreference(ctx, pref); err != nil {
+		return "", err
+	}
+	if _, err := s.Store.CancelPendingEmailsForUserKinds(ctx, userID, []domain.NotificationKind{kind}, now); err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
 func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, owner string, now time.Time) (bool, error) {
 	user, err := s.Auth.GetUser(ctx, item.UserID)
 	if err != nil {
@@ -643,7 +997,7 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	if err != nil {
 		return false, err
 	}
-	if !emailPreference(pref, item.Kind) {
+	if !s.emailEnabled(pref, item.Kind) {
 		if merr := s.Store.MarkEmailCancelled(ctx, item.ID, owner, now); merr != nil {
 			return false, merr
 		}
@@ -660,8 +1014,8 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 		s.recordEmail(item.Kind, "suppressed")
 		return false, nil
 	}
-	subject, text := messageFor(item.Kind, s.PublicOrigin)
-	if subject == "" || strings.TrimSpace(s.EmailFrom) == "" {
+	subject, text, headers, ok := s.renderEmail(item.UserID, item.Kind)
+	if !ok || subject == "" || strings.TrimSpace(s.EmailFrom) == "" {
 		if merr := s.Store.MarkEmailFailed(ctx, item.ID, owner, "template_unavailable", now); merr != nil {
 			return false, merr
 		}
@@ -671,7 +1025,7 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	providerID, sendErr := s.Sender.Send(sendCtx, ports.EmailMessage{
-		IdempotencyKey: item.ID, Recipient: user.Email, Subject: subject, Text: text,
+		IdempotencyKey: item.ID, Recipient: user.Email, Subject: subject, Text: text, Headers: headers,
 	})
 	if sendErr != nil {
 		if ports.IsPermanentEmailError(sendErr) || item.Attempts >= MaxAttempts {
@@ -696,17 +1050,6 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	s.recordEmail(item.Kind, "sent")
 	s.log().Info("notification email sent", "kind", string(item.Kind), "state", "sent")
 	return true, nil
-}
-
-func emailPreference(pref domain.NotificationPreference, kind domain.NotificationKind) bool {
-	switch kind {
-	case domain.NotificationCallOutcome:
-		return pref.CallOutcomesEmail
-	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
-		return pref.CreditExpiryEmail
-	default:
-		return false
-	}
 }
 
 // Backoff returns exponential backoff starting at one minute, capped at six hours.

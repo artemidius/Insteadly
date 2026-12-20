@@ -28,8 +28,18 @@ const item = {
   created_at: '2027-01-01T10:00:00Z',
 }
 
-function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable?: boolean } = {}) {
-  let currentPrefs = { ...prefs, email_available: options.emailAvailable ?? false }
+function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable?: boolean; required?: boolean } = {}) {
+  let currentPrefs = {
+    ...prefs,
+    email_available: options.emailAvailable ?? false,
+    categories: options.required
+      ? [
+          { kind: 'call_outcome', classification: 'required_confirmation', email: true, in_app: true },
+          { kind: 'credit_expiring', classification: 'required_confirmation', email: true, in_app: true },
+          { kind: 'credit_expired', classification: 'required_confirmation', email: true, in_app: true },
+        ]
+      : undefined,
+  }
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url.includes('/api/v1/notifications?')) {
@@ -111,6 +121,15 @@ describe('NotificationsPage', () => {
     expect(screen.getByText('Unread')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }))
     await waitFor(() => expect(screen.getByText('Read')).toBeInTheDocument())
+  })
+
+  it('marks required confirmations as not optional in preferences', async () => {
+    vi.stubGlobal('fetch', installFetch({ empty: true, required: true }))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('No notifications yet.')).toBeInTheDocument())
+    expect(screen.getAllByText('Required account confirmations are always sent.')).toHaveLength(2)
+    expect(screen.getAllByLabelText('Email')[0]).toBeDisabled()
+    expect(screen.getAllByLabelText('In app')[0]).toBeDisabled()
   })
 
   it('shows a safe error state', async () => {
