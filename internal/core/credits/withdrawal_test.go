@@ -476,11 +476,202 @@ func TestWithdrawalCrossModePurchaseIsNotFound(t *testing.T) {
 	ctx := context.Background()
 	openWithdrawalGate(f)
 	purchase := f.paidPurchase(t, "cross-mode")
+	req := submitWithdrawal(t, f, purchase.ID, "cross-mode-1")
+	approved := approveWithdrawal(t, f, req.ID)
 	live := *f.svc
 	live.Mode = domain.PaymentModeLive
+
 	if _, _, err := live.SubmitWithdrawal(ctx, WithdrawalRequestInput{
 		UserID: f.user, PurchaseID: purchase.ID, IdempotencyKey: "live-cross",
 	}); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("live submit against test purchase err = %v", err)
+	}
+	// Already-approved early returns must still enforce the active payment mode.
+	if _, err := live.ApproveWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "cross-mode approve",
+		IdempotencyKey: "live-approve-cross",
+	}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("live approve against test purchase err = %v", err)
+	}
+	if _, err := live.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "cross-mode reject",
+		IdempotencyKey: "live-reject-cross",
+	}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("live reject against test purchase err = %v", err)
+	}
+	if _, err := live.RecordProviderRefund(ctx, ProviderRefundInput{
+		UserID: f.user, RequestID: req.ID, ProviderRefundID: "re_cross_mode", AmountMinor: 399,
+		Currency: "EUR", Status: "succeeded", Actor: "stripe", Reason: "cross-mode success",
+		IdempotencyKey: "live-refund-cross",
+	}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("live provider result against test purchase err = %v", err)
+	}
+	if _, err := live.WithdrawalRequest(ctx, f.user, req.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("live read of test withdrawal err = %v", err)
+	}
+	current, err := f.svc.WithdrawalRequest(ctx, f.user, req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != approved.Status || current.Status != domain.WithdrawalApproved {
+		t.Fatalf("cross-mode operator call changed test request: %+v", current)
+	}
+	if refunds, err := f.svc.WithdrawalRefunds(ctx, f.user); err != nil || len(refunds) != 0 {
+		t.Fatalf("cross-mode provider result created refunds: %+v err=%v", refunds, err)
+	}
+	if got := ledgerRefundEntries(t, f); len(got) != 0 {
+		t.Fatalf("cross-mode provider result cancelled credits: %+v", got)
+	}
+}
+
+func TestWithdrawalPendingProviderRefundBlocksAbandonment(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "pending-refund")
+	req := submitWithdrawal(t, f, purchase.ID, "pending-refund")
+	approveWithdrawal(t, f, req.ID)
+	if _, err := f.svc.RecordProviderRefund(ctx, ProviderRefundInput{
+		UserID: f.user, RequestID: req.ID, ProviderRefundID: "re_pending_1", AmountMinor: 399,
+		Currency: "EUR", Status: "pending", Actor: "operator-1", Reason: "submitted",
+		IdempotencyKey: "pending-refund",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Pending refunds keep the hold: the request cannot be abandoned while money may move.
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "abandon pending",
+		IdempotencyKey: "reject-pending",
+	}); !errors.Is(err, ports.ErrWithdrawalBlocked) {
+		t.Fatalf("reject with pending provider refund err = %v", err)
+	}
+	current, err := f.svc.WithdrawalRequest(ctx, f.user, req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != domain.WithdrawalApproved {
+		t.Fatalf("pending rejection changed state: %+v", current)
+	}
+	if got := balanceFor(t, f.svc, f.user); got.Held != 5 || got.Available != 0 {
+		t.Fatalf("pending rejection released hold: %+v", got)
+	}
+	if got := ledgerRefundEntries(t, f); len(got) != 0 {
+		t.Fatalf("pending rejection cancelled credits: %+v", got)
+	}
+	// The later provider success must still be accepted and cancel the unused credits.
+	settled, err := f.svc.RecordProviderRefund(ctx, ProviderRefundInput{
+		UserID: f.user, RequestID: req.ID, ProviderRefundID: "re_pending_1", AmountMinor: 399,
+		Currency: "EUR", Status: "succeeded", Actor: "operator-1", Reason: "provider confirmed",
+		IdempotencyKey: "pending-refund-success",
+	})
+	if err != nil || settled.Status != domain.WithdrawalRefunded {
+		t.Fatalf("pending->success = %+v err=%v", settled, err)
+	}
+	if got := ledgerRefundEntries(t, f); len(got) != 1 {
+		t.Fatalf("pending->success cancellations = %+v", got)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "reject refunded",
+		IdempotencyKey: "reject-refunded",
+	}); !errors.Is(err, ports.ErrWithdrawalState) {
+		t.Fatalf("reject after provider success err = %v", err)
+	}
+
+	// Pending then failed is the explicit abandon path.
+	second := f.paidPurchase(t, "pending-failed")
+	secondReq := submitWithdrawal(t, f, second.ID, "pending-failed")
+	approveWithdrawal(t, f, secondReq.ID)
+	if _, err := f.svc.RecordProviderRefund(ctx, ProviderRefundInput{
+		UserID: f.user, RequestID: secondReq.ID, ProviderRefundID: "re_pending_failed", AmountMinor: 399,
+		Currency: "EUR", Status: "pending", Actor: "operator-1", Reason: "submitted",
+		IdempotencyKey: "pending-failed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.RecordProviderRefund(ctx, ProviderRefundInput{
+		UserID: f.user, RequestID: secondReq.ID, ProviderRefundID: "re_pending_failed", AmountMinor: 399,
+		Currency: "EUR", Status: "failed", Actor: "operator-1", Reason: "declined",
+		IdempotencyKey: "pending-failed-result",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: secondReq.ID, Actor: "operator-1", Reason: "abandon after failure",
+		IdempotencyKey: "reject-after-failure",
+	}); err != nil {
+		t.Fatalf("reject after failed provider refund: %v", err)
+	}
+	if got := balanceFor(t, f.svc, f.user); got.Held != 0 || got.Available != 5 {
+		t.Fatalf("failed refund hold not released correctly: %+v", got)
+	}
+}
+
+func TestWithdrawalOperatorDecisionIdempotencyIsDurableAndAuditable(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "operator-idempotency")
+	req := submitWithdrawal(t, f, purchase.ID, "operator-idempotency")
+	key := "approve-key-1"
+	first, err := f.svc.ApproveWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "approved",
+		IdempotencyKey: key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := f.svc.ApproveWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "approved",
+		IdempotencyKey: key,
+	})
+	if err != nil || replayed.ID != first.ID || replayed.Status != first.Status {
+		t.Fatalf("approve replay = %+v err=%v", replayed, err)
+	}
+	// The same key cannot be reused for a different action.
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "reject with approve key",
+		IdempotencyKey: key,
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("same key for reject err = %v", err)
+	}
+	// The same key cannot be applied to another request.
+	other := f.paidPurchase(t, "operator-idempotency-other")
+	otherReq := submitWithdrawal(t, f, other.ID, "operator-idempotency-other")
+	if _, err := f.svc.ApproveWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: otherReq.ID, Actor: "operator-1", Reason: "approved",
+		IdempotencyKey: key,
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("same key for another request err = %v", err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: otherReq.ID, Actor: "operator-1", Reason: "rejected",
+		IdempotencyKey: "reject-key-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: otherReq.ID, Actor: "operator-1", Reason: "rejected",
+		IdempotencyKey: "reject-key-1",
+	}); err != nil {
+		t.Fatalf("reject replay: %v", err)
+	}
+	events, err := f.svc.WithdrawalEvents(ctx, f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedEvents, rejectedEvents := 0, 0
+	for _, event := range events {
+		if event.Action == "approved" && event.RequestID == req.ID {
+			approvedEvents++
+			if event.IdempotencyKey != key {
+				t.Fatalf("approved event idempotency key = %q", event.IdempotencyKey)
+			}
+		}
+		if event.Action == "rejected" && event.RequestID == otherReq.ID {
+			rejectedEvents++
+		}
+	}
+	if approvedEvents != 1 || rejectedEvents != 1 {
+		t.Fatalf("operator events approved=%d rejected=%d, want 1/1", approvedEvents, rejectedEvents)
 	}
 }

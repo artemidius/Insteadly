@@ -136,4 +136,30 @@ func TestStage7CWithdrawalRecordsHoldsAndProviderResultParity(t *testing.T) {
 	if len(requests) != 1 || requests[0].Status != domain.WithdrawalRefunded {
 		t.Fatalf("requests = %+v", requests)
 	}
+
+	// The financial audit trail is append-only at the database level, not just by
+	// application convention.
+	conn, err := connectForTest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var eventID string
+	if err := conn.QueryRow(ctx, `SELECT id FROM withdrawal_request_events
+		WHERE request_id=$1 AND action='requested'`, string(req.ID)).Scan(&eventID); err != nil {
+		t.Fatalf("select withdrawal event: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE withdrawal_request_events SET reason='tampered' WHERE id=$1`, eventID); err == nil {
+		t.Fatal("withdrawal event update succeeded; trigger missing")
+	}
+	if _, err := conn.Exec(ctx, `DELETE FROM withdrawal_request_events WHERE id=$1`, eventID); err == nil {
+		t.Fatal("withdrawal event delete succeeded; trigger missing")
+	}
+	var eventCount int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM withdrawal_request_events WHERE request_id=$1`, string(req.ID)).Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != 4 {
+		t.Fatalf("withdrawal events after rejected mutation = %d, want 4", eventCount)
+	}
 }

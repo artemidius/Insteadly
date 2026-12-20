@@ -18,7 +18,7 @@ const withdrawalColumns = `id, user_id, purchase_id, receipt_reference, source, 
 	prior_refunded_minor, refund_amount_minor, requested_at, approved_at, closed_at,
 	last_actor, last_reason, created_at, updated_at`
 
-const withdrawalEventColumns = `id, request_id, user_id, actor, actor_kind, action, reason, created_at`
+const withdrawalEventColumns = `id, request_id, user_id, actor, actor_kind, action, reason, idempotency_key, created_at`
 
 const providerRefundColumns = `id, withdrawal_request_id, purchase_id, user_id, provider,
 	provider_refund_id, amount_minor, currency, status, provider_created_at, created_at, updated_at`
@@ -72,7 +72,7 @@ func scanWithdrawalEvent(row creditRowScanner) (domain.WithdrawalRequestEvent, e
 		e                     domain.WithdrawalRequestEvent
 		id, requestID, userID string
 	)
-	if err := row.Scan(&id, &requestID, &userID, &e.Actor, &e.ActorKind, &e.Action, &e.Reason, &e.CreatedAt); err != nil {
+	if err := row.Scan(&id, &requestID, &userID, &e.Actor, &e.ActorKind, &e.Action, &e.Reason, &e.IdempotencyKey, &e.CreatedAt); err != nil {
 		return domain.WithdrawalRequestEvent{}, err
 	}
 	e.ID = domain.WithdrawalRequestEventID(id)
@@ -318,13 +318,28 @@ func (t *postgresCreditTx) UpdateWithdrawalRequest(r domain.WithdrawalRequest) e
 	return nil
 }
 
+func (t *postgresCreditTx) FindWithdrawalEventByIdempotencyKey(key string) (domain.WithdrawalRequestEvent, bool, error) {
+	if key == "" {
+		return domain.WithdrawalRequestEvent{}, false, nil
+	}
+	e, err := scanWithdrawalEvent(t.tx.QueryRow(t.ctx,
+		`SELECT `+withdrawalEventColumns+` FROM withdrawal_request_events WHERE idempotency_key = $1`, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.WithdrawalRequestEvent{}, false, nil
+	}
+	if err != nil {
+		return domain.WithdrawalRequestEvent{}, false, fmt.Errorf("postgres: find withdrawal event by idempotency: %w", err)
+	}
+	return e, true, nil
+}
+
 func (t *postgresCreditTx) InsertWithdrawalRequestEvent(e domain.WithdrawalRequestEvent) error {
 	if e.UserID != t.userID {
 		return fmt.Errorf("postgres: withdrawal event: %w", ports.ErrInvalidInput)
 	}
 	_, err := t.tx.Exec(t.ctx,
-		`INSERT INTO withdrawal_request_events (`+withdrawalEventColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		string(e.ID), string(e.RequestID), string(e.UserID), e.Actor, e.ActorKind, e.Action, e.Reason, e.CreatedAt)
+		`INSERT INTO withdrawal_request_events (`+withdrawalEventColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		string(e.ID), string(e.RequestID), string(e.UserID), e.Actor, e.ActorKind, e.Action, e.Reason, e.IdempotencyKey, e.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert withdrawal event: %w", mapCreditConflict(err))
 	}

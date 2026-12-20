@@ -36,7 +36,7 @@ route/UI and live checkout remain disabled. No withdrawal button/route is expose
 | `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with expected migration set including 0015 |
 | `go test ./internal/core/config ./internal/core/credits ./internal/httpapi ./internal/publicsite ./internal/app ./cmd/insteadly-credits -count=1` | Passed (focused gate, legal-policy finality, service, HTTP and CLI suites) |
 | `cd web && npm run typecheck` | Passed |
-| `cd web && npm test` | Passed: 26 test files, 152 tests (includes hidden-when-gated and receipt-rendering credits UI tests) |
+| `cd web && npm test` | Passed: 26 test files, 155 tests (includes hidden-when-gated, receipt-rendering, terminal-action, accessible-name and idempotency-rotation credits UI tests) |
 | `cd web && npm run build` | Passed |
 | `gofmt -l .` | No files listed |
 | `CGO_ENABLED=0 go vet ./...` | Passed |
@@ -65,6 +65,42 @@ tests assert the gated-off state and the receipt list from server data only.
   record; no card/health fields.
 - Storage/migration: 0014→0015 migration sets, provider refund uniqueness, active-request
   uniqueness, local/Postgres parity.
+
+### Independent review follow-up (2026-12-20)
+
+All seven review findings were fixed on this branch with regression tests:
+
+1. **Pending provider refunds cannot be abandoned.** `RejectWithdrawal` now refuses while a
+   provider refund for that request is `pending` or `succeeded` (the hold stays); only a
+   `failed`/`canceled` result can be explicitly closed. Tests cover pending→reject blocked,
+   pending→success cancellation and pending→failed→reject release.
+2. **Operator/provider lifecycle mode scoping.** `ApproveWithdrawal` and
+   `RejectWithdrawal` load the purchase and enforce `modeVisible` before any early return or
+   mutation; `RecordProviderRefund` does the same before recording a result or appending a
+   credit-refund entry. Cross-mode approve/reject/provider/read tests assert no mutation.
+3. **Database append-only audit.** Migration `0015` adds the same update/delete trigger as
+   `operator_audit_events`; a Postgres test proves UPDATE and DELETE on
+   `withdrawal_request_events` fail and the event count is unchanged.
+4. **Operator idempotency is durable and auditable.** Approve/reject keys are stored on the
+   append-only event with a unique partial index; same key/request/actor/action replays,
+   any other reuse conflicts, and the key is visible in the audit record. Tests cover
+   replay, same-key different action/request conflict and event-key audit.
+5. **Web key rotation.** The account client clears a consumed withdrawal key after a
+   successful submission, so a request re-submitted after a terminal rejection uses a fresh
+   key. A UI test performs two submissions and asserts distinct keys.
+6. **Accessible actions and gate coverage.** Each `Request withdrawal` button now includes
+   the offer and purchase in its accessible name; the open-gate test asserts both buttons
+   by name and enabled state.
+7. **Local/Postgres ordering parity.** The local transaction lists provider refund records
+   oldest-first like Postgres; a local test inserts out of order and checks both the tx and
+   store views.
+
+Related UI hardening: terminal `refunded`/`closed_no_refund` requests no longer show a
+request button the server rejects (rejected requests allow a new request), unapproved receipts
+show "Pending approval" rather than €0.00, and amounts appear only for approved/refunded
+requests. The full Go race suite, Postgres-tagged tests, backuprestore tests, web
+typecheck/tests (26 files, 155 tests), web build, `gofmt -l .` and `go vet ./...` were rerun
+after these fixes and passed. No new provider call or legal/live gate was enabled.
 
 ### Blocked inputs (not supplied, not invented, not simulated in production)
 

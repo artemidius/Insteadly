@@ -361,6 +361,26 @@ func withdrawalAmount(gross int64, unused, granted int, remaining int64) int64 {
 	return amount
 }
 
+// operatorIdempotencyReplay checks whether an operator decision key was already applied.
+// A replay must target the same request, actor and allowed action; any other reuse is a
+// conflict. The key is stored on the append-only event and deduped uniquely by durable
+// storage, so retries after a restart still return the original decision.
+func (s *Service) operatorIdempotencyReplay(tx ports.CreditTx, key string, req domain.WithdrawalRequest, actor string, actions ...string) (bool, error) {
+	event, found, err := tx.FindWithdrawalEventByIdempotencyKey(key)
+	if err != nil || !found {
+		return false, err
+	}
+	if event.RequestID != req.ID || event.ActorKind != "operator" || event.Actor != strings.TrimSpace(actor) {
+		return false, ports.ErrConflict
+	}
+	for _, action := range actions {
+		if event.Action == action {
+			return true, nil
+		}
+	}
+	return false, ports.ErrConflict
+}
+
 // ApproveWithdrawal fixes the calculated amount and keeps the hold. It never calls the
 // provider and never cancels credits; only a provider-confirmed result does that.
 func (s *Service) ApproveWithdrawal(ctx context.Context, in WithdrawalDecisionInput) (domain.WithdrawalRequest, error) {
@@ -380,19 +400,25 @@ func (s *Service) ApproveWithdrawal(ctx context.Context, in WithdrawalDecisionIn
 		if err != nil {
 			return err
 		}
-		if req.Status == domain.WithdrawalApproved || req.Status == domain.WithdrawalRefunded {
-			out = req
-			return nil
-		}
-		if !req.Status.Active() {
-			return ports.ErrWithdrawalState
-		}
 		purchase, err := tx.GetPurchase(req.PurchaseID)
 		if err != nil {
 			return err
 		}
 		if !s.modeVisible(purchase) {
 			return ports.ErrNotFound
+		}
+		if replay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, req, in.Actor, "approved", "closed_no_refund"); err != nil {
+			return err
+		} else if replay {
+			out = req
+			return nil
+		}
+		if req.Status == domain.WithdrawalApproved || req.Status == domain.WithdrawalRefunded {
+			out = req
+			return nil
+		}
+		if !req.Status.Active() {
+			return ports.ErrWithdrawalState
 		}
 		switch purchase.Status {
 		case domain.PurchaseNeedsReview, domain.PurchaseChargebackOpen, domain.PurchaseChargebackLost,
@@ -476,7 +502,7 @@ func (s *Service) ApproveWithdrawal(ctx context.Context, in WithdrawalDecisionIn
 		if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
 			ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
 			Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: action,
-			Reason: req.LastReason, CreatedAt: now,
+			Reason: req.LastReason, IdempotencyKey: in.IdempotencyKey, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
@@ -505,12 +531,36 @@ func (s *Service) RejectWithdrawal(ctx context.Context, in WithdrawalDecisionInp
 		if err != nil {
 			return err
 		}
+		purchase, err := tx.GetPurchase(req.PurchaseID)
+		if err != nil {
+			return err
+		}
+		if !s.modeVisible(purchase) {
+			return ports.ErrNotFound
+		}
+		if replay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, req, in.Actor, "rejected"); err != nil {
+			return err
+		} else if replay {
+			out = req
+			return nil
+		}
 		if req.Status == domain.WithdrawalRejected {
 			out = req
 			return nil
 		}
 		if req.Status == domain.WithdrawalRefunded || req.Status == domain.WithdrawalClosedNoRefund {
 			return ports.ErrWithdrawalState
+		}
+		// An approved request may not be abandoned while a provider refund is pending or
+		// confirmed: a later provider success must still be able to cancel unused credits.
+		records, err := tx.ListProviderRefundRecords(in.UserID)
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			if record.RequestID == req.ID && (record.Status == "pending" || record.Status == "succeeded") {
+				return ports.ErrWithdrawalBlocked
+			}
 		}
 		req.Status = domain.WithdrawalRejected
 		req.ClosedAt = &now
@@ -523,7 +573,7 @@ func (s *Service) RejectWithdrawal(ctx context.Context, in WithdrawalDecisionInp
 		if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
 			ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
 			Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "rejected",
-			Reason: req.LastReason, CreatedAt: now,
+			Reason: req.LastReason, IdempotencyKey: in.IdempotencyKey, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
@@ -560,6 +610,13 @@ func (s *Service) RecordProviderRefund(ctx context.Context, in ProviderRefundInp
 		req, err := tx.GetWithdrawalRequest(in.RequestID)
 		if err != nil {
 			return err
+		}
+		purchase, err := tx.GetPurchase(req.PurchaseID)
+		if err != nil {
+			return err
+		}
+		if !s.modeVisible(purchase) {
+			return ports.ErrNotFound
 		}
 		if req.Status != domain.WithdrawalApproved && req.Status != domain.WithdrawalRefunded {
 			return ports.ErrWithdrawalState

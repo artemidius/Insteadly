@@ -264,6 +264,9 @@ export function CreditsPage() {
         idempotencyKeys.current.set(slot, key)
       }
       await api.requestCreditWithdrawal(purchase.id, token, key)
+      // A successful submission consumed this logical request; a later request after a
+      // terminal rejection must use a fresh key, not the cached rejected receipt.
+      idempotencyKeys.current.delete(slot)
       await loadCredits()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'reauth_required') {
@@ -312,6 +315,16 @@ export function CreditsPage() {
     const key = `credits_withdrawal_status_${status}`
     const label = t(key)
     return label === key ? status : label
+  }
+
+  function withdrawalAmountLabel(request: CreditWithdrawalRequest): string {
+    if (request.status === 'approved' || request.status === 'refunded') {
+      return formatMoney(locale, request.refund_amount_minor, request.currency)
+    }
+    if (request.status === 'closed_no_refund' || request.status === 'rejected') {
+      return t('credits_withdrawal_no_refund')
+    }
+    return t('credits_withdrawal_amount_pending')
   }
 
   function sourceLabel(source: string): string {
@@ -636,7 +649,7 @@ export function CreditsPage() {
                         <td>{request.receipt_reference}</td>
                         <td>{request.purchase_id}</td>
                         <td>{withdrawalStatusLabel(request.status)}</td>
-                        <td>{formatMoney(locale, request.refund_amount_minor, request.currency)}</td>
+                        <td>{withdrawalAmountLabel(request)}</td>
                         <td>{formatDateTime(request.requested_at)}</td>
                         <td>{request.policy_version}</td>
                       </tr>
@@ -651,8 +664,7 @@ export function CreditsPage() {
                   (purchase.status === 'paid' || purchase.status === 'partially_refunded') &&
                   !withdrawals.some(
                     (request) =>
-                      request.purchase_id === purchase.id &&
-                      !['refunded', 'closed_no_refund', 'rejected'].includes(request.status),
+                      request.purchase_id === purchase.id && request.status !== 'rejected',
                   ),
               )
               .map((purchase) => (
@@ -661,6 +673,10 @@ export function CreditsPage() {
                     type="button"
                     onClick={() => void handleWithdrawal(purchase)}
                     disabled={withdrawing !== null}
+                    aria-label={t('credits_withdrawal_request_for', {
+                      offer: purchase.offer_id,
+                      purchase: purchase.id,
+                    })}
                   >
                     {withdrawing === purchase.id
                       ? t('credits_withdrawal_requesting')

@@ -84,6 +84,7 @@ type CreditTx interface {
 	FindWithdrawalRequestByIdempotencyKey(userID domain.UserID, key string) (domain.WithdrawalRequest, bool, error)
 	ListWithdrawalRequests(userID domain.UserID) ([]domain.WithdrawalRequest, error)
 	ListWithdrawalEvents(userID domain.UserID) ([]domain.WithdrawalRequestEvent, error)
+	FindWithdrawalEventByIdempotencyKey(key string) (domain.WithdrawalRequestEvent, bool, error)
 	InsertWithdrawalRequest(r domain.WithdrawalRequest) error
 	UpdateWithdrawalRequest(r domain.WithdrawalRequest) error
 	InsertWithdrawalRequestEvent(e domain.WithdrawalRequestEvent) error

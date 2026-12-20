@@ -75,14 +75,15 @@ type WithdrawalRequest struct {
 // WithdrawalRequestEvent is one append-only audit/event row. It holds no card or health
 // data; actor/action/reason are internal audit fields.
 type WithdrawalRequestEvent struct {
-	ID        WithdrawalRequestEventID
-	RequestID WithdrawalRequestID
-	UserID    UserID
-	Actor     string
-	ActorKind string // owner | operator | system
-	Action    string
-	Reason    string
-	CreatedAt time.Time
+	ID             WithdrawalRequestEventID
+	RequestID      WithdrawalRequestID
+	UserID         UserID
+	Actor          string
+	ActorKind      string // owner | operator | system
+	Action         string
+	Reason         string
+	IdempotencyKey string // operator decision replay fence; empty for owner/provider events
+	CreatedAt      time.Time
 }
 
 // ProviderRefundRecord is one individual provider refund, separate from the cumulative

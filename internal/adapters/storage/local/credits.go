@@ -784,12 +784,31 @@ func (t *localCreditTx) UpdateWithdrawalRequest(r domain.WithdrawalRequest) erro
 	return nil
 }
 
+func (t *localCreditTx) FindWithdrawalEventByIdempotencyKey(key string) (domain.WithdrawalRequestEvent, bool, error) {
+	if key == "" {
+		return domain.WithdrawalRequestEvent{}, false, nil
+	}
+	for _, event := range t.state.WithdrawEvents {
+		if event.IdempotencyKey == key {
+			return event, true, nil
+		}
+	}
+	return domain.WithdrawalRequestEvent{}, false, nil
+}
+
 func (t *localCreditTx) InsertWithdrawalRequestEvent(e domain.WithdrawalRequestEvent) error {
 	if e.UserID != t.userID {
 		return fmt.Errorf("local credits: withdrawal event: %w", ports.ErrInvalidInput)
 	}
 	if _, ok := t.state.WithdrawEvents[e.ID]; ok {
 		return fmt.Errorf("local credits: withdrawal event %s: %w", e.ID, ports.ErrConflict)
+	}
+	if e.IdempotencyKey != "" {
+		for _, existing := range t.state.WithdrawEvents {
+			if existing.IdempotencyKey == e.IdempotencyKey {
+				return fmt.Errorf("local credits: withdrawal event idempotency: %w", ports.ErrConflict)
+			}
+		}
 	}
 	t.state.WithdrawEvents[e.ID] = e
 	return nil
@@ -802,6 +821,12 @@ func (t *localCreditTx) ListProviderRefundRecords(userID domain.UserID) ([]domai
 			out = append(out, record)
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 

@@ -53,11 +53,27 @@ CREATE TABLE withdrawal_request_events (
     actor_kind  text NOT NULL,
     action      text NOT NULL,
     reason      text NOT NULL DEFAULT '',
+    idempotency_key text NOT NULL DEFAULT '',
     created_at  timestamptz NOT NULL,
     CONSTRAINT withdrawal_request_events_actor_kind_check CHECK (actor_kind IN ('owner', 'operator', 'system'))
 );
 CREATE INDEX withdrawal_request_events_request_idx ON withdrawal_request_events (request_id, created_at, id);
 CREATE INDEX withdrawal_request_events_owner_idx ON withdrawal_request_events (user_id, created_at, id);
+-- Operator approve/reject commands persist their idempotency key on the audit event.
+-- A non-empty key is globally unique so a replay cannot be applied to another request/action.
+CREATE UNIQUE INDEX withdrawal_request_events_idempotency_idx ON withdrawal_request_events (idempotency_key)
+    WHERE idempotency_key <> '';
+
+-- Financial audit events are immutable at the database level, like operator_audit_events.
+CREATE OR REPLACE FUNCTION withdrawal_request_events_append_only() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'withdrawal_request_events is append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER withdrawal_request_events_no_update_delete
+    BEFORE UPDATE OR DELETE ON withdrawal_request_events
+    FOR EACH ROW EXECUTE FUNCTION withdrawal_request_events_append_only();
 
 -- Individual provider refunds, separate from purchases.refunded_amount_minor. PR2 writes
 -- no provider refund; PR3 records provider-confirmed results through the service.

@@ -285,9 +285,15 @@ Lifecycle:
 4. **Provider-confirmed result (PR3 seam).** Only a recorded provider-success result for the
    approved amount/currency closes the request as `refunded` and appends one idempotent
    `refund` ledger entry for the unused credits (capped by still-available credits, keyed
-   by the request). A failed/pending result keeps the hold; an explicit reject closes it and
-   releases the hold. Full-refund/lost-chargeback webhook revocation and this cancellation
-   are idempotent in either order. PR2 exposes no Stripe Refund call or CLI refund command.
+   by the request). A failed/pending result keeps the hold; a pending or succeeded provider
+   refund blocks rejection/abandonment so a later provider success cannot be lost. Only a
+   failed/canceled result permits an explicit reject that closes the request and releases
+   the hold. Full-refund/lost-chargeback webhook revocation and this cancellation are
+   idempotent in either order. PR2 exposes no Stripe Refund call or CLI refund command.
+   Operator approve/reject idempotency keys are stored on the append-only audit event and
+   deduped durably (same key/request/actor/action replays; any other reuse conflicts).
+   Every operator/provider lifecycle path enforces the active purchase mode before early
+   returns or mutations.
 
 Operator CLI: `withdrawal-inspect`, `withdrawal-intake`, `withdrawal-approve` and
 `withdrawal-reject`, all requiring the enabled gate. No amount is accepted from the CLI.
