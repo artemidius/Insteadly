@@ -32,10 +32,13 @@ owner/counsel input below is installed and approved.
      `withdrawal_received` (no status, kind `withdrawal_received`) and
      `withdrawal_status` (status `refunded`, `rejected` or `closed_no_refund`, kind
      `withdrawal_status` or the status-specific `withdrawal_refunded`,
-     `withdrawal_rejected`, `withdrawal_closed_no_refund`). Duplicate trigger/status
-     entries, unknown triggers/statuses/kinds, unapproved categories/templates and
-     invalid delays fail parsing. A status or delay absent from the catalog is never
-     triggered; approved status-specific kinds select their own approved template copy.
+     `withdrawal_rejected`, `withdrawal_closed_no_refund`). All approved
+     `withdrawal_status` entries must share one delay: the status source has one ordered
+     cursor, so mixed per-status delays are rejected rather than silently delaying a
+     later shorter-delay status behind an earlier one. Duplicate trigger/status entries,
+     unknown triggers/statuses/kinds, unapproved categories/templates and invalid delays
+     fail parsing. A status or delay absent from the catalog is never triggered; approved
+     status-specific kinds select their own approved template copy.
    - `INSTEADLY_NOTIFICATIONS_APPROVAL_FILE`: strict JSON with
      `policy_version`, `templates_version`, `confirmation_catalog_version`,
      `terms_version`, `privacy_version`, `approved_by` and `approved_at` (RFC3339).
@@ -71,7 +74,10 @@ and monitor address before any live send.
   Enablement is tracked atomically with the source watermark: first enablement and
   re-enablement after a disabled period start at enablement time, so disabled-period
   withdrawals are never backfilled. The initial enablement happens at service start,
-  before the first tick.
+  before the first tick. Deploying over an existing notifications store adopts its
+  pre-existing source cursor instead of resetting it. A failed start-time sync retains
+  the start timestamp and retries on the next loop pass; concurrent first starts of one
+  trigger are serialized by a transaction-scoped lock so only one creates the cursor.
 - Support-intake and account-deletion confirmations are not added by this PR. Any such
   category requires the later service implementation, approved copy and, for deletion,
   an explicit counsel decision; the safe default remains no post-deletion email.
@@ -116,8 +122,12 @@ available when email is disabled.
   provider id/hash is held as a safe pending provider-id record and applied once the
   row is linked (or on the next dispatcher pass); no recipient content is stored.
   Queued rows for the same current recipient are suppressed safely, while a changed
-  email does not lose unrelated mail. Unknown event types are acknowledged with no
-  side effect; malformed or unsigned requests change nothing and return 4xx.
+  email does not lose unrelated mail. Pending provider-id records are scanned with
+  keyset pagination (all pages per dispatcher pass), so the oldest 100 cannot starve a
+  later record; no TTL/retention period is invented while that retention decision is
+  open, and unresolved rows contain only provider id/kind/time. Unknown event types are
+  acknowledged with no side effect; malformed or unsigned requests change nothing and
+  return 4xx.
 - Never log recipients, subjects, bodies, provider payloads, signatures or secrets.
   Event payloads are bounded and not retained. Replays are idempotent through the
   suppression/hash and outbox state.

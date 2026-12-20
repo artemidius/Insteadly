@@ -3,8 +3,10 @@ package notifications_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -645,5 +647,137 @@ func TestFeedbackSuppressesQueuedMailForSameRecipient(t *testing.T) {
 	}
 	if sender.Calls() != 1 {
 		t.Fatalf("queued mail was sent after bounce: calls=%d", sender.Calls())
+	}
+}
+
+type syncFailOnceStore struct {
+	ports.NotificationStore
+	mu      sync.Mutex
+	failOne bool
+}
+
+func (s *syncFailOnceStore) SyncSourceEnablement(ctx context.Context, marker, source string, enabled bool, now time.Time) error {
+	s.mu.Lock()
+	fail := s.failOne
+	if fail {
+		s.failOne = false
+	}
+	s.mu.Unlock()
+	if fail {
+		return errors.New("synthetic enablement sync failure")
+	}
+	return s.NotificationStore.SyncSourceEnablement(ctx, marker, source, enabled, now)
+}
+
+func TestExistingStoreCursorsAreAdoptedOnFirstEnablement(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, emailfake.New(), 0)
+	h.svc.Policy = versionedPolicy(t)
+	h.svc.Expiry = &fakeExpiry{}
+	h.svc.ExpiryInterval = time.Minute
+	user := h.verifiedUser("uid-adopt-cursors", "adopt-cursors@example.test")
+	base := h.now
+	for _, source := range []string{"call_outcome", "credit_expired", "withdrawal_received"} {
+		if err := h.store.SetSourceWatermark(ctx, source, base, "predeploy-cursor"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.source.addCall(domain.CallOutcomeFact{RequestID: "request-since-last-sweep", UserID: user.ID,
+		CompletedAt: base.Add(time.Second), Outcome: domain.NotifyOutcomeBooked})
+	h.source.expFacts = []domain.CreditExpiryFact{{
+		LedgerEntryID: "ledger-since-last-sweep", LotID: "lot-since-last-sweep", UserID: user.ID,
+		ExpiresAt: base.Add(24 * time.Hour), Credits: 1, OccurredAt: base.Add(time.Second),
+	}}
+	h.source.withdrawalIn = []domain.WithdrawalNotificationFact{{
+		RequestID: "withdrawal-since-last-sweep", UserID: user.ID,
+		OccurredAt: base.Add(time.Second), Status: domain.WithdrawalReceived,
+	}}
+	h.now = base.Add(2 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := h.svc.List(ctx, user.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range page.Notifications {
+		seen[item.SubjectID] = true
+	}
+	for _, want := range []string{"request-since-last-sweep", "lot-since-last-sweep", "withdrawal-since-last-sweep"} {
+		if !seen[want] {
+			t.Fatalf("existing cursor adoption skipped %s: %+v", want, page.Notifications)
+		}
+	}
+}
+
+func TestStartSyncFailureRetriesWithStartTimestamp(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := newHarness(t, emailfake.New(), 0)
+	h.svc.Policy = versionedPolicy(t)
+	h.svc.Tick = time.Hour
+	user := h.verifiedUser("uid-start-failure", "start-failure@example.test")
+	startedAt := h.now
+	h.svc.Store = &syncFailOnceStore{NotificationStore: h.store, failOne: true}
+	h.svc.Start(ctx)
+	defer func() { _ = h.svc.Close(context.Background()) }()
+	h.source.withdrawalIn = []domain.WithdrawalNotificationFact{{
+		RequestID: "withdrawal-after-failed-start-sync", UserID: user.ID,
+		OccurredAt: startedAt.Add(time.Second), Status: domain.WithdrawalReceived,
+	}}
+	h.now = startedAt.Add(10 * time.Second)
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := h.svc.List(ctx, user.ID, 50, "")
+	if err != nil || len(page.Notifications) != 1 || page.Notifications[0].SubjectID != "withdrawal-after-failed-start-sync" {
+		t.Fatalf("failed Start sync lost the startup window: %+v, %v", page, err)
+	}
+}
+
+func TestPendingFeedbackPaginationProcessesBeyondFirstPage(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, emailfake.New(), 0)
+	h.svc.Policy = versionedPolicy(t)
+	user := h.verifiedUser("uid-feedback-pagination", "feedback-pagination@example.test")
+	now := h.now
+	var linkedID string
+	for i := 0; i < 150; i++ {
+		providerID := fmt.Sprintf("provider-%03d", i)
+		if err := h.store.RecordPendingEmailFeedback(ctx, providerID, "bounce", now); err != nil {
+			t.Fatal(err)
+		}
+		if i == 149 {
+			linkedID = providerID
+		}
+	}
+	if _, err := h.store.EnqueueNotification(ctx, domain.NotificationEvent{
+		ID: "pagination-event", UserID: user.ID, Kind: domain.NotificationCallOutcome,
+		SubjectType: domain.NotificationSubjectCallRequest, SubjectID: "pagination-request",
+		Outcome: domain.NotifyOutcomeBooked, OccurredAt: now, CreatedAt: now,
+		DedupeKey: "call_outcome:pagination-request",
+	}, ports.NotificationChannels{Email: true}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := h.store.ClaimEmailOutbox(ctx, now, now.Add(time.Minute), "test-worker", 10, 5)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim = %d, %v", len(claimed), err)
+	}
+	hash := h.svc.RecipientHash(user.Email)
+	if err := h.store.MarkEmailSent(ctx, claimed[0].ID, "test-worker", linkedID, hash, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := h.store.FindEmailSuppression(ctx, hash); err != nil || !found {
+		t.Fatalf("paginated pending feedback did not suppress: found=%v err=%v", found, err)
+	}
+	if _, found, err := h.store.GetPendingEmailFeedback(ctx, linkedID); err != nil || found {
+		t.Fatalf("linked pending feedback not cleared: found=%v err=%v", found, err)
+	}
+	if _, found, err := h.store.GetPendingEmailFeedback(ctx, "provider-000"); err != nil || !found {
+		t.Fatalf("unlinked pending feedback unexpectedly removed: found=%v err=%v", found, err)
 	}
 }

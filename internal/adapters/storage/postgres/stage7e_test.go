@@ -4,6 +4,8 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +39,19 @@ func TestStage7ENotificationCategoryPreferencesAndWithdrawalFacts(t *testing.T) 
 	if err != nil || !ok || got.CategoryPreferences["withdrawal_received"].Email ||
 		!got.CategoryPreferences["withdrawal_received"].InApp {
 		t.Fatalf("category preferences = %+v, %v, %v", got, ok, err)
+	}
+
+	// Existing source cursors are adopted when an enablement marker is first created;
+	// deploying over an existing notifications store must not reset them.
+	if err := store.SetSourceWatermark(ctx, "adopted-source", now, "predeploy-cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SyncSourceEnablement(ctx, "enable:adopted", "adopted-source", true, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if wm, ok, err := store.GetSourceWatermark(ctx, "adopted-source"); err != nil || !ok ||
+		!wm.At.Equal(now) || wm.ID != "predeploy-cursor" {
+		t.Fatalf("adopted cursor = %+v, %v, %v", wm, ok, err)
 	}
 
 	// Enablement reset is atomic and re-enablement restarts at its enablement time.
@@ -81,7 +96,7 @@ func TestStage7ENotificationCategoryPreferencesAndWithdrawalFacts(t *testing.T) 
 	if pending, found, err := store.GetPendingEmailFeedback(ctx, "provider-pg-early"); err != nil || !found || pending.Kind != "bounce" {
 		t.Fatalf("pending feedback = %+v, %v, %v", pending, found, err)
 	}
-	if pending, err := store.ListPendingEmailFeedback(ctx, 10); err != nil || len(pending) != 1 {
+	if pending, err := store.ListPendingEmailFeedback(ctx, "", 10); err != nil || len(pending) != 1 {
 		t.Fatalf("pending feedback list = %+v, %v", pending, err)
 	}
 	if err := store.DeletePendingEmailFeedback(ctx, "provider-pg-early"); err != nil {
@@ -148,5 +163,86 @@ func TestStage7ENotificationCategoryPreferencesAndWithdrawalFacts(t *testing.T) 
 	if err != nil || len(statusFacts) != 1 || statusFacts[0].RequestID != string(req.ID) ||
 		statusFacts[0].Status != domain.WithdrawalRejected {
 		t.Fatalf("status facts = %+v, %v", statusFacts, err)
+	}
+}
+
+func TestStage7EConcurrentFirstEnablementSerializes(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	marker := "enable:race-" + suffix
+	source := "race-source-" + suffix
+
+	lockConn, err := connectForTest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockConn.Close(ctx)
+	lockTx, err := lockConn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lockTx.Rollback(ctx) }()
+	if _, err := lockTx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, marker); err != nil {
+		t.Fatal(err)
+	}
+	pollConn, err := connectForTest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pollConn.Close(ctx)
+
+	waiters := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var count int
+			if err := pollConn.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted`).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count >= want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %d advisory lock waiter(s), got %d", want, count)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	first := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	second := first.Add(time.Minute)
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs <- store.SyncSourceEnablement(ctx, marker, source, true, first)
+	}()
+	waiters(1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs <- store.SyncSourceEnablement(ctx, marker, source, true, second)
+	}()
+	waiters(2)
+	if err := lockTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent enablement: %v", err)
+		}
+	}
+	// The first waiter creates the marker and cursor; the second adopts both instead of
+	// resetting the cursor to its later timestamp.
+	wm, ok, err := store.GetSourceWatermark(ctx, source)
+	if err != nil || !ok || !wm.At.Equal(first) || wm.ID != "" {
+		t.Fatalf("concurrent first enablement cursor = %+v, %v, %v", wm, ok, err)
+	}
+	if markerRow, ok, err := store.GetSourceWatermark(ctx, marker); err != nil || !ok || markerRow.ID != "enabled" {
+		t.Fatalf("concurrent enablement marker = %+v, %v, %v", markerRow, ok, err)
 	}
 }

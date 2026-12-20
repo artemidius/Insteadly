@@ -316,9 +316,11 @@ contact confirmation, retention period or legal approval.
   provider message IDs through `ApplyEmailFeedback`, and suppresses the keyed hash.
   Early signed feedback (before the provider id is linked to the outbox row) is held as
   a safe pending provider-id record and applied once linked, so suppression is never
-  dropped; queued rows for the same current recipient are suppressed safely. Unknown
-  events are acknowledged; malformed/unsigned requests change nothing. No recipient,
-  subject, body, payload or secret is logged or retained.
+  dropped; queued rows for the same current recipient are suppressed safely. Pending
+  records are scanned with keyset pagination across all pages per dispatcher pass, and
+  no TTL is invented while the retention decision is open. Unknown events are
+  acknowledged; malformed/unsigned requests change nothing. No recipient, subject,
+  body, payload or secret is logged or retained.
 - **Approved confirmation catalog and triggers.** The versioned policy now carries a
   validated `confirmation_catalog` artifact (`version` matching the top-level catalog
   version plus approved `confirmations` entries with trigger, optional status, kind and
@@ -329,9 +331,12 @@ contact confirmation, retention period or legal approval.
   transaction, with no backfill. Enablement is tracked atomically with each trigger's
   watermark: first enablement and re-enablement after a disabled period start at
   enablement time, and initial enablement happens at service start before the first
-  tick. Absent categories/catalog entries disable triggers. Support-intake/deletion
-  confirmations are not added here; deletion has the safe no-post-deletion-email
-  default until counsel decides.
+  tick; an existing store's source cursor is adopted on deployment, a failed start-time
+  sync retries with the retained start timestamp, and concurrent first starts are
+  serialized. Approved `withdrawal_status` entries share one delay so the ordered status
+  cursor cannot be blocked by a mixed-delay earlier fact. Absent categories/catalog
+  entries disable triggers. Support-intake/deletion confirmations are not added here;
+  deletion has the safe no-post-deletion-email default until counsel decides.
 - **Tests.** Fake Resend/SMTP-free servers and synthetic policy/approval/legal/trigger
   fixtures cover approved and refused versions, optional vs required behavior, signed
   tokens and one-click cancellation, signed feedback suppression, stable idempotency and

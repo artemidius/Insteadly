@@ -879,19 +879,36 @@ func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string,
 	}
 	now = now.UTC()
 	markerState, markerOK := state.Watermarks[marker]
+	_, sourceOK := state.Watermarks[source]
 	changed := false
 	if enabled {
-		if !markerOK || markerState.ID != "enabled" {
+		switch {
+		case !markerOK && sourceOK:
+			// Upgrade/adoption path: an existing source cursor predates enablement
+			// markers. Treat it as already enabled and never reset it.
+			state.Watermarks[marker] = ports.SourceWatermark{Source: marker, At: now, ID: "enabled", UpdatedAt: now}
+			changed = true
+		case !markerOK:
 			state.Watermarks[source] = ports.SourceWatermark{Source: source, At: now, ID: "", UpdatedAt: now}
 			state.Watermarks[marker] = ports.SourceWatermark{Source: marker, At: now, ID: "enabled", UpdatedAt: now}
 			changed = true
-		} else if _, sourceOK := state.Watermarks[source]; !sourceOK {
+		case markerState.ID != "enabled":
+			// Re-enablement after a disabled period starts a fresh window.
+			state.Watermarks[source] = ports.SourceWatermark{Source: source, At: now, ID: "", UpdatedAt: now}
+			state.Watermarks[marker] = ports.SourceWatermark{Source: marker, At: now, ID: "enabled", UpdatedAt: now}
+			changed = true
+		case !sourceOK:
 			state.Watermarks[source] = ports.SourceWatermark{Source: source, At: now, ID: "", UpdatedAt: now}
 			markerState.UpdatedAt = now
 			state.Watermarks[marker] = markerState
 			changed = true
 		}
-	} else if markerOK && markerState.ID == "enabled" {
+	} else if !markerOK {
+		// Remember a disabled trigger even without a source row, so a later
+		// re-enablement is known to start a fresh window.
+		state.Watermarks[marker] = ports.SourceWatermark{Source: marker, At: now, ID: "disabled", UpdatedAt: now}
+		changed = true
+	} else if markerState.ID == "enabled" {
 		markerState.ID = "disabled"
 		markerState.UpdatedAt = now
 		state.Watermarks[marker] = markerState
@@ -963,9 +980,12 @@ func (s *Store) GetPendingEmailFeedback(ctx context.Context, providerMessageID s
 	return item, ok, nil
 }
 
-func (s *Store) ListPendingEmailFeedback(ctx context.Context, limit int) ([]domain.PendingEmailFeedback, error) {
+func (s *Store) ListPendingEmailFeedback(ctx context.Context, afterProviderMessageID string, limit int) ([]domain.PendingEmailFeedback, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if limit <= 0 {
+		limit = 100
 	}
 	s.notificationMu.RLock()
 	defer s.notificationMu.RUnlock()
@@ -974,16 +994,15 @@ func (s *Store) ListPendingEmailFeedback(ctx context.Context, limit int) ([]doma
 		return nil, err
 	}
 	out := make([]domain.PendingEmailFeedback, 0, len(state.PendingFeedback))
-	for _, item := range state.PendingFeedback {
-		out = append(out, item)
+	for id, item := range state.PendingFeedback {
+		if id > afterProviderMessageID {
+			out = append(out, item)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].CreatedAt.Before(out[j].CreatedAt)
-		}
 		return out[i].ProviderMessageID < out[j].ProviderMessageID
 	})
-	if limit > 0 && len(out) > limit {
+	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil

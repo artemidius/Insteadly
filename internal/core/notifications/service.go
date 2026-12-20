@@ -84,6 +84,10 @@ type Service struct {
 	closed  bool
 	cancel  context.CancelFunc
 	done    chan struct{}
+
+	enableMu     sync.Mutex
+	enableAt     time.Time
+	enableSynced bool
 }
 
 // PreferenceResult is the owner preference projection plus whether email delivery is
@@ -174,7 +178,8 @@ func (s *Service) localeReviewed(locale string) bool {
 }
 
 // EmailAvailable reports whether an email sender is wired (log, the development Resend
-// adapter or a test fake). Production composition still refuses notifications entirely.
+// adapter or a test fake). Production composition still requires the approval/legal
+// gates before a sender is wired.
 func (s *Service) EmailAvailable() bool { return s != nil && s.Sender != nil }
 
 // Start runs the dispatcher/email loop until Close or context cancellation. It is
@@ -189,10 +194,15 @@ func (s *Service) Start(ctx context.Context) {
 		return
 	}
 	s.started = true
-	// Record enablement and reset the source cursor at start, not at the first tick.
-	// This closes the window where a fact committed after Start would be skipped.
-	if err := s.syncEnablement(ctx, s.now()); err != nil && ctx.Err() == nil {
-		s.log().Warn("notification enablement sync failed", "error_class", safeErrorClass(err))
+	// Record enablement and the source cursor at start, not at the first tick. A failed
+	// store sync retains this timestamp and is retried by the first loop pass, so the
+	// window between Start and a later successful sync is never skipped.
+	s.enableMu.Lock()
+	s.enableAt = s.now()
+	s.enableSynced = false
+	s.enableMu.Unlock()
+	if err := s.syncEnablementForRun(ctx, s.enableAt); err != nil && ctx.Err() == nil {
+		s.log().Warn("notification enablement sync failed; retrying with start timestamp", "error_class", safeErrorClass(err))
 	}
 	loopCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
@@ -267,7 +277,7 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	}()
 	// Enablement state and the source cursor are synchronized before any sweep. A
 	// disabled/re-enabled trigger restarts at its enablement time and never backfills.
-	if err := s.syncEnablement(ctx, now); err != nil {
+	if err := s.syncEnablementForRun(ctx, now); err != nil {
 		return err
 	}
 	if s.creditExpiryEnabled() {
@@ -353,6 +363,24 @@ func (s *Service) workerID() string {
 	return "insteadly-notify"
 }
 
+// syncEnablementForRun preserves the Start timestamp until the initial enablement
+// sync succeeds. Subsequent calls use the current tick time to detect disabled/re-enabled
+// triggers. This makes a failed Start sync retry at the original enablement time rather
+// than reopening a gap on the first tick.
+func (s *Service) syncEnablementForRun(ctx context.Context, now time.Time) error {
+	s.enableMu.Lock()
+	defer s.enableMu.Unlock()
+	effective := now
+	if !s.enableSynced && !s.enableAt.IsZero() {
+		effective = s.enableAt
+	}
+	if err := s.syncEnablement(ctx, effective); err != nil {
+		return err
+	}
+	s.enableSynced = true
+	return nil
+}
+
 // syncEnablement records the current policy's trigger enablement. The store atomically
 // resets a trigger's source cursor on first enablement or re-enablement, so the period
 // while the trigger was disabled is never swept/backfilled. Call/credit legacy
@@ -403,7 +431,7 @@ func (s *Service) SweepFacts(ctx context.Context) error {
 		return errors.New("notifications: service is not configured")
 	}
 	now := s.now()
-	if err := s.syncEnablement(ctx, now); err != nil {
+	if err := s.syncEnablementForRun(ctx, now); err != nil {
 		return err
 	}
 	if s.creditExpiryEnabled() {
@@ -1154,9 +1182,11 @@ func Backoff(attempts int) time.Duration {
 	return d
 }
 
-// ApplyEmailFeedback maps an internal provider feedback service call (no live webhook)
-// from a provider message ID to a keyed suppression and cancels future sends for that
-// hash. Unknown IDs are a safe no-op.
+// ApplyEmailFeedback maps a signed provider feedback event from a provider message ID
+// to a keyed suppression and cancels future sends for that hash. A feedback event that
+// arrives before the outbox row stores the provider id/hash is retained as safe pending
+// provider-id feedback and applied once the row is linked; no recipient, subject or body
+// is stored. Invalid feedback kinds are rejected.
 func (s *Service) ApplyEmailFeedback(ctx context.Context, providerMessageID, kind string) error {
 	if kind != "bounce" && kind != "complaint" {
 		return ports.ErrInvalidInput
@@ -1227,16 +1257,28 @@ func (s *Service) applyPendingFeedbackForProvider(ctx context.Context, providerI
 }
 
 func (s *Service) applyPendingEmailFeedback(ctx context.Context, now time.Time, limit int) error {
-	pending, err := s.Store.ListPendingEmailFeedback(ctx, limit)
-	if err != nil {
-		return err
+	if limit <= 0 {
+		limit = 100
 	}
-	for _, item := range pending {
-		if err := s.applyPendingFeedbackForProvider(ctx, item.ProviderMessageID, now); err != nil {
+	after := ""
+	for {
+		pending, err := s.Store.ListPendingEmailFeedback(ctx, after, limit)
+		if err != nil {
 			return err
 		}
+		if len(pending) == 0 {
+			return nil
+		}
+		for _, item := range pending {
+			if err := s.applyPendingFeedbackForProvider(ctx, item.ProviderMessageID, now); err != nil {
+				return err
+			}
+		}
+		after = pending[len(pending)-1].ProviderMessageID
+		if len(pending) < limit {
+			return nil
+		}
 	}
-	return nil
 }
 
 func safeErrorClass(err error) string {

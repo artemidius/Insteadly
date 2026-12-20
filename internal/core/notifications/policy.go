@@ -354,6 +354,7 @@ func ParsePolicy(data []byte) (Policy, error) {
 // status.
 func (p Policy) ValidateConfirmations() error {
 	seen := map[string]bool{}
+	var statusDelay *time.Duration
 	for _, entry := range p.Confirmations {
 		key := entry.Trigger + ":" + entry.Status
 		if seen[key] {
@@ -382,6 +383,15 @@ func (p Policy) ValidateConfirmations() error {
 			}
 			if entry.Kind != domain.NotificationWithdrawalStatus && entry.Kind != allowedKind {
 				return fmt.Errorf("%w: withdrawal_status %s must use kind %s or withdrawal_status", errInvalidPolicy, entry.Status, allowedKind)
+			}
+			// The status source has one ordered cursor. Status-specific delays would let
+			// a later shorter-delay status be blocked by an earlier longer-delay fact, so
+			// every approved status shares one delay (status-specific kind/copy remains).
+			if statusDelay == nil {
+				delay := entry.Delay
+				statusDelay = &delay
+			} else if *statusDelay != entry.Delay {
+				return fmt.Errorf("%w: withdrawal_status confirmations must share one delay", errInvalidPolicy)
 			}
 		default:
 			return fmt.Errorf("%w: unknown confirmation trigger %q", errInvalidPolicy, entry.Trigger)

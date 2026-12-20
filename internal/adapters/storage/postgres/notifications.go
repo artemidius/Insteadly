@@ -637,6 +637,12 @@ func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	now = now.UTC()
+	// Serialize first enablement per marker even when the marker row does not exist yet.
+	// A row lock alone cannot lock an absent row; the advisory xact lock covers both
+	// concurrent process starts and the absent-row case.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, marker); err != nil {
+		return err
+	}
 	var markerID string
 	err = tx.QueryRow(ctx, `SELECT watermark_id FROM notification_source_state WHERE source=$1 FOR UPDATE`, marker).Scan(&markerID)
 	markerExists := true
@@ -645,8 +651,26 @@ func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string,
 	} else if err != nil {
 		return err
 	}
+	var sourceExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notification_source_state WHERE source=$1)`, source).Scan(&sourceExists); err != nil {
+		return err
+	}
+	upsertMarker := func(id string) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+			VALUES ($1,$2,$3,$4)
+			ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id=EXCLUDED.watermark_id, updated_at=EXCLUDED.updated_at`,
+			marker, now, id, now)
+		return err
+	}
 	if enabled {
-		if !markerExists || markerID != "enabled" {
+		switch {
+		case !markerExists && sourceExists:
+			// Adoption: preserve the existing source cursor across upgrade.
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		case !markerExists:
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
 				VALUES ($1,$2,'',$3)
@@ -654,21 +678,38 @@ func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string,
 				source, now, now); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
-				VALUES ($1,$2,'enabled',$3)
-				ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id='enabled', updated_at=EXCLUDED.updated_at`,
-				marker, now, now); err != nil {
+			if err := upsertMarker("enabled"); err != nil {
 				return err
 			}
-		} else if _, err := tx.Exec(ctx, `
-			INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
-			VALUES ($1,$2,'',$3)
-			ON CONFLICT (source) DO NOTHING`, source, now, now); err != nil {
+		case markerID != "enabled":
+			// Re-enablement after a disabled period starts a fresh window.
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'',$3)
+				ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id='', updated_at=EXCLUDED.updated_at`,
+				source, now, now); err != nil {
+				return err
+			}
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		case !sourceExists:
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'',$3)
+				ON CONFLICT (source) DO NOTHING`, source, now, now); err != nil {
+				return err
+			}
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		}
+	} else if !markerExists {
+		if err := upsertMarker("disabled"); err != nil {
 			return err
 		}
-	} else if markerExists && markerID == "enabled" {
-		if _, err := tx.Exec(ctx, `UPDATE notification_source_state SET watermark_id='disabled', updated_at=$2 WHERE source=$1`, marker, now); err != nil {
+	} else if markerID == "enabled" {
+		if err := upsertMarker("disabled"); err != nil {
 			return err
 		}
 	}
@@ -708,13 +749,14 @@ func (s *Store) GetPendingEmailFeedback(ctx context.Context, providerMessageID s
 	return item, true, nil
 }
 
-func (s *Store) ListPendingEmailFeedback(ctx context.Context, limit int) ([]domain.PendingEmailFeedback, error) {
+func (s *Store) ListPendingEmailFeedback(ctx context.Context, afterProviderMessageID string, limit int) ([]domain.PendingEmailFeedback, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT provider_message_id, kind, created_at FROM email_feedback_pending
-		ORDER BY created_at, provider_message_id LIMIT $1`, limit)
+		WHERE provider_message_id > $1
+		ORDER BY provider_message_id LIMIT $2`, afterProviderMessageID, limit)
 	if err != nil {
 		return nil, err
 	}

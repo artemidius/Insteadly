@@ -237,3 +237,15 @@ func TestConfirmationCatalogAllowsStatusSpecificKindAndDelay(t *testing.T) {
 		t.Fatal("receipt trigger unexpectedly enabled")
 	}
 }
+
+func TestConfirmationCatalogRejectsMixedStatusDelays(t *testing.T) {
+	body := strings.Replace(testVersionedPolicyJSON,
+		`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"}`,
+		`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status", "delay": "PT24H"}`, 1)
+	body = strings.Replace(body,
+		`{"trigger": "withdrawal_status", "status": "rejected", "kind": "withdrawal_status"}`,
+		`{"trigger": "withdrawal_status", "status": "rejected", "kind": "withdrawal_status", "delay": "PT0S"}`, 1)
+	if _, err := ParsePolicy([]byte(body)); err == nil {
+		t.Fatal("mixed withdrawal_status delays were accepted")
+	}
+}

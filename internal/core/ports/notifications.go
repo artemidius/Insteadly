@@ -46,7 +46,7 @@ type NotificationStore interface {
 	SuppressPendingEmailsForUser(ctx context.Context, userID domain.UserID, reason string, now time.Time) (int, error)
 	RecordPendingEmailFeedback(ctx context.Context, providerMessageID, kind string, now time.Time) error
 	GetPendingEmailFeedback(ctx context.Context, providerMessageID string) (domain.PendingEmailFeedback, bool, error)
-	ListPendingEmailFeedback(ctx context.Context, limit int) ([]domain.PendingEmailFeedback, error)
+	ListPendingEmailFeedback(ctx context.Context, afterProviderMessageID string, limit int) ([]domain.PendingEmailFeedback, error)
 	DeletePendingEmailFeedback(ctx context.Context, providerMessageID string) error
 
 	GetSourceWatermark(ctx context.Context, source string) (SourceWatermark, bool, error)
