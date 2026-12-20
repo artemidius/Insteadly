@@ -148,7 +148,7 @@
     },
     {
       "type": "paragraph",
-      "text": "Validity runs in calendar months from a successful purchase, measured in the local calendar of the applicable market, with month-end dates adjusted to the last day of the target month. The expiry is stored as a UTC instant and is exclusive. No expiry date exists until a purchase exists. Prices and validity are shown in the app and on the pricing page; the price shown at checkout applies to that purchase. Prices are in euro and include applicable VAT unless stated otherwise."
+      "text": "Validity runs in calendar months from a successful purchase, measured in the local calendar of the applicable market, with month-end dates adjusted to the last day of the target month. The expiry is stored as a UTC instant and is exclusive. No expiry date exists until a purchase exists. Prices and validity are shown in the app and on the pricing page; the price shown at checkout applies to that purchase. Prices are in euro and exclude VAT. Any applicable VAT is added at checkout where applicable."
     },
     {
       "type": "paragraph",

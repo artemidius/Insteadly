@@ -44,8 +44,8 @@ func temporaryLegalFixture(t *testing.T) fstest.MapFS {
 		page["updated"] = syntheticTemporaryDate
 		writeMapJSON(t, fsys, "content/en/legal/"+id+".json", page)
 	}
-	replaceLegalText(t, fsys, "terms", "Prices are in euro and include applicable VAT unless stated otherwise.", syntheticTermsVAT)
-	replaceLegalText(t, fsys, "refund-and-withdrawal", "Taxes: refunds include the VAT/tax included in the price for the refunded part, as required by law.", syntheticRefundTax)
+	replaceLegalText(t, fsys, "terms", "Prices are in euro and exclude VAT. Any applicable VAT is added at checkout where applicable.", syntheticTermsVAT)
+	replaceLegalText(t, fsys, "refund-and-withdrawal", "Taxes: refunds include the VAT/tax charged on the refunded part at checkout, as required by law.", syntheticRefundTax)
 	return fsys
 }
 
@@ -329,11 +329,19 @@ func TestShippedLegalContentPreservesEveryInventoryCaveat(t *testing.T) {
 			continue
 		}
 		joined := strings.Join(legalPageTexts(page), "\n")
+		approvedReplacements := map[string]string{
+			"terms-prices-vat":     "Prices are in euro and exclude VAT. Any applicable VAT is added at checkout where applicable.",
+			"refund-tax-inclusive": "Taxes: refunds include the VAT/tax charged on the refunded part at checkout, as required by law.",
+		}
 		notes, _ := launch.InventoryNotes(id)
 		for _, note := range notes {
-			if !strings.Contains(joined, note.Caveat) {
-				t.Errorf("%s: inventory caveat %q was silently deleted", id, note.Key)
+			if strings.Contains(joined, note.Caveat) {
+				continue
 			}
+			if note.Requirement == launch.ReplaceRequired && strings.Contains(joined, approvedReplacements[note.Key]) {
+				continue
+			}
+			t.Errorf("%s: inventory caveat %q was silently deleted", id, note.Key)
 		}
 	}
 }

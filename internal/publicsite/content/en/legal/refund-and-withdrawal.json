@@ -96,7 +96,7 @@
         "Expired credits: after the withdrawal period, unused credits that expire under their validity period are not refundable except where the law requires otherwise.",
         "Failed attempts: a no-answer, busy, pre-connect or system-failed attempt within the retry rules does not consume a credit; it does not by itself create a cash refund because the credit remains in your balance.",
         "Service errors: if a technical error prevents a call or a credit from being used correctly, contact us. We will investigate and restore the credit or refund the affected amount where appropriate.",
-        "Taxes: refunds include the VAT/tax included in the price for the refunded part, as required by law."
+        "Taxes: refunds include the VAT/tax charged on the refunded part at checkout, as required by law."
       ]
     },
     {
