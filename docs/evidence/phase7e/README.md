@@ -1,6 +1,6 @@
 # Stage 7E PR1 — production notifications evidence
 
-**Scope:** Stage 7E PR1 code only (PR [#56](https://github.com/artemidius/Insteadly/pull/56), branch `phase7/notifications-production`). This evidence covers the review-fix commits `b9a332e`, `d77e721` and `f1ad62b` on top of `03c81fa`; production notifications remain **fail-closed** and no live email, provider call, production host or production database operation was performed.
+**Scope:** Stage 7E PR1 code only (PR [#56](https://github.com/artemidius/Insteadly/pull/56), branch `phase7/notifications-production`). This evidence covers the review-fix commits `b9a332e`, `d77e721`, `f1ad62b` and `01bc285` on top of `03c81fa`; production notifications remain **fail-closed** and no live email, provider call, production host or production database operation was performed.
 
 ## What is implemented (code, not approval)
 
@@ -22,14 +22,14 @@
 | `go test -race -count=1 ./...` | pass |
 | `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; all packages) |
 | `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass |
-| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (26 files, 157 tests; Vite build pass) |
-| `cd web && npx playwright test e2e/notifications.spec.ts` | pass (1 test, loopback fixtures only) |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (26 files, 158 tests; Vite build pass) |
+| `cd web && npx playwright test` | pass (full suite, 130 tests, loopback fixtures only) |
 | `CGO_ENABLED=0 go build -trimpath ./cmd/insteadly` and webembed build | pass |
 | `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
 
 `make` itself is currently unavailable on this host because the Xcode 16.2 command-line shim breaks the `make` binary; the equivalent commands above were run directly.
 
-New regression tests cover: enablement remove/re-add, first-enable before the first tick, existing-store cursor adoption (local and Postgres), failed Start sync retrying with the start timestamp, serialized concurrent first starts, rejection of mixed withdrawal-status delays, pending provider-id pagination beyond 100 rows, mixed `credit_expiring`/`credit_expired` classification/defaults and per-kind unsubscribe, generic optional/required new categories and unsubscribe reversal through API/UI, approved status-specific catalog kind/delay/copy, catalog validation failures, early signed feedback, queued-row suppression, signed feedback replay, and the required-category UI using effective state.
+New regression tests cover: enablement remove/re-add, first-enable before the first tick, existing-store cursor adoption (local and Postgres), failed Start sync retrying with the start timestamp, serialized concurrent first starts, rejection of mixed withdrawal-status delays, pending provider-id pagination beyond 100 rows, mixed `credit_expiring`/`credit_expired` classification/defaults and per-kind unsubscribe, generic optional/required new categories and unsubscribe reversal through API/UI, approved status-specific catalog kind/delay/copy, catalog validation failures, early signed feedback, queued-row suppression, signed feedback replay, the required-category UI using effective state, and preference legend labels no longer colliding with notification card copy (the pilot e2e duplicate-text regression).
 
 ## Production host facts and blocked rows
 
