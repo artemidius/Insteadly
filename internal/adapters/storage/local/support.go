@@ -20,17 +20,22 @@ import (
 type supportState struct {
 	Operators map[domain.UserID]domain.SupportOperator `json:"operators"`
 	Grants    map[string]domain.SupportGrant           `json:"grants"`
+	Requests  map[string]domain.SupportRequest         `json:"requests"`
 }
 
 func emptySupportState() *supportState {
 	return &supportState{
 		Operators: map[domain.UserID]domain.SupportOperator{},
 		Grants:    map[string]domain.SupportGrant{},
+		Requests:  map[string]domain.SupportRequest{},
 	}
 }
 
 func (s *Store) supportStatePath() string { return filepath.Join(s.dir, "support", "state.json") }
 func (s *Store) supportAuditPath() string { return filepath.Join(s.dir, "support", "audit.jsonl") }
+func (s *Store) supportRequestEventsPath() string {
+	return filepath.Join(s.dir, "support", "request-events.jsonl")
+}
 
 func (s *Store) loadSupportState() (*supportState, error) {
 	data, err := os.ReadFile(s.supportStatePath())
@@ -51,6 +56,9 @@ func (s *Store) loadSupportState() (*supportState, error) {
 	}
 	if state.Grants == nil {
 		state.Grants = map[string]domain.SupportGrant{}
+	}
+	if state.Requests == nil {
+		state.Requests = map[string]domain.SupportRequest{}
 	}
 	return state, nil
 }
@@ -302,9 +310,475 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 			return "", ports.ErrNotFound
 		}
 		return lot.UserID, nil
+	case domain.SupportSubjectSupportRequest:
+		s.supportMu.RLock()
+		defer s.supportMu.RUnlock()
+		state, err := s.loadSupportState()
+		if err != nil {
+			return "", err
+		}
+		if req, ok := state.Requests[subjectID]; ok {
+			return req.UserID, nil
+		}
+		// The request row may have been deleted after approval; the retained append-only
+		// event history keeps the durable request_id -> user_id owner mapping for audit.
+		events, err := s.readSupportRequestEventsLocked()
+		if err != nil {
+			return "", err
+		}
+		for _, event := range events {
+			if event.RequestID == subjectID {
+				return event.UserID, nil
+			}
+		}
+		return "", ports.ErrNotFound
 	default:
 		return "", ports.ErrNotFound
 	}
+}
+
+func (s *Store) appendSupportRequestEventLocked(event domain.SupportRequestEvent) error {
+	if event.ID == "" {
+		return fmt.Errorf("local support: request event id is required")
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("local support: encode request event: %w", err)
+	}
+	f, err := os.OpenFile(s.supportRequestEventsPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("local support: open request event: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		return fmt.Errorf("local support: append request event: %w", err)
+	}
+	return f.Sync()
+}
+
+func supportFileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func rollbackSupportAppend(path string, size int64) {
+	if size <= 0 {
+		_ = os.Remove(path)
+		return
+	}
+	_ = os.Truncate(path, size)
+}
+
+// CreateSupportRequestWithAudit writes the new request/event (or returns the existing
+// idempotent request) and the operator audit row before committing the state. A failed
+// audit append leaves no request or event committed; duplicate retries still audit.
+func (s *Store) CreateSupportRequestWithAudit(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) (domain.SupportRequest, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if request.ID == "" || request.UserID == "" || request.IdempotencyKey == "" || event.ID == "" || audit.ID == "" {
+		return domain.SupportRequest{}, false, fmt.Errorf("local support: request id, user, idempotency key, event id and audit id are required")
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	saved := request
+	duplicate := false
+	for _, existing := range state.Requests {
+		if existing.UserID == request.UserID && existing.IdempotencyKey == request.IdempotencyKey {
+			saved = existing
+			duplicate = true
+			break
+		}
+	}
+	if !duplicate {
+		if _, exists := state.Requests[request.ID]; exists {
+			return domain.SupportRequest{}, false, ports.ErrConflict
+		}
+		for _, existing := range state.Requests {
+			if existing.ReceiptReference == request.ReceiptReference {
+				return domain.SupportRequest{}, false, ports.ErrConflict
+			}
+		}
+		state.Requests[request.ID] = request
+	}
+	audit.SubjectID = saved.ID
+	auditSize := supportFileSize(s.supportAuditPath())
+	eventSize := supportFileSize(s.supportRequestEventsPath())
+	if !duplicate {
+		if err := s.appendSupportRequestEventLocked(event); err != nil {
+			return domain.SupportRequest{}, false, err
+		}
+	}
+	if err := s.appendOperatorAuditLocked(audit); err != nil {
+		if !duplicate {
+			rollbackSupportAppend(s.supportRequestEventsPath(), eventSize)
+		}
+		return domain.SupportRequest{}, false, err
+	}
+	if !duplicate {
+		if err := s.saveSupportState(state); err != nil {
+			rollbackSupportAppend(s.supportAuditPath(), auditSize)
+			rollbackSupportAppend(s.supportRequestEventsPath(), eventSize)
+			return domain.SupportRequest{}, false, err
+		}
+	}
+	return saved, duplicate, nil
+}
+
+func (s *Store) CreateSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if request.ID == "" || request.UserID == "" || request.IdempotencyKey == "" || event.ID == "" {
+		return domain.SupportRequest{}, false, fmt.Errorf("local support: request id, user, idempotency key and event id are required")
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	for _, existing := range state.Requests {
+		if existing.UserID == request.UserID && existing.IdempotencyKey == request.IdempotencyKey {
+			return existing, true, nil
+		}
+	}
+	if _, exists := state.Requests[request.ID]; exists {
+		return domain.SupportRequest{}, false, ports.ErrConflict
+	}
+	for _, existing := range state.Requests {
+		if existing.ReceiptReference == request.ReceiptReference {
+			return domain.SupportRequest{}, false, ports.ErrConflict
+		}
+	}
+	state.Requests[request.ID] = request
+	if err := s.saveSupportState(state); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if err := s.appendSupportRequestEventLocked(event); err != nil {
+		delete(state.Requests, request.ID)
+		_ = s.saveSupportState(state)
+		return domain.SupportRequest{}, false, err
+	}
+	return request, false, nil
+}
+
+func (s *Store) ListSupportRequestsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100000 {
+		limit = 100
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.SupportRequest, 0)
+	for _, request := range state.Requests {
+		if request.UserID == userID {
+			out = append(out, request)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func supportRequestMetadata(request domain.SupportRequest) domain.SupportRequestMetadata {
+	return domain.SupportRequestMetadata{
+		ID: request.ID, UserID: request.UserID, ReceiptReference: request.ReceiptReference,
+		Category: request.Category, Status: request.Status, Source: request.Source,
+		HasMessage: request.Message != "", CreatedAt: request.CreatedAt,
+		UpdatedAt: request.UpdatedAt, ClosedAt: request.ClosedAt,
+		LastReasonCode: request.LastReasonCode,
+	}
+}
+
+func (s *Store) ListSupportRequestMetadata(ctx context.Context, limit int, cursor string) ([]domain.SupportRequestMetadata, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return nil, "", err
+	}
+	requests := make([]domain.SupportRequest, 0, len(state.Requests))
+	for _, request := range state.Requests {
+		requests = append(requests, request)
+	}
+	sort.Slice(requests, func(i, j int) bool {
+		if !requests[i].CreatedAt.Equal(requests[j].CreatedAt) {
+			return requests[i].CreatedAt.After(requests[j].CreatedAt)
+		}
+		return requests[i].ID > requests[j].ID
+	})
+	start := 0
+	if cursor != "" {
+		cursorTime, cursorID, ok := parseAuditCursor(cursor)
+		if !ok {
+			return nil, "", ports.ErrInvalidInput
+		}
+		for i, request := range requests {
+			if request.CreatedAt.Before(cursorTime) || (request.CreatedAt.Equal(cursorTime) && request.ID < cursorID) {
+				start = i
+				break
+			}
+			start = i + 1
+		}
+	}
+	if start >= len(requests) {
+		return []domain.SupportRequestMetadata{}, "", nil
+	}
+	end := start + limit
+	next := ""
+	if end < len(requests) {
+		last := requests[end-1]
+		next = fmt.Sprintf("%d:%s", last.CreatedAt.UnixNano(), last.ID)
+	} else {
+		end = len(requests)
+	}
+	out := make([]domain.SupportRequestMetadata, 0, end-start)
+	for _, request := range requests[start:end] {
+		out = append(out, supportRequestMetadata(request))
+	}
+	return out, next, nil
+}
+
+func (s *Store) GetSupportRequestMetadata(ctx context.Context, id string) (domain.SupportRequestMetadata, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SupportRequestMetadata{}, err
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return domain.SupportRequestMetadata{}, err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return domain.SupportRequestMetadata{}, ports.ErrNotFound
+	}
+	return supportRequestMetadata(request), nil
+}
+
+func (s *Store) GetSupportRequestMessage(ctx context.Context, id string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return "", err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return "", ports.ErrNotFound
+	}
+	return request.Message, nil
+}
+
+func (s *Store) TransitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if id == "" || toStatus == "" || reasonCode == "" || event.ID == "" {
+		return fmt.Errorf("local support: request transition input is required")
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return ports.ErrNotFound
+	}
+	allowed := false
+	for _, from := range fromStatuses {
+		if request.Status == from {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return ports.ErrConflict
+	}
+	previous := request
+	request.Status = toStatus
+	request.UpdatedAt = at
+	request.ClosedAt = closedAt
+	request.LastActor = actor
+	request.LastReasonCode = reasonCode
+	state.Requests[id] = request
+	if err := s.saveSupportState(state); err != nil {
+		return err
+	}
+	if err := s.appendSupportRequestEventLocked(event); err != nil {
+		state.Requests[id] = previous
+		_ = s.saveSupportState(state)
+		return err
+	}
+	return nil
+}
+
+// TransitionSupportRequestWithAudit applies the status change, event and operator audit
+// before committing state. A failed audit append leaves the prior status in place so an
+// idempotent retry can succeed.
+func (s *Store) TransitionSupportRequestWithAudit(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if id == "" || toStatus == "" || reasonCode == "" || event.ID == "" || audit.ID == "" {
+		return fmt.Errorf("local support: request transition input is required")
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return ports.ErrNotFound
+	}
+	allowed := false
+	for _, from := range fromStatuses {
+		if request.Status == from {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return ports.ErrConflict
+	}
+	audit.SubjectID = id
+	previous := request
+	request.Status = toStatus
+	request.UpdatedAt = at
+	request.ClosedAt = closedAt
+	request.LastActor = actor
+	request.LastReasonCode = reasonCode
+	state.Requests[id] = request
+	auditSize := supportFileSize(s.supportAuditPath())
+	eventSize := supportFileSize(s.supportRequestEventsPath())
+	if err := s.appendSupportRequestEventLocked(event); err != nil {
+		return err
+	}
+	if err := s.appendOperatorAuditLocked(audit); err != nil {
+		rollbackSupportAppend(s.supportRequestEventsPath(), eventSize)
+		return err
+	}
+	if err := s.saveSupportState(state); err != nil {
+		rollbackSupportAppend(s.supportAuditPath(), auditSize)
+		rollbackSupportAppend(s.supportRequestEventsPath(), eventSize)
+		state.Requests[id] = previous
+		return err
+	}
+	return nil
+}
+
+func (s *Store) readSupportRequestEventsLocked() ([]domain.SupportRequestEvent, error) {
+	f, err := os.Open(s.supportRequestEventsPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []domain.SupportRequestEvent{}, nil
+		}
+		return nil, fmt.Errorf("local support: open request events: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	events := make([]domain.SupportRequestEvent, 0)
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var event domain.SupportRequestEvent
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			return nil, fmt.Errorf("local support: decode request event: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+func (s *Store) ListSupportRequestEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	events, err := s.readSupportRequestEventsLocked()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.SupportRequestEvent, 0)
+	for _, event := range events {
+		if event.UserID == userID {
+			out = append(out, event)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// appendOperatorAuditLocked appends the audit line while the caller holds supportMu.
+func (s *Store) appendOperatorAuditLocked(event domain.OperatorAuditEvent) error {
+	if event.ID == "" {
+		return fmt.Errorf("local support: audit id is required")
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("local support: encode audit: %w", err)
+	}
+	f, err := os.OpenFile(s.supportAuditPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("local support: open audit: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		return fmt.Errorf("local support: append audit: %w", err)
+	}
+	return f.Sync()
 }
 
 // AppendOperatorAudit appends exactly one JSON line to an append-only file. The local
@@ -346,24 +820,9 @@ func (s *Store) AppendOperatorAudit(ctx context.Context, event domain.OperatorAu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if event.ID == "" {
-		return fmt.Errorf("local support: audit id is required")
-	}
-	data, err := json.Marshal(event)
-	if err != nil {
-		return fmt.Errorf("local support: encode audit: %w", err)
-	}
 	s.supportMu.Lock()
 	defer s.supportMu.Unlock()
-	f, err := os.OpenFile(s.supportAuditPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("local support: open audit: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		return fmt.Errorf("local support: append audit: %w", err)
-	}
-	return f.Sync()
+	return s.appendOperatorAuditLocked(event)
 }
 
 func (s *Store) ListOperatorAudit(ctx context.Context, limit int, cursor string) ([]domain.OperatorAuditEvent, string, error) {

@@ -780,8 +780,23 @@ route and committed-state confirmation triggers (`migrations/0017`).
 TTL ceiling), least-privilege projections and the audit-before-return rule over
 `SupportStore`. `migrations/0010` adds the allowlist, grants and append-only audit; the
 Postgres audit table rejects UPDATE/DELETE with a trigger and the local adapter uses an
-append-only JSONL file. The operator CLIs construct the core services directly with the
-same storage adapters; no support write surface is mounted in `internal/httpapi`.
+append-only JSONL file. Stage 7E PR2 adds owner-scoped support intake with a durable
+receipt and optional bounded message, operator email/post intake, the staff queue and
+fixed-code status actions (`migrations/0018`, local/Postgres stores). Staff queue
+metadata is an active-operator read with no message; message content requires the
+existing JIT grant with subject `support_request` and scope `message`, is audited before
+return and is never in audit metadata or logs. Operator mailbox intake/status writes commit
+their operator audit row in the same store transaction; a failed audit rolls back the
+write. Support-request event history is appended immutably, classified as `support_audit`
+(counted by the account-deletion proof), and has no request-row foreign key so it survives
+a later approved request deletion; operator-audit owner resolution falls back to this
+retained `request_id` -> `user_id` mapping. Atomic operator writes also emit the
+content-free support-access metric after success (including duplicate intake retries).
+Customer notice copy is an explicitly versioned artifact loaded via `INSTEADLY_SUPPORT_NOTICE_FILE`; there is no built-in notice and
+unapproved/provisional artifacts are refused in production. The operator CLI
+`cmd/insteadly-support` records mailbox intake and status actions; no staff credential,
+mailbox send, free-text search, bulk export or attachment path is added. Support stays
+refused in production.
 
 Composition (`app.New`) only builds the notification service when
 `notifications.enabled` plus a valid policy are present (the only committed one is the
@@ -791,6 +806,8 @@ sender are refused in production. `App.Start` starts the notification loop
 (idempotent sweeps + email worker) and `App.Close` stops it. The legacy
 `internal/core/notify` worker, SMS/patient-phone fallback and Order semantics are
 untouched. After 5A the applied set was `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent.
+The compiled release now includes `0015`–`0018`; production's verified baseline remains
+1–16/44 tables until the owner-authorized 7E migration window.
 
 Stage 5B adds `internal/core/dataprivacy` and migration `0011_retention_deletion.sql`
 (applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 absent). `app.New` builds the privacy

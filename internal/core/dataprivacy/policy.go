@@ -33,6 +33,7 @@ type RetentionPolicy struct {
 	LegalAcceptances           time.Duration
 	LegalAcceptancesOnDeletion string // retain | delete
 	DataRightsRecords          time.Duration
+	SupportRequestsRetain      bool
 	SupportAuditRetain         bool
 	FinancialPurge             bool
 }
@@ -41,6 +42,7 @@ type RetentionPolicy struct {
 // must be present in the reviewed file; the code has no defaults.
 type ExportPolicy struct {
 	IncludeSupportAuditSummaries bool
+	IncludeSupportRequests       bool
 	IncludeThirdPartySpeech      bool
 }
 
@@ -59,6 +61,7 @@ type rawRetention struct {
 	EmailSuppressions  *rawPeriod    `json:"email_suppressions"`
 	LegalAcceptances   *rawLegal     `json:"legal_acceptances"`
 	DataRightsRecords  *rawPeriod    `json:"data_rights_records"`
+	SupportRequests    *rawRetain    `json:"support_request"`
 	SupportAudit       *rawRetain    `json:"support_audit"`
 	FinancialRecords   *rawFinancial `json:"financial_records"`
 }
@@ -86,6 +89,7 @@ type rawFinancial struct {
 
 type rawExportPolicy struct {
 	IncludeSupportAuditSummaries *bool `json:"include_support_audit_summaries"`
+	IncludeSupportRequests       *bool `json:"include_support_requests"`
 	IncludeThirdPartySpeech      *bool `json:"include_third_party_speech"`
 }
 
@@ -130,8 +134,9 @@ func ParsePolicy(data []byte) (Policy, error) {
 	policy := Policy{
 		Version: strings.TrimSpace(*raw.Version),
 		Retention: RetentionPolicy{
-			SupportAuditRetain: true,
-			FinancialPurge:     false,
+			SupportRequestsRetain: true,
+			SupportAuditRetain:    true,
+			FinancialPurge:        false,
 		},
 	}
 	periods := []struct {
@@ -168,6 +173,12 @@ func ParsePolicy(data []byte) (Policy, error) {
 	default:
 		return Policy{}, fmt.Errorf("%w: legal_acceptances.on_account_deletion must be retain or delete", errInvalidPolicy)
 	}
+	if raw.Retention.SupportRequests == nil || raw.Retention.SupportRequests.Retain == nil {
+		return Policy{}, fmt.Errorf("%w: support_request.retain is required", errInvalidPolicy)
+	}
+	if !*raw.Retention.SupportRequests.Retain {
+		return Policy{}, fmt.Errorf("%w: support_request is retained in this stage; retain must be true", errInvalidPolicy)
+	}
 	if raw.Retention.SupportAudit == nil || raw.Retention.SupportAudit.Retain == nil {
 		return Policy{}, fmt.Errorf("%w: support_audit.retain is required", errInvalidPolicy)
 	}
@@ -180,11 +191,13 @@ func ParsePolicy(data []byte) (Policy, error) {
 	if *raw.Retention.FinancialRecords.Purge {
 		return Policy{}, fmt.Errorf("%w: financial_records purge is disabled in this stage", errInvalidPolicy)
 	}
-	if raw.Export.IncludeSupportAuditSummaries == nil || raw.Export.IncludeThirdPartySpeech == nil {
+	if raw.Export.IncludeSupportAuditSummaries == nil || raw.Export.IncludeSupportRequests == nil ||
+		raw.Export.IncludeThirdPartySpeech == nil {
 		return Policy{}, fmt.Errorf("%w: export scope choices must be explicit", errInvalidPolicy)
 	}
 	policy.Export = ExportPolicy{
 		IncludeSupportAuditSummaries: *raw.Export.IncludeSupportAuditSummaries,
+		IncludeSupportRequests:       *raw.Export.IncludeSupportRequests,
 		IncludeThirdPartySpeech:      *raw.Export.IncludeThirdPartySpeech,
 	}
 	return policy, nil

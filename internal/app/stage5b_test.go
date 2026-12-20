@@ -28,10 +28,11 @@ func writeSyntheticRetentionPolicy(t *testing.T) string {
 	    "email_suppressions": {"period": "P30D"},
 	    "legal_acceptances": {"period": "P365D", "on_account_deletion": "delete"},
 	    "data_rights_records": {"period": "P365D"},
+	    "support_request": {"retain": true},
 	    "support_audit": {"retain": true},
 	    "financial_records": {"purge": false}
 	  },
-	  "export": {"include_support_audit_summaries": false, "include_third_party_speech": false}
+	  "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
 	}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

@@ -14,14 +14,15 @@ import (
 
 // Route classes. Unknown names are refused at startup.
 const (
-	ClassAuth       = "auth"
-	ClassAccount    = "account"
-	ClassIntake     = "intake"
-	ClassCheckout   = "checkout"
-	ClassExport     = "export"
-	ClassSupport    = "support"
-	ClassTranscript = "transcript"
-	ClassGeneral    = "general"
+	ClassAuth          = "auth"
+	ClassAccount       = "account"
+	ClassIntake        = "intake"
+	ClassCheckout      = "checkout"
+	ClassExport        = "export"
+	ClassSupport       = "support"
+	ClassSupportIntake = "support_intake"
+	ClassTranscript    = "transcript"
+	ClassGeneral       = "general"
 )
 
 // Limit is a fixed-window request budget.
@@ -34,14 +35,15 @@ type Limit struct {
 // retention policy.
 func Defaults() map[string]Limit {
 	return map[string]Limit{
-		ClassAuth:       {Requests: 30, Window: time.Minute},
-		ClassAccount:    {Requests: 60, Window: time.Minute},
-		ClassIntake:     {Requests: 60, Window: time.Minute},
-		ClassCheckout:   {Requests: 10, Window: time.Minute},
-		ClassExport:     {Requests: 5, Window: time.Hour},
-		ClassSupport:    {Requests: 60, Window: time.Minute},
-		ClassTranscript: {Requests: 60, Window: time.Minute},
-		ClassGeneral:    {Requests: 120, Window: time.Minute},
+		ClassAuth:          {Requests: 30, Window: time.Minute},
+		ClassAccount:       {Requests: 60, Window: time.Minute},
+		ClassIntake:        {Requests: 60, Window: time.Minute},
+		ClassCheckout:      {Requests: 10, Window: time.Minute},
+		ClassExport:        {Requests: 5, Window: time.Hour},
+		ClassSupport:       {Requests: 60, Window: time.Minute},
+		ClassSupportIntake: {Requests: 30, Window: time.Minute},
+		ClassTranscript:    {Requests: 60, Window: time.Minute},
+		ClassGeneral:       {Requests: 120, Window: time.Minute},
 	}
 }
 
@@ -83,7 +85,7 @@ func ParseOverrides(raw string) (map[string]Limit, error) {
 func ValidClass(name string) bool {
 	switch name {
 	case ClassAuth, ClassAccount, ClassIntake, ClassCheckout, ClassExport,
-		ClassSupport, ClassTranscript, ClassGeneral:
+		ClassSupport, ClassSupportIntake, ClassTranscript, ClassGeneral:
 		return true
 	}
 	return false

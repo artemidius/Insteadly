@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +20,8 @@ import (
 type fakeSupportStore struct {
 	operators map[domain.UserID]domain.SupportOperator
 	grants    map[string]domain.SupportGrant
+	requests  map[string]domain.SupportRequest
+	events    []domain.SupportRequestEvent
 	audit     []domain.OperatorAuditEvent
 	owners    map[string]domain.UserID
 	failAudit bool
@@ -26,6 +31,7 @@ func newFakeSupportStore() *fakeSupportStore {
 	return &fakeSupportStore{
 		operators: map[domain.UserID]domain.SupportOperator{},
 		grants:    map[string]domain.SupportGrant{},
+		requests:  map[string]domain.SupportRequest{},
 		owners:    map[string]domain.UserID{},
 	}
 }
@@ -108,6 +114,179 @@ func (f *fakeSupportStore) ResolveSupportSubjectOwner(_ context.Context, subject
 	}
 	return owner, nil
 }
+func (f *fakeSupportStore) CreateSupportRequestWithAudit(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) (domain.SupportRequest, bool, error) {
+	if f.failAudit {
+		return domain.SupportRequest{}, false, errors.New("audit storage unavailable")
+	}
+	saved, duplicate, err := f.CreateSupportRequest(ctx, request, event)
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	audit.SubjectID = saved.ID
+	f.audit = append(f.audit, audit)
+	return saved, duplicate, nil
+}
+
+func (f *fakeSupportStore) ListSupportRequestEventsForUser(_ context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error) {
+	out := make([]domain.SupportRequestEvent, 0)
+	for _, event := range f.events {
+		if event.UserID == userID {
+			out = append(out, event)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeSupportStore) TransitionSupportRequestWithAudit(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) error {
+	if f.failAudit {
+		return errors.New("audit storage unavailable")
+	}
+	if err := f.TransitionSupportRequest(ctx, id, fromStatuses, toStatus, reasonCode, actor, at, closedAt, event); err != nil {
+		return err
+	}
+	audit.SubjectID = id
+	f.audit = append(f.audit, audit)
+	return nil
+}
+
+func (f *fakeSupportStore) CreateSupportRequest(_ context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error) {
+	for _, existing := range f.requests {
+		if existing.UserID == request.UserID && existing.IdempotencyKey == request.IdempotencyKey {
+			return existing, true, nil
+		}
+	}
+	f.requests[request.ID] = request
+	f.events = append(f.events, event)
+	return request, false, nil
+}
+
+func (f *fakeSupportStore) ListSupportRequestsForUser(_ context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error) {
+	out := make([]domain.SupportRequest, 0)
+	for _, request := range f.requests {
+		if request.UserID == userID {
+			out = append(out, request)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func fakeRequestMetadata(request domain.SupportRequest) domain.SupportRequestMetadata {
+	return domain.SupportRequestMetadata{
+		ID: request.ID, UserID: request.UserID, ReceiptReference: request.ReceiptReference,
+		Category: request.Category, Status: request.Status, Source: request.Source,
+		HasMessage: request.Message != "", CreatedAt: request.CreatedAt,
+		UpdatedAt: request.UpdatedAt, ClosedAt: request.ClosedAt,
+		LastReasonCode: request.LastReasonCode,
+	}
+}
+
+func (f *fakeSupportStore) ListSupportRequestMetadata(_ context.Context, limit int, cursor string) ([]domain.SupportRequestMetadata, string, error) {
+	requests := make([]domain.SupportRequest, 0, len(f.requests))
+	for _, request := range f.requests {
+		requests = append(requests, request)
+	}
+	sort.Slice(requests, func(i, j int) bool {
+		if !requests[i].CreatedAt.Equal(requests[j].CreatedAt) {
+			return requests[i].CreatedAt.After(requests[j].CreatedAt)
+		}
+		return requests[i].ID > requests[j].ID
+	})
+	start := 0
+	if cursor != "" {
+		i := strings.Index(cursor, ":")
+		if i <= 0 {
+			return nil, "", ports.ErrInvalidInput
+		}
+		nanos, err := strconv.ParseInt(cursor[:i], 10, 64)
+		if err != nil {
+			return nil, "", ports.ErrInvalidInput
+		}
+		cursorTime, cursorID := time.Unix(0, nanos).UTC(), cursor[i+1:]
+		for idx, request := range requests {
+			if request.CreatedAt.Before(cursorTime) || (request.CreatedAt.Equal(cursorTime) && request.ID < cursorID) {
+				start = idx
+				break
+			}
+			start = idx + 1
+		}
+	}
+	if start >= len(requests) {
+		return []domain.SupportRequestMetadata{}, "", nil
+	}
+	end := start + limit
+	next := ""
+	if end < len(requests) {
+		last := requests[end-1]
+		next = fmt.Sprintf("%d:%s", last.CreatedAt.UnixNano(), last.ID)
+	} else {
+		end = len(requests)
+	}
+	out := make([]domain.SupportRequestMetadata, 0, end-start)
+	for _, request := range requests[start:end] {
+		out = append(out, fakeRequestMetadata(request))
+	}
+	return out, next, nil
+}
+
+func (f *fakeSupportStore) GetSupportRequestMetadata(_ context.Context, id string) (domain.SupportRequestMetadata, error) {
+	request, ok := f.requests[id]
+	if !ok {
+		return domain.SupportRequestMetadata{}, ports.ErrNotFound
+	}
+	return fakeRequestMetadata(request), nil
+}
+
+func (f *fakeSupportStore) GetSupportRequestMessage(_ context.Context, id string) (string, error) {
+	request, ok := f.requests[id]
+	if !ok {
+		return "", ports.ErrNotFound
+	}
+	return request.Message, nil
+}
+
+func (f *fakeSupportStore) TransitionSupportRequest(_ context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error {
+	request, ok := f.requests[id]
+	if !ok {
+		return ports.ErrNotFound
+	}
+	allowed := false
+	for _, from := range fromStatuses {
+		if request.Status == from {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return ports.ErrConflict
+	}
+	request.Status = toStatus
+	request.UpdatedAt = at
+	request.ClosedAt = closedAt
+	request.LastActor = actor
+	request.LastReasonCode = reasonCode
+	f.requests[id] = request
+	f.events = append(f.events, event)
+	return nil
+}
+
 func (f *fakeSupportStore) AppendOperatorAudit(_ context.Context, event domain.OperatorAuditEvent) error {
 	if f.failAudit {
 		return errors.New("audit storage unavailable")
@@ -203,6 +382,7 @@ func newFixture(t *testing.T) *fixture {
 		admin:  {ID: admin, Email: "admin@example.test", EmailVerified: true, Status: domain.UserActive},
 		agent:  {ID: agent, Email: "agent@example.test", EmailVerified: true, Status: domain.UserActive},
 		admin2: {ID: admin2, Email: "admin2@example.test", EmailVerified: true, Status: domain.UserActive},
+		owner:  {ID: owner, Email: "owner@example.test", EmailVerified: true, Status: domain.UserActive},
 	}}
 	store.owners[domain.SupportSubjectCallRequest+":request-1"] = owner
 	req := domain.CallRequest{

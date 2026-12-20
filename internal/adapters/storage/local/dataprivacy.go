@@ -1160,6 +1160,20 @@ func (s *Store) CountUserClass(ctx context.Context, userID domain.UserID, class 
 			}
 		}
 		return count, nil
+	case domain.DataClassSupportRequests:
+		s.supportMu.RLock()
+		state, err := s.loadSupportState()
+		s.supportMu.RUnlock()
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		for _, request := range state.Requests {
+			if request.UserID == userID {
+				count++
+			}
+		}
+		return count, nil
 	case domain.DataClassFinancial:
 		s.creditsMu.RLock()
 		state, err := s.loadCreditState()

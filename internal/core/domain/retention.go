@@ -11,6 +11,7 @@ const (
 	DataClassEmailSuppressions = "email_suppressions"
 	DataClassLegalAcceptances  = "legal_acceptances"
 	DataClassDataRights        = "data_rights_records"
+	DataClassSupportRequests   = "support_request"
 	DataClassSupportAudit      = "support_audit"
 	DataClassFinancial         = "financial_records"
 	// DataClassIdentitySession is operational expiry-based cleanup (sessions and
@@ -24,7 +25,7 @@ const (
 var DataClasses = []string{
 	DataClassTranscript, DataClassCallHealth, DataClassNotifications,
 	DataClassEmailSuppressions, DataClassLegalAcceptances, DataClassDataRights,
-	DataClassSupportAudit, DataClassFinancial, DataClassIdentitySession,
+	DataClassSupportRequests, DataClassSupportAudit, DataClassFinancial, DataClassIdentitySession,
 }
 
 // ValidDataClass reports whether class is a known class or the hold wildcard.

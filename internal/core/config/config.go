@@ -397,6 +397,7 @@ type Notifications struct {
 type Support struct {
 	Enabled     bool
 	MaxGrantTTL time.Duration
+	NoticeFile  string // explicitly versioned notice artifact; no built-in customer copy
 }
 
 // Retention configures the Stage 5B fail-closed retention/account-deletion workers.

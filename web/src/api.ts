@@ -34,7 +34,13 @@ import type {
   SupportCallRequest,
   SupportLot,
   SupportMe,
+  SupportNotice,
   SupportPurchase,
+  SupportRequestCategory,
+  SupportRequestMessage,
+  SupportRequestMetadata,
+  SupportRequestRecord,
+  SupportRequestStatus,
   SupportSegment,
 } from './types'
 
@@ -367,6 +373,47 @@ export const api = {
     const params = new URLSearchParams({ limit: String(limit) })
     if (cursor) params.set('cursor', cursor)
     return request<{ events: SupportAuditEvent[]; next_cursor?: string }>(`/api/v1/support/audit?${params.toString()}`)
+  },
+
+  async supportRequests(): Promise<{ requests: SupportRequestRecord[]; notice?: SupportNotice }> {
+    return request<{ requests: SupportRequestRecord[]; notice?: SupportNotice }>('/api/v1/support/requests')
+  },
+
+  submitSupportRequest(input: {
+    category: SupportRequestCategory
+    message: string
+    idempotency_key: string
+  }): Promise<SupportRequestRecord> {
+    return request<SupportRequestRecord>('/api/v1/support/requests', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  async supportQueue(cursor = '', limit = 50): Promise<{ requests: SupportRequestMetadata[]; next_cursor?: string }> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return request<{ requests: SupportRequestMetadata[]; next_cursor?: string }>(
+      `/api/v1/support/queue?${params.toString()}`,
+    )
+  },
+
+  supportQueueRequest(id: string): Promise<SupportRequestMetadata> {
+    return request<SupportRequestMetadata>(`/api/v1/support/queue/${encodeURIComponent(id)}`)
+  },
+
+  supportQueueMessage(id: string): Promise<SupportRequestMessage> {
+    return request<SupportRequestMessage>(`/api/v1/support/queue/${encodeURIComponent(id)}/message`)
+  },
+
+  supportQueueStatus(
+    id: string,
+    input: { status: SupportRequestStatus; reason_code: string },
+  ): Promise<SupportRequestMetadata> {
+    return request<SupportRequestMetadata>(`/api/v1/support/queue/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
   },
 
   // --- Stage 3B ---

@@ -51,7 +51,7 @@ func TestSupportRoutesDisabledAndNonStaff(t *testing.T) {
 			t.Errorf("missing non-staff denial audit %s: %+v", want, events)
 		}
 	}
-	// No support write route and no free-text user search route exist.
+	// No staff-maintenance write route and no free-text user search route exist.
 	resp = doWithCookie(t, ts, http.MethodPost, "/api/v1/support/grants", `{}`, cookie)
 	if resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("support write route = %d", resp.StatusCode)

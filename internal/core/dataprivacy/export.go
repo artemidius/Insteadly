@@ -12,7 +12,7 @@ import (
 
 // ExportFormatVersion is the versioned owner export format. A future stored/async
 // export needs its own reviewed storage/encryption gate.
-const ExportFormatVersion = "1"
+const ExportFormatVersion = "2"
 
 // MaxExportBytes bounds the synchronous export so an oversized response is refused
 // before any content is written. It is a safety bound, not a legal period.
@@ -25,18 +25,19 @@ var ErrExportTooLarge = errors.New("dataprivacy: export too large")
 // projections only; secrets, provider payloads, internal actor/reason fields and
 // other users' records are excluded.
 type ExportDocument struct {
-	FormatVersion string                    `json:"format_version"`
-	GeneratedAt   time.Time                 `json:"generated_at"`
-	PolicyVersion string                    `json:"policy_version"`
-	Account       ExportAccount             `json:"account"`
-	Legal         []domain.LegalAcceptance  `json:"legal_acceptances"`
-	Notifications ExportNotifications       `json:"notifications"`
-	CallCards     []domain.CallCard         `json:"call_cards"`
-	CallRequests  []ExportCallRequest       `json:"call_requests"`
-	Transcripts   []ExportTranscriptSegment `json:"transcripts"`
-	Purchases     []ExportPurchase          `json:"purchases"`
-	Credits       ExportCredits             `json:"credits"`
-	SupportAudit  []ExportSupportAudit      `json:"support_audit"`
+	FormatVersion   string                    `json:"format_version"`
+	GeneratedAt     time.Time                 `json:"generated_at"`
+	PolicyVersion   string                    `json:"policy_version"`
+	Account         ExportAccount             `json:"account"`
+	Legal           []domain.LegalAcceptance  `json:"legal_acceptances"`
+	Notifications   ExportNotifications       `json:"notifications"`
+	CallCards       []domain.CallCard         `json:"call_cards"`
+	CallRequests    []ExportCallRequest       `json:"call_requests"`
+	Transcripts     []ExportTranscriptSegment `json:"transcripts"`
+	Purchases       []ExportPurchase          `json:"purchases"`
+	Credits         ExportCredits             `json:"credits"`
+	SupportRequests []ExportSupportRequest    `json:"support_requests"`
+	SupportAudit    []ExportSupportAudit      `json:"support_audit"`
 }
 
 type ExportAccount struct {
@@ -203,6 +204,19 @@ type ExportCredits struct {
 	Lots         []ExportCreditLot   `json:"lots"`
 	Ledger       []ExportLedgerEntry `json:"ledger"`
 	Reservations []ExportReservation `json:"reservations"`
+}
+
+type ExportSupportRequest struct {
+	ID               string     `json:"id"`
+	ReceiptReference string     `json:"receipt_reference"`
+	Category         string     `json:"category"`
+	Status           string     `json:"status"`
+	Source           string     `json:"source"`
+	Message          string     `json:"message,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	ClosedAt         *time.Time `json:"closed_at,omitempty"`
+	LastReasonCode   string     `json:"last_reason_code,omitempty"`
 }
 
 type ExportSupportAudit struct {
@@ -468,6 +482,21 @@ func (s *Service) buildExport(ctx context.Context, userID domain.UserID, now tim
 	if doc.Credits.Reservations == nil {
 		doc.Credits.Reservations = []ExportReservation{}
 	}
+	doc.SupportRequests = []ExportSupportRequest{}
+	if s.Policy.Export.IncludeSupportRequests && s.Support != nil {
+		requests, err := s.Support.ListSupportRequestsForUser(ctx, userID, 100000)
+		if err != nil {
+			return ExportDocument{}, nil, err
+		}
+		for _, req := range requests {
+			doc.SupportRequests = append(doc.SupportRequests, ExportSupportRequest{
+				ID: req.ID, ReceiptReference: req.ReceiptReference, Category: req.Category,
+				Status: req.Status, Source: req.Source, Message: req.Message,
+				CreatedAt: req.CreatedAt, UpdatedAt: req.UpdatedAt, ClosedAt: req.ClosedAt,
+				LastReasonCode: req.LastReasonCode,
+			})
+		}
+	}
 	doc.SupportAudit = []ExportSupportAudit{}
 	if s.Policy.Export.IncludeSupportAuditSummaries && s.Support != nil {
 		events, err := s.Support.ListOperatorAuditForUser(ctx, userID, 100000)
@@ -478,6 +507,17 @@ func (s *Service) buildExport(ctx context.Context, userID domain.UserID, now tim
 			doc.SupportAudit = append(doc.SupportAudit, ExportSupportAudit{
 				OccurredAt: event.OccurredAt, Action: event.Action, SubjectType: event.SubjectType,
 				Outcome: event.Outcome, ActorRole: event.ActorRole,
+			})
+		}
+		requestEvents, err := s.Support.ListSupportRequestEventsForUser(ctx, userID, 100000)
+		if err != nil {
+			return ExportDocument{}, nil, err
+		}
+		for _, event := range requestEvents {
+			doc.SupportAudit = append(doc.SupportAudit, ExportSupportAudit{
+				OccurredAt: event.CreatedAt, Action: event.Action,
+				SubjectType: domain.SupportSubjectSupportRequest, Outcome: "allowed",
+				ActorRole: event.ActorKind,
 			})
 		}
 	}
@@ -492,6 +532,7 @@ func (s *Service) buildExport(ctx context.Context, userID domain.UserID, now tim
 	counts["credit_lots"] = len(doc.Credits.Lots)
 	counts["credit_ledger_entries"] = len(doc.Credits.Ledger)
 	counts["credit_reservations"] = len(doc.Credits.Reservations)
+	counts["support_requests"] = len(doc.SupportRequests)
 	counts["support_audit"] = len(doc.SupportAudit)
 	return doc, counts, nil
 }

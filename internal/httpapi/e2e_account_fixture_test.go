@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -473,9 +474,14 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pilot agent user: %v", err)
 		}
+		supportNotice, noticeErr := support.LoadNotice(filepath.Join("..", "..", "deploy", "phase7e", "support-notice.provisional.json"))
+		if noticeErr != nil {
+			t.Fatalf("pilot support notice: %v", noticeErr)
+		}
 		supportService = &support.Service{
 			Store: store, Users: store, Calls: callsService.Store, Credits: creditsService,
 			Transcript: transcriptService.Store, MaxGrantTTL: time.Hour, Now: clockNow, Log: testLog,
+			Notice: &supportNotice,
 		}
 		if err := supportService.AddOperator(ctx, support.OperatorInput{
 			ActorID: pilotAdmin.ID, TargetID: pilotAdmin.ID, Role: domain.SupportRolePrivacyAdmin,

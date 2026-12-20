@@ -14,10 +14,11 @@ const validPolicyJSON = `{
     "email_suppressions": {"period": "P30D"},
     "legal_acceptances": {"period": "P365D", "on_account_deletion": "delete"},
     "data_rights_records": {"period": "P365D"},
+    "support_request": {"retain": true},
     "support_audit": {"retain": true},
     "financial_records": {"purge": false}
   },
-  "export": {"include_support_audit_summaries": false, "include_third_party_speech": false}
+  "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
 }`
 
 func TestParsePolicyValid(t *testing.T) {
@@ -26,7 +27,8 @@ func TestParsePolicyValid(t *testing.T) {
 		t.Fatalf("ParsePolicy: %v", err)
 	}
 	if policy.Version != "synthetic-test-5b-1" || policy.Retention.CallHealth.Hours() != 720 ||
-		policy.Retention.LegalAcceptancesOnDeletion != "delete" || policy.Export.IncludeThirdPartySpeech {
+		policy.Retention.LegalAcceptancesOnDeletion != "delete" || policy.Export.IncludeThirdPartySpeech ||
+		!policy.Retention.SupportRequestsRetain || policy.Export.IncludeSupportRequests {
 		t.Fatalf("policy = %+v", policy)
 	}
 }
@@ -41,9 +43,20 @@ func TestParsePolicyFailsClosed(t *testing.T) {
 		"bad mode":        func(s string) string { return strings.Replace(s, `"record_expiry"`, `"delete_now"`, 1) },
 		"bad deletion":    func(s string) string { return strings.Replace(s, `"delete"`, `"maybe"`, 1) },
 		"financial purge": func(s string) string { return strings.Replace(s, `"purge": false`, `"purge": true`, 1) },
-		"audit delete":    func(s string) string { return strings.Replace(s, `"retain": true`, `"retain": false`, 1) },
+		"support requests delete": func(s string) string {
+			return strings.Replace(s, `"support_request": {"retain": true}`, `"support_request": {"retain": false}`, 1)
+		},
+		"missing support requests": func(s string) string {
+			return strings.Replace(s, "    \"support_request\": {\"retain\": true},\n", "", 1)
+		},
+		"audit delete": func(s string) string {
+			return strings.Replace(s, `"support_audit": {"retain": true}`, `"support_audit": {"retain": false}`, 1)
+		},
+		"missing support requests export": func(s string) string {
+			return strings.Replace(s, `, "include_support_requests": false`, "", 1)
+		},
 		"missing export": func(s string) string {
-			return strings.Replace(s, `"export": {"include_support_audit_summaries": false, "include_third_party_speech": false}`, `"export": {"include_support_audit_summaries": false}`, 1)
+			return strings.Replace(s, `"export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}`, `"export": {"include_support_audit_summaries": false}`, 1)
 		},
 		"calendar month": func(s string) string { return strings.Replace(s, `"P30D"`, `"P1M"`, 1) },
 	}

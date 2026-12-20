@@ -45,3 +45,106 @@ Production host/database facts were **not** rechecked because this PR performs n
 | Post-deletion confirmation legal decision | **BLOCKED** — safe default remains no post-deletion email |
 
 No real email was sent, no Resend endpoint was called, and no production credentials, host changes, legal approval, retention period or final copy were invented. The live host and production database were not touched.
+
+---
+
+# Stage 7E PR2 — support intake, staff access and audit evidence
+
+**Scope:** Stage 7E PR2 code only. Production support remains **fail-closed** (`support.enabled`
+still refused in production, 7A legal gate unchanged); no real email, mailbox send, staff
+identity/credential, host operation, production migration or production database access was
+performed.
+
+## What is implemented (code, not approval)
+
+- Authenticated owner support intake (`/app/support-requests`, `GET/POST
+  /api/v1/support/requests`) with fixed safe category codes, optional 2000-character
+  message, strict 8 KiB JSON and a durable `SR-` receipt; duplicate idempotency keys return
+  the same receipt. No attachments, no free-text search, no bulk export. Customer notice
+  copy is not built into the code: the owner/counsel supplies a versioned artifact via
+  `INSTEADLY_SUPPORT_NOTICE_FILE`; production refuses unapproved/provisional artifacts,
+  and the committed fixture is explicitly provisional/non-production.
+  (`GET /api/v1/support/requests` carries the configured notice, or none.)
+- Operator email/post intake (`insteadly-support request intake`) with source/evidence for
+  the current public contact `contact@insteadly.org`; the CLI never sends mail and prints no
+  message content. The owner must confirm the address/monitor and approve production copy.
+- Staff queue (`GET /api/v1/support/queue`, `/queue/{id}`) lists metadata for an active
+  operator without message content; message content needs an expiring, scoped,
+  different-actor `support_request`/`message` JIT grant and every allowed/denied read is
+  audited and fails closed if audit cannot be written. Fixed-code status actions
+  (`under_review`, `resolved`, `closed`) are audited; replies remain on the owner-designated
+  mailbox and there is no money route.
+- Migration `0018_support_requests.sql` adds owner-scoped requests, operator evidence,
+  append-only request events and the new grant subject/scope, with DB length/label checks
+  and append-only triggers. Support-request events are classified as retained
+  `support_audit`, counted in the account-deletion proof, covered by the content-free
+  audit-summaries export scope, and have no request-row foreign key so a later approved
+  request deletion cannot remove retained audit. Local/Postgres stores implement the same
+  contract.
+- `support_request` retention class: fail-closed policy requires the explicit
+  `support_request.retain=true` shape (no period or deletion choice invented), is
+  proof-counted as retained on account deletion, and is included in the versioned owner
+  export (format version `2`) only when `include_support_requests=true`; the provisional
+  fixture keeps that `false`. The `support_intake` rate-limit class is added.
+- Support UI/API, `insteadly-support` request commands, API/architecture docs and the
+  support-access/retention runbooks are updated. Production support gates and all 7A
+  gates remain open; no staff account/credential or mailbox is created.
+
+## Local verification (all observed on this host, 2026-12-20)
+
+| Command | Result |
+|---|---|
+| `gofmt -l .` | clean |
+| `go vet ./...` | pass |
+| `go test -count=1 ./...` | pass |
+| `go test -race -count=1 ./...` | pass |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; all packages) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 165 tests; Vite build pass) |
+| `cd web && npx playwright test` | pass (full suite, 131 tests, loopback fixtures only) |
+| `CGO_ENABLED=0 go build ./...` and the `-tags webembed` binary build | pass |
+| `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
+
+`make` itself is unavailable on this host because the Xcode 16.2 command-line shim breaks
+the `make` binary; the direct commands above are the equivalents. No production host,
+database, mailbox or provider was contacted.
+
+New regression tests cover: owner-scoped intake with optional empty/bounded message and
+duplicate idempotency receipts, strict JSON/body limits, cross-user isolation and no
+queue/message IDOR, allowlist-only queue metadata, message content only through an
+expiring/revoked `support_request`/`message` grant, allowed/denied audit rows with
+fail-closed audit failure, operator email/post intake and fixed-code status transitions,
+no message content in logs/audit, the new `support_intake` rate class with `Retry-After`,
+the support-request retention class (retained with proof, no invented period), export
+opt-in scope with format version 2, Postgres append-only request-event and grant-scope
+constraints, CLI intake/list/status, the account intake page and staff queue/message UI
+(including axe checks in the pilot e2e).
+
+Second review round (same PR, branch updated) fixed and covered: the customer notice now
+requires an explicitly versioned artifact and production refuses the provisional fixture
+(core parse/gate + app startup tests; e2e asserts the fixture is `provisional`); operator
+intake/status writes and their operator audit row are atomic with duplicate-retry audit
+tests in the core fake, local store and Postgres; support-request events are classified as
+`support_audit`, counted in deletion proof, exported under the explicit audit-summary
+scope, and survive request-row deletion in Postgres; the staff UI clears request/message
+state on every subject switch, ignores stale async results, gates rendering on the current
+matching active grant, and has switching, failed-fetch and expired-grant tests.
+
+Third review round (same PR, branch updated) fixed and covered: operator-audit owner
+resolution for `support_request` subjects now falls back to the retained request-event
+`request_id` -> `user_id` mapping in Postgres and local storage, so grant/message-read
+operator audit remains in owner proof/export after request-row deletion (dedicated
+Postgres and local export + account-deletion-proof tests); allowed atomic intake/status
+writes (including duplicate retries) emit `insteadly_support_access_total`, with a
+content-free metric test. `go test -count=1 ./...`, race, Postgres, backuprestore, web
+typecheck/165 tests/build and Playwright 131 were rerun after these fixes.
+
+## Blocked owner/counsel inputs
+
+| Required input / exit item | Status |
+|---|---|
+| Named production support operators/roles, mailbox owner and monitoring | **BLOCKED** — no staff identity or credential created |
+| Owner confirmation of `contact@insteadly.org` and approved intake notice/copy | **BLOCKED** — only a provisional/non-production fixture exists; no approved notice is committed; address confirmation is an owner gate |
+| Escalation/SLA, message-access approvers, refund/credit correction authority | **BLOCKED** — no contact, threshold or authority invented |
+| Final support-request retention period, on-account-deletion choice, export scope and legal holds | **BLOCKED** — class is retained without an invented period; export defaults off |
+| 7A final legal gate and production support enablement | **BLOCKED** — unchanged fail-closed refusal |

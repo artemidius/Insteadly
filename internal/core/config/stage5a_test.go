@@ -31,6 +31,7 @@ func TestStage5AEnvParsingAndValidation(t *testing.T) {
 		"INSTEADLY_CREDIT_EXPIRY_INTERVAL=5m",
 		"INSTEADLY_SUPPORT_ENABLED=true",
 		"INSTEADLY_SUPPORT_MAX_GRANT_TTL=30m",
+		"INSTEADLY_SUPPORT_NOTICE_FILE=/tmp/synthetic-support-notice.json",
 		"INSTEADLY_AUTH_MODE=firebase",
 		"INSTEADLY_FIREBASE_PROJECT_ID=demo",
 		"INSTEADLY_FIREBASE_API_KEY=public-key",
@@ -43,7 +44,8 @@ func TestStage5AEnvParsingAndValidation(t *testing.T) {
 	}
 	if !cfg.Notifications.Enabled || cfg.Notifications.EmailProvider != "log" ||
 		cfg.Notifications.CreditExpiryInterval != 5*time.Minute || !cfg.Support.Enabled ||
-		cfg.Support.MaxGrantTTL != 30*time.Minute {
+		cfg.Support.MaxGrantTTL != 30*time.Minute ||
+		cfg.Support.NoticeFile != "/tmp/synthetic-support-notice.json" {
 		t.Fatalf("config = %+v / %+v", cfg.Notifications, cfg.Support)
 	}
 }

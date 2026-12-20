@@ -159,6 +159,7 @@ describe('Account', () => {
     expect(screen.getByText('Your email is not verified yet.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Verify email' })).toHaveAttribute('href', '/app/verify-email')
     expect(screen.getByRole('link', { name: 'Privacy & data' })).toHaveAttribute('href', '/app/privacy')
+    expect(screen.getByRole('link', { name: 'Support requests' })).toHaveAttribute('href', '/app/support-requests')
     expect(screen.queryByRole('button', { name: 'Delete my account' })).not.toBeInTheDocument()
     expect(screen.queryByText('Current legal versions are accepted.')).not.toBeInTheDocument()
   })

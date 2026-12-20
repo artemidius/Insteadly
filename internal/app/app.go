@@ -174,6 +174,17 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Environment == "production" && cfg.Support.Enabled {
 		return nil, fmt.Errorf("stage 5A support is refused in production; owner gates remain open")
 	}
+	var supportNotice *support.Notice
+	if strings.TrimSpace(cfg.Support.NoticeFile) != "" {
+		notice, err := support.LoadNotice(cfg.Support.NoticeFile)
+		if err != nil {
+			return nil, fmt.Errorf("support notice: %w", err)
+		}
+		if cfg.Environment == "production" && !notice.ProductionApproved() {
+			return nil, fmt.Errorf("support notice: an approved support notice is required in production")
+		}
+		supportNotice = &notice
+	}
 	if !cfg.Notifications.Enabled && strings.TrimSpace(cfg.Notifications.ApprovalFile) != "" {
 		return nil, fmt.Errorf("notifications: approval_file requires notifications.enabled")
 	}
@@ -695,7 +706,7 @@ func New(cfg config.Config) (*App, error) {
 		supportService = &support.Service{
 			Store: supportStore, Users: authStore, Calls: callsService.Store,
 			Credits: creditsService, Transcript: transcriptStore,
-			MaxGrantTTL: cfg.Support.MaxGrantTTL, Log: log,
+			MaxGrantTTL: cfg.Support.MaxGrantTTL, Log: log, Notice: supportNotice,
 		}
 		if privacyStore != nil {
 			supportService.Restrictions = privacyStore

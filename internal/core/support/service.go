@@ -1,8 +1,10 @@
-// Package support is the Stage 5A audited, least-privilege read path. Staff use the
-// existing Firebase account session plus a DB allowlist; content access requires a
-// just-in-time grant for a different actor, a scope and a bounded TTL. Reads are
-// GET-only, audited in the same service step and fail closed when audit cannot be
-// written. No free-text search, bulk export or HTTP write path exists.
+// Package support owns the Stage 5A audited, least-privilege staff read path and the
+// Stage 7E PR2 owner support intake. Staff use the existing Firebase account session
+// plus a DB allowlist; message content requires a just-in-time grant for a different
+// actor, a scope and a bounded TTL. Owner intake has a bounded optional message and a
+// durable receipt; queue metadata and every allowed/denied content read are audited in
+// the same service step and fail closed when audit cannot be written. No free-text
+// search, bulk export, attachments or money route exists.
 package support
 
 import (
@@ -42,6 +44,9 @@ type Service struct {
 	Restrictions ports.AccountRestrictionStore
 	Metrics      *metrics.Registry
 	Log          *slog.Logger
+	// Notice is the explicitly versioned customer intake notice artifact. Nil means no
+	// customer copy is shown; the code has no default notice text.
+	Notice *Notice
 }
 
 func (s *Service) now() time.Time {
@@ -650,11 +655,21 @@ func (s *Service) appendAudit(ctx context.Context, in auditEvent) error {
 	if err := s.Store.AppendOperatorAudit(ctx, event); err != nil {
 		return err
 	}
-	if s.Metrics != nil && strings.HasPrefix(event.Action, "support.") &&
-		(event.Outcome == "allowed" || event.Outcome == "denied") {
-		s.Metrics.Inc("insteadly_support_access_total", map[string]string{"result": event.Outcome})
-	}
+	s.observeSupportAudit(event.Action, event.Outcome)
 	return nil
+}
+
+// observeSupportAudit emits the content-free support metric for an audited action. Atomic
+// write paths call it after a successful store transaction so allowed operator writes are
+// counted just like read/denied audit rows.
+func (s *Service) observeSupportAudit(action, outcome string) {
+	if s == nil || s.Metrics == nil || !strings.HasPrefix(action, "support.") {
+		return
+	}
+	if outcome != "allowed" && outcome != "denied" {
+		return
+	}
+	s.Metrics.Inc("insteadly_support_access_total", map[string]string{"result": outcome})
 }
 
 // Allowed metadata keys are fixed, scalar/count-only and content-free. Anything else
@@ -666,6 +681,7 @@ func safeMetadata(in map[string]any) map[string]any {
 	allowed := map[string]bool{
 		"attempt_count": true, "segment_count": true, "lot_count": true,
 		"ledger_count": true, "reservation_count": true, "translation_states": true,
+		"request_count": true, "message_present": true,
 	}
 	out := make(map[string]any, len(in))
 	for k, v := range in {
@@ -884,12 +900,13 @@ func (s *Service) CreateGrant(ctx context.Context, in GrantInput) (domain.Suppor
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
 	switch in.SubjectType {
-	case domain.SupportSubjectCallRequest, domain.SupportSubjectPurchase, domain.SupportSubjectCreditLot:
+	case domain.SupportSubjectCallRequest, domain.SupportSubjectPurchase,
+		domain.SupportSubjectCreditLot, domain.SupportSubjectSupportRequest:
 	default:
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
 	switch in.Scope {
-	case domain.SupportScopeMetadata, domain.SupportScopeTranscript, domain.SupportScopeCredits:
+	case domain.SupportScopeMetadata, domain.SupportScopeTranscript, domain.SupportScopeCredits, domain.SupportScopeMessage:
 	default:
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
@@ -897,6 +914,14 @@ func (s *Service) CreateGrant(ctx context.Context, in GrantInput) (domain.Suppor
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
 	if in.Scope == domain.SupportScopeCredits && in.SubjectType == domain.SupportSubjectCallRequest {
+		return domain.SupportGrant{}, ports.ErrInvalidInput
+	}
+	// Support-request content is reached only with the dedicated message scope, and that
+	// scope is valid only for a support_request subject.
+	if in.SubjectType == domain.SupportSubjectSupportRequest && in.Scope != domain.SupportScopeMessage {
+		return domain.SupportGrant{}, ports.ErrInvalidInput
+	}
+	if in.Scope == domain.SupportScopeMessage && in.SubjectType != domain.SupportSubjectSupportRequest {
 		return domain.SupportGrant{}, ports.ErrInvalidInput
 	}
 	now := s.now()

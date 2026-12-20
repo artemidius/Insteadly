@@ -69,6 +69,21 @@ production sender and monitor address. The live host remains
 remaining blockers are recorded in
 [docs/evidence/phase6f/live-verification.md](docs/evidence/phase6f/live-verification.md).
 
+**Stage 7E PR2 (support intake, staff queue and audit)** adds migration
+`0018_support_requests.sql`: an authenticated owner support request with a durable
+in-account receipt and optional bounded message (no attachments/free-text search),
+operator email/post intake for the current public contact `contact@insteadly.org` (no
+mail send), a staff queue that lists metadata through the existing allowlist, audited
+expiry-scoped message reads through a `support_request`/`message` JIT grant, fixed-code
+status actions and the `support_request` retention class (retained, with no invented
+period). `home`/staff UI and the `insteadly-support` CLI are updated. Customer notice copy
+is an explicitly versioned artifact (`INSTEADLY_SUPPORT_NOTICE_FILE`); no built-in notice
+is shipped and the committed fixture is clearly provisional/non-production. Operator
+intake/status writes commit their audit atomically; support-request events are retained
+`support_audit`. Production support and legal gates remain fail-closed; no staff
+identity/credential, mailbox credential, real email, retention period or production
+enablement is added.
+
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
 `8bf1034`). Stage 4B (owner-only live translated transcript) is merged as

@@ -641,6 +641,8 @@ func (s *Store) CountUserClass(ctx context.Context, userID domain.UserID, class 
 		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM legal_acceptances WHERE user_id=$1`, string(userID)).Scan(&count)
 	case domain.DataClassDataRights:
 		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM account_data_exports WHERE user_id=$1`, string(userID)).Scan(&count)
+	case domain.DataClassSupportRequests:
+		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM support_requests WHERE user_id=$1`, string(userID)).Scan(&count)
 	case domain.DataClassFinancial:
 		err = s.pool.QueryRow(ctx, `SELECT
 			(SELECT count(*) FROM purchases WHERE user_id=$1) +

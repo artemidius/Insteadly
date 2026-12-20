@@ -12,6 +12,8 @@ import (
 	"github.com/artemidius/insteadly/internal/core/support"
 )
 
+const maxSupportRequestBodyBytes = 8 << 10
+
 func noSniffNoStore(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -46,6 +48,8 @@ func (a *API) writeSupportError(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
 	case errors.Is(err, ports.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid input")
+	case errors.Is(err, ports.ErrConflict):
+		writeError(w, http.StatusConflict, "support_conflict", "the support request state does not allow this action")
 	default:
 		// Audit/storage failures fail closed: no content is returned. Log only a safe
 		// class and the request path; never operator-supplied reasons or content.
@@ -156,19 +160,28 @@ func (a *API) supportCreditLot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"lot": lot, "ledger": ledger})
 }
 
-func (a *API) supportAudit(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.supportActor(w, r)
-	if !ok {
-		return
-	}
+// supportPageLimit parses the bounded support list limit (1..100, default 50).
+func (a *API) supportPageLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
 	limit := 50
 	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 || n > 100 {
 			writeError(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 100")
-			return
+			return 0, false
 		}
 		limit = n
+	}
+	return limit, true
+}
+
+func (a *API) supportAudit(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	limit, ok := a.supportPageLimit(w, r)
+	if !ok {
+		return
 	}
 	events, next, err := a.app.Support.Audit(r.Context(), actor, limit, strings.TrimSpace(r.URL.Query().Get("cursor")))
 	if err != nil {
@@ -185,4 +198,119 @@ func (a *API) supportAudit(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": views, "next_cursor": next})
+}
+
+type supportRequestSubmitRequest struct {
+	Category       string `json:"category"`
+	Message        string `json:"message"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+func (a *API) supportRequestSubmit(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	var body supportRequestSubmitRequest
+	if !a.decodeStrictJSONMax(w, r, &body, maxSupportRequestBodyBytes) {
+		return
+	}
+	view, duplicate, err := a.app.Support.SubmitRequest(r.Context(), support.RequestInput{
+		UserID: actor, Category: strings.TrimSpace(body.Category), Message: body.Message,
+		IdempotencyKey: strings.TrimSpace(body.IdempotencyKey),
+	})
+	if err != nil {
+		a.writeSupportError(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if duplicate {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, view)
+}
+
+func (a *API) supportRequests(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	requests, err := a.app.Support.Requests(r.Context(), actor)
+	if err != nil {
+		a.writeSupportError(w, r, err)
+		return
+	}
+	body := map[string]any{"requests": requests}
+	if notice := a.app.Support.IntakeNotice(); notice != nil {
+		body["notice"] = notice
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (a *API) supportQueue(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	limit, ok := a.supportPageLimit(w, r)
+	if !ok {
+		return
+	}
+	requests, next, err := a.app.Support.Queue(r.Context(), actor, limit, strings.TrimSpace(r.URL.Query().Get("cursor")))
+	if err != nil {
+		a.writeSupportError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requests": requests, "next_cursor": next})
+}
+
+func (a *API) supportQueueRequest(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	view, err := a.app.Support.QueueRequest(r.Context(), actor, strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		a.writeSupportError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *API) supportQueueMessage(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	view, err := a.app.Support.QueueRequestMessage(r.Context(), actor, strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		a.writeSupportError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+type supportRequestStatusRequest struct {
+	Status     string `json:"status"`
+	ReasonCode string `json:"reason_code"`
+}
+
+func (a *API) supportQueueStatus(w http.ResponseWriter, r *http.Request) {
+	actor, ok := a.supportActor(w, r)
+	if !ok {
+		return
+	}
+	var body supportRequestStatusRequest
+	if !a.decodeStrictJSONMax(w, r, &body, maxSupportRequestBodyBytes) {
+		return
+	}
+	view, err := a.app.Support.UpdateRequestStatus(r.Context(), support.RequestStatusInput{
+		ActorID: actor, RequestID: strings.TrimSpace(r.PathValue("id")),
+		Status: strings.TrimSpace(body.Status), ReasonCode: strings.TrimSpace(body.ReasonCode),
+	})
+	if err != nil {
+		a.writeSupportError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
 }

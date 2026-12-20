@@ -13,7 +13,7 @@ data, real credentials or a live provider.
 |---|---|
 | [retention-deletion.md](retention-deletion.md) | Reviewed policy, dry-run, holds, applied runs, deletion proof |
 | [incident-kill-switch.md](incident-kill-switch.md) | Stop dialing, cancel active calls, stop workers, revoke support |
-| [support-access.md](support-access.md) | Staff allowlist, JIT grants, audit, audited restrictions |
+| [support-access.md](support-access.md) | Owner support intake/receipts, `contact@insteadly.org` operator mailbox intake, staff queue, JIT message grants, audit and audited restrictions |
 | [abuse-response.md](abuse-response.md) | Per-user call/checkout restrictions, holds, evidence, recovery |
 | [backup-restore.md](backup-restore.md) | Local backup/restore scripts and the restore drill |
 | [logs-metrics-alerts.md](logs-metrics-alerts.md) | Loopback metrics, log redaction, alert queries/thresholds |
@@ -29,5 +29,7 @@ data, real credentials or a live provider.
 | [withdrawals.md](withdrawals.md) | Stage 7C PR2/PR3 withdrawal legal-gate inputs, operator approve/execute workflow, signed refund events, provider refund rows and reconciliation; blocked counsel/notification/live-acceptance gates; no real provider refund call |
 | [notifications-production.md](notifications-production.md) | Stage 7E PR1 production notification approval/legal gate, versioned policy/category/template classification, preferences and one-click unsubscribe, signed Resend feedback and confirmation triggers; fail-closed while owner/counsel inputs are absent |
 
-All operator CLI mutations require `--actor` and `--reason`; audit and proof rows store
-safe codes/counts only, never content, emails, tokens or provider payloads.
+Operator CLI mutations require the documented actor and safe reason/evidence inputs; audit
+and proof rows store safe codes/counts only, never content, emails, tokens or provider
+payloads. Support request commands use `--actor` plus fixed safe codes and an evidence
+reference (see [support-access.md](support-access.md)).
