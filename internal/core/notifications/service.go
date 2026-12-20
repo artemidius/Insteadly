@@ -104,13 +104,23 @@ type CategoryPreference struct {
 	InApp          bool   `json:"in_app"`
 }
 
-// SavePreferenceInput carries the four booleans and a requested locale.
+// CategoryPreferenceInput updates one policy category's optional channels.
+type CategoryPreferenceInput struct {
+	Kind  string `json:"kind"`
+	Email bool   `json:"email"`
+	InApp bool   `json:"in_app"`
+}
+
+// SavePreferenceInput carries the legacy booleans plus a requested locale. When
+// Categories is non-empty it is the authoritative per-category update; otherwise the
+// four legacy booleans keep applying to call_outcome and both legacy credit kinds.
 type SavePreferenceInput struct {
-	Locale            string `json:"locale"`
-	CallOutcomesEmail bool   `json:"call_outcomes_email"`
-	CallOutcomesInApp bool   `json:"call_outcomes_in_app"`
-	CreditExpiryEmail bool   `json:"credit_expiry_email"`
-	CreditExpiryInApp bool   `json:"credit_expiry_in_app"`
+	Locale            string                    `json:"locale"`
+	CallOutcomesEmail bool                      `json:"call_outcomes_email"`
+	CallOutcomesInApp bool                      `json:"call_outcomes_in_app"`
+	CreditExpiryEmail bool                      `json:"credit_expiry_email"`
+	CreditExpiryInApp bool                      `json:"credit_expiry_in_app"`
+	Categories        []CategoryPreferenceInput `json:"categories,omitempty"`
 }
 
 // NotificationPage is an owner list page. Cursor is the last returned in-app ID.
@@ -179,6 +189,11 @@ func (s *Service) Start(ctx context.Context) {
 		return
 	}
 	s.started = true
+	// Record enablement and reset the source cursor at start, not at the first tick.
+	// This closes the window where a fact committed after Start would be skipped.
+	if err := s.syncEnablement(ctx, s.now()); err != nil && ctx.Err() == nil {
+		s.log().Warn("notification enablement sync failed", "error_class", safeErrorClass(err))
+	}
 	loopCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.done = make(chan struct{})
@@ -250,18 +265,12 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	defer func() {
 		_ = s.Store.ReleaseNotificationDispatchLease(context.Background(), owner)
 	}()
-	// Every source cursor is initialized at enablement time before any expiry
-	// materialization so historical terminal requests/lots are never notified.
-	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
-		return err
-	}
-	if err := s.initWithdrawalWatermarks(ctx, now); err != nil {
+	// Enablement state and the source cursor are synchronized before any sweep. A
+	// disabled/re-enabled trigger restarts at its enablement time and never backfills.
+	if err := s.syncEnablement(ctx, now); err != nil {
 		return err
 	}
 	if s.creditExpiryEnabled() {
-		if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
-			return err
-		}
 		if err := s.initWatermark(ctx, sourceCreditEnabled, now); err != nil {
 			return err
 		}
@@ -282,6 +291,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 		if err := s.sweepReminders(ctx, now); err != nil {
 			return err
 		}
+	}
+	if err := s.applyPendingEmailFeedback(ctx, now, 100); err != nil {
+		return err
 	}
 	if _, err := s.deliverDue(ctx, now); err != nil {
 		return err
@@ -341,6 +353,38 @@ func (s *Service) workerID() string {
 	return "insteadly-notify"
 }
 
+// syncEnablement records the current policy's trigger enablement. The store atomically
+// resets a trigger's source cursor on first enablement or re-enablement, so the period
+// while the trigger was disabled is never swept/backfilled. Call/credit legacy
+// categories and confirmation triggers are tracked separately.
+func (s *Service) syncEnablement(ctx context.Context, now time.Time) error {
+	type enablement struct {
+		marker  string
+		source  string
+		enabled bool
+	}
+	_, callEnabled := s.Policy.Category(domain.NotificationCallOutcome)
+	_, creditEnabled := s.Policy.Category(domain.NotificationCreditExpired)
+	items := []enablement{
+		{marker: "enable:call_outcome", source: sourceCallFacts, enabled: callEnabled},
+		{marker: "enable:credit_expired", source: sourceCreditFacts, enabled: creditEnabled},
+		{
+			marker: "enable:trigger:" + ConfirmationTriggerWithdrawalReceived, source: sourceWithdrawalIn,
+			enabled: s.Policy.HasConfirmationTrigger(ConfirmationTriggerWithdrawalReceived),
+		},
+		{
+			marker: "enable:trigger:" + ConfirmationTriggerWithdrawalStatus, source: sourceWithdrawalDone,
+			enabled: s.Policy.HasConfirmationTrigger(ConfirmationTriggerWithdrawalStatus),
+		},
+	}
+	for _, item := range items {
+		if err := s.Store.SyncSourceEnablement(ctx, item.marker, item.source, item.enabled, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) initWatermark(ctx context.Context, source string, now time.Time) error {
 	_, ok, err := s.Store.GetSourceWatermark(ctx, source)
 	if err != nil {
@@ -359,16 +403,10 @@ func (s *Service) SweepFacts(ctx context.Context) error {
 		return errors.New("notifications: service is not configured")
 	}
 	now := s.now()
-	if err := s.initWatermark(ctx, sourceCallFacts, now); err != nil {
-		return err
-	}
-	if err := s.initWithdrawalWatermarks(ctx, now); err != nil {
+	if err := s.syncEnablement(ctx, now); err != nil {
 		return err
 	}
 	if s.creditExpiryEnabled() {
-		if err := s.initWatermark(ctx, sourceCreditFacts, now); err != nil {
-			return err
-		}
 		if err := s.initWatermark(ctx, sourceCreditEnabled, now); err != nil {
 			return err
 		}
@@ -488,31 +526,13 @@ func (s *Service) sweepReminders(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// initWithdrawalWatermarks initializes only the confirmation triggers that the
-// approved policy actually enables. A later policy that adds a trigger starts at its
-// enablement time and never backfills historical withdrawals.
-func (s *Service) initWithdrawalWatermarks(ctx context.Context, now time.Time) error {
-	for _, item := range []struct {
-		kind   domain.NotificationKind
-		source string
-	}{
-		{domain.NotificationWithdrawalReceived, sourceWithdrawalIn},
-		{domain.NotificationWithdrawalStatus, sourceWithdrawalDone},
-	} {
-		if _, ok := s.Policy.Category(item.kind); !ok {
-			continue
-		}
-		if err := s.initWatermark(ctx, item.source, now); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// sweepWithdrawalFacts derives approved confirmation events from committed withdrawal
-// state with fixed dedupe keys. It never runs inside the withdrawal transaction.
+// sweepWithdrawalFacts derives only the confirmation triggers and statuses approved in
+// the validated catalog. It never runs inside the withdrawal transaction. Watermarks
+// start at trigger enablement; a status/time that the catalog does not approve is
+// skipped, a not-yet-due status leaves the cursor for the next pass, and replays or
+// later status changes cannot duplicate the fixed dedupe keys.
 func (s *Service) sweepWithdrawalFacts(ctx context.Context, now time.Time) error {
-	if _, ok := s.Policy.Category(domain.NotificationWithdrawalReceived); ok {
+	if entry, ok := s.Policy.ConfirmationFor(ConfirmationTriggerWithdrawalReceived, ""); ok {
 		wm, exists, err := s.Store.GetSourceWatermark(ctx, sourceWithdrawalIn)
 		if err != nil {
 			return err
@@ -523,9 +543,12 @@ func (s *Service) sweepWithdrawalFacts(ctx context.Context, now time.Time) error
 				return err
 			}
 			for _, fact := range facts {
+				if fact.OccurredAt.After(now.Add(-entry.Delay)) {
+					break
+				}
 				event := domain.NotificationEvent{
 					ID: domain.NewNotificationEventID(), UserID: fact.UserID,
-					Kind: domain.NotificationWithdrawalReceived, SubjectType: domain.NotificationSubjectWithdrawalRequest,
+					Kind: entry.Kind, SubjectType: domain.NotificationSubjectWithdrawalRequest,
 					SubjectID: fact.RequestID, OccurredAt: fact.OccurredAt, CreatedAt: now,
 					DedupeKey: "withdrawal_received:" + fact.RequestID,
 				}
@@ -538,7 +561,7 @@ func (s *Service) sweepWithdrawalFacts(ctx context.Context, now time.Time) error
 			}
 		}
 	}
-	if _, ok := s.Policy.Category(domain.NotificationWithdrawalStatus); ok {
+	if s.Policy.HasConfirmationTrigger(ConfirmationTriggerWithdrawalStatus) {
 		wm, exists, err := s.Store.GetSourceWatermark(ctx, sourceWithdrawalDone)
 		if err != nil {
 			return err
@@ -549,9 +572,20 @@ func (s *Service) sweepWithdrawalFacts(ctx context.Context, now time.Time) error
 				return err
 			}
 			for _, fact := range facts {
+				entry, ok := s.Policy.ConfirmationFor(ConfirmationTriggerWithdrawalStatus, string(fact.Status))
+				if !ok {
+					// The approved catalog does not authorize this terminal status.
+					if err := s.Store.SetSourceWatermark(ctx, sourceWithdrawalDone, fact.OccurredAt, fact.RequestID); err != nil {
+						return err
+					}
+					continue
+				}
+				if fact.OccurredAt.After(now.Add(-entry.Delay)) {
+					break
+				}
 				event := domain.NotificationEvent{
 					ID: domain.NewNotificationEventID(), UserID: fact.UserID,
-					Kind: domain.NotificationWithdrawalStatus, SubjectType: domain.NotificationSubjectWithdrawalRequest,
+					Kind: entry.Kind, SubjectType: domain.NotificationSubjectWithdrawalRequest,
 					SubjectID: fact.RequestID, OccurredAt: fact.OccurredAt, CreatedAt: now,
 					DedupeKey: "withdrawal_status:" + fact.RequestID,
 				}
@@ -596,26 +630,12 @@ func (s *Service) EffectivePreference(ctx context.Context, userID domain.UserID)
 }
 
 func (s *Service) effectivePreference(ctx context.Context, userID domain.UserID) (domain.NotificationPreference, error) {
-	pref, ok, err := s.Store.GetNotificationPreference(ctx, userID)
+	pref, hadRow, err := s.Store.GetNotificationPreference(ctx, userID)
 	if err != nil {
 		return domain.NotificationPreference{}, err
 	}
-	if !ok {
-		call, callOK := s.Policy.Category(domain.NotificationCallOutcome)
-		credit, creditOK := s.Policy.Category(domain.NotificationCreditExpiring)
-		pref = domain.NotificationPreference{
-			UserID: userID, Locale: s.defaultLocale(),
-			CallOutcomesEmail: s.Policy.Defaults.CallOutcomesEmail,
-			CallOutcomesInApp: s.Policy.Defaults.CallOutcomesInApp,
-			CreditExpiryEmail: s.Policy.Defaults.CreditExpiryEmail,
-			CreditExpiryInApp: s.Policy.Defaults.CreditExpiryInApp,
-		}
-		if callOK {
-			pref.CallOutcomesEmail, pref.CallOutcomesInApp = call.Email, call.InApp
-		}
-		if creditOK {
-			pref.CreditExpiryEmail, pref.CreditExpiryInApp = credit.Email, credit.InApp
-		}
+	if !hadRow {
+		pref = domain.NotificationPreference{UserID: userID, Locale: s.defaultLocale()}
 	}
 	if !s.localeReviewed(pref.Locale) {
 		pref.Locale = s.defaultLocale()
@@ -623,7 +643,55 @@ func (s *Service) effectivePreference(ctx context.Context, userID domain.UserID)
 	if pref.CategoryPreferences == nil {
 		pref.CategoryPreferences = map[string]domain.NotificationCategoryPreference{}
 	}
+	// The map is authoritative. Older rows only carry the four legacy booleans; fill
+	// missing entries from those once so call_outcome and the two credit kinds are
+	// independently addressable without losing the saved legacy choice.
+	for _, kind := range knownKinds {
+		if _, exists := pref.CategoryPreferences[string(kind)]; exists {
+			continue
+		}
+		category, ok := s.Policy.Category(kind)
+		if !ok {
+			continue
+		}
+		choice := domain.NotificationCategoryPreference{Email: category.Email, InApp: category.InApp}
+		if hadRow {
+			switch kind {
+			case domain.NotificationCallOutcome:
+				choice = domain.NotificationCategoryPreference{Email: pref.CallOutcomesEmail, InApp: pref.CallOutcomesInApp}
+			case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
+				choice = domain.NotificationCategoryPreference{Email: pref.CreditExpiryEmail, InApp: pref.CreditExpiryInApp}
+			}
+		}
+		pref.CategoryPreferences[string(kind)] = choice
+	}
+	syncLegacyPreferenceFields(&pref)
 	return pref, nil
+}
+
+// syncLegacyPreferenceFields keeps the four compatibility booleans as projections of
+// the authoritative per-category map. Credit expiry remains a legacy shared projection:
+// it is on only when both independently controlled credit categories are on.
+func syncLegacyPreferenceFields(pref *domain.NotificationPreference) {
+	if pref == nil {
+		return
+	}
+	if pref.CategoryPreferences == nil {
+		return
+	}
+	if choice, ok := pref.CategoryPreferences[string(domain.NotificationCallOutcome)]; ok {
+		pref.CallOutcomesEmail, pref.CallOutcomesInApp = choice.Email, choice.InApp
+	}
+	expiring, expiringOK := pref.CategoryPreferences[string(domain.NotificationCreditExpiring)]
+	expired, expiredOK := pref.CategoryPreferences[string(domain.NotificationCreditExpired)]
+	if expiringOK && expiredOK {
+		pref.CreditExpiryEmail = expiring.Email && expired.Email
+		pref.CreditExpiryInApp = expiring.InApp && expired.InApp
+	} else if expiringOK {
+		pref.CreditExpiryEmail, pref.CreditExpiryInApp = expiring.Email, expiring.InApp
+	} else if expiredOK {
+		pref.CreditExpiryEmail, pref.CreditExpiryInApp = expired.Email, expired.InApp
+	}
 }
 
 // channelChoice applies the approved classification: required confirmations use the
@@ -637,17 +705,10 @@ func (s *Service) channelChoice(pref domain.NotificationPreference, kind domain.
 	if category.Classification == RequiredConfirmation {
 		return category, true, category.Email, category.InApp
 	}
-	switch kind {
-	case domain.NotificationCallOutcome:
-		return category, true, pref.CallOutcomesEmail, pref.CallOutcomesInApp
-	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
-		return category, true, pref.CreditExpiryEmail, pref.CreditExpiryInApp
-	default:
-		if choice, found := pref.CategoryPreferences[string(kind)]; found {
-			return category, true, choice.Email, choice.InApp
-		}
-		return category, true, category.Email, category.InApp
+	if choice, found := pref.CategoryPreferences[string(kind)]; found {
+		return category, true, choice.Email, choice.InApp
 	}
+	return category, true, category.Email, category.InApp
 }
 
 func (s *Service) emailEnabled(pref domain.NotificationPreference, kind domain.NotificationKind) bool {
@@ -712,13 +773,39 @@ func (s *Service) SavePreference(ctx context.Context, userID domain.UserID, in S
 	if err != nil {
 		return domain.NotificationPreference{}, err
 	}
-	pref := domain.NotificationPreference{
-		UserID: userID, Locale: locale,
-		CallOutcomesEmail: in.CallOutcomesEmail, CallOutcomesInApp: in.CallOutcomesInApp,
-		CreditExpiryEmail: in.CreditExpiryEmail, CreditExpiryInApp: in.CreditExpiryInApp,
-		CategoryPreferences: existing.CategoryPreferences,
-		UpdatedAt:           now,
+	if existing.CategoryPreferences == nil {
+		existing.CategoryPreferences = map[string]domain.NotificationCategoryPreference{}
 	}
+	if len(in.Categories) > 0 {
+		for _, update := range in.Categories {
+			kind := domain.NotificationKind(strings.TrimSpace(update.Kind))
+			category, ok := s.Policy.Category(kind)
+			if !ok {
+				return domain.NotificationPreference{}, ports.ErrInvalidInput
+			}
+			// Required confirmations are not preference-controlled; accepting their
+			// current effective values from a full-page save is harmless, but a client
+			// cannot turn them off.
+			if category.Classification != OptionalService {
+				continue
+			}
+			existing.CategoryPreferences[string(kind)] = domain.NotificationCategoryPreference{
+				Email: update.Email, InApp: update.InApp,
+			}
+		}
+	} else {
+		existing.CategoryPreferences[string(domain.NotificationCallOutcome)] = domain.NotificationCategoryPreference{
+			Email: in.CallOutcomesEmail, InApp: in.CallOutcomesInApp,
+		}
+		credit := domain.NotificationCategoryPreference{Email: in.CreditExpiryEmail, InApp: in.CreditExpiryInApp}
+		existing.CategoryPreferences[string(domain.NotificationCreditExpiring)] = credit
+		existing.CategoryPreferences[string(domain.NotificationCreditExpired)] = credit
+	}
+	pref := existing
+	pref.UserID = userID
+	pref.Locale = locale
+	pref.UpdatedAt = now
+	syncLegacyPreferenceFields(&pref)
 	if err := s.Store.SaveNotificationPreference(ctx, pref); err != nil {
 		return domain.NotificationPreference{}, err
 	}
@@ -950,21 +1037,15 @@ func (s *Service) Unsubscribe(ctx context.Context, token string) (domain.Notific
 		return "", err
 	}
 	category, _ := s.Policy.Category(kind)
-	switch kind {
-	case domain.NotificationCallOutcome:
-		pref.CallOutcomesEmail = false
-	case domain.NotificationCreditExpiring, domain.NotificationCreditExpired:
-		pref.CreditExpiryEmail = false
-	default:
-		choice, found := pref.CategoryPreferences[string(kind)]
-		if !found {
-			choice = domain.NotificationCategoryPreference{Email: category.Email, InApp: category.InApp}
-		}
-		choice.Email = false
-		pref.CategoryPreferences[string(kind)] = choice
+	choice, found := pref.CategoryPreferences[string(kind)]
+	if !found {
+		choice = domain.NotificationCategoryPreference{Email: category.Email, InApp: category.InApp}
 	}
+	choice.Email = false
+	pref.CategoryPreferences[string(kind)] = choice
 	now := s.now()
 	pref.UpdatedAt = now
+	syncLegacyPreferenceFields(&pref)
 	if err := s.Store.SaveNotificationPreference(ctx, pref); err != nil {
 		return "", err
 	}
@@ -1047,6 +1128,9 @@ func (s *Service) deliverOne(ctx context.Context, item domain.EmailOutboxItem, o
 	if err := s.Store.MarkEmailSent(ctx, item.ID, owner, providerID, recipientHash, now); err != nil {
 		return false, err
 	}
+	if err := s.applyPendingFeedbackForProvider(ctx, providerID, now); err != nil {
+		return false, err
+	}
 	s.recordEmail(item.Kind, "sent")
 	s.log().Info("notification email sent", "kind", string(item.Kind), "state", "sent")
 	return true, nil
@@ -1077,21 +1161,82 @@ func (s *Service) ApplyEmailFeedback(ctx context.Context, providerMessageID, kin
 	if kind != "bounce" && kind != "complaint" {
 		return ports.ErrInvalidInput
 	}
-	item, found, err := s.Store.FindEmailByProviderMessageID(ctx, strings.TrimSpace(providerMessageID))
+	providerID := strings.TrimSpace(providerMessageID)
+	if providerID == "" {
+		return nil
+	}
+	now := s.now()
+	item, found, err := s.Store.FindEmailByProviderMessageID(ctx, providerID)
 	if err != nil {
 		return err
 	}
 	if !found || item.RecipientHash == "" {
-		return nil
+		// The provider can deliver a signed feedback event before MarkEmailSent stores
+		// the message id and recipient hash. Keep the safe pending record and apply it
+		// once the outbox row is linked; never silently drop the suppression.
+		return s.Store.RecordPendingEmailFeedback(ctx, providerID, kind, now)
 	}
-	now := s.now()
+	return s.applyFeedbackForItem(ctx, item, kind, now)
+}
+
+func (s *Service) applyFeedbackForItem(ctx context.Context, item domain.EmailOutboxItem, kind string, now time.Time) error {
+	if item.RecipientHash == "" {
+		return s.Store.RecordPendingEmailFeedback(ctx, item.ProviderMessageID, kind, now)
+	}
 	if err := s.Store.RecordEmailSuppression(ctx, domain.EmailSuppression{
 		RecipientHash: item.RecipientHash, Reason: kind, Source: "provider_feedback", CreatedAt: now,
 	}); err != nil {
 		return err
 	}
-	_, err = s.Store.SuppressPendingEmailsByHash(ctx, item.RecipientHash, kind, now)
-	return err
+	if _, err := s.Store.SuppressPendingEmailsByHash(ctx, item.RecipientHash, kind, now); err != nil {
+		return err
+	}
+	// Queued rows for the same owner intentionally have no stored recipient hash yet.
+	// Suppress them only when the current account email still matches the feedback hash;
+	// a changed email must not lose mail that the provider never rejected.
+	if s.Auth != nil && item.UserID != "" {
+		user, err := s.Auth.GetUser(ctx, item.UserID)
+		if err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		if strings.TrimSpace(user.Email) != "" && s.RecipientHash(user.Email) == item.RecipientHash {
+			if _, err := s.Store.SuppressPendingEmailsForUser(ctx, item.UserID, "recipient_suppressed", now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) applyPendingFeedbackForProvider(ctx context.Context, providerID string, now time.Time) error {
+	pending, found, err := s.Store.GetPendingEmailFeedback(ctx, providerID)
+	if err != nil || !found {
+		return err
+	}
+	item, ok, err := s.Store.FindEmailByProviderMessageID(ctx, providerID)
+	if err != nil || !ok || item.RecipientHash == "" {
+		return err
+	}
+	if err := s.applyFeedbackForItem(ctx, item, pending.Kind, now); err != nil {
+		return err
+	}
+	return s.Store.DeletePendingEmailFeedback(ctx, providerID)
+}
+
+func (s *Service) applyPendingEmailFeedback(ctx context.Context, now time.Time, limit int) error {
+	pending, err := s.Store.ListPendingEmailFeedback(ctx, limit)
+	if err != nil {
+		return err
+	}
+	for _, item := range pending {
+		if err := s.applyPendingFeedbackForProvider(ctx, item.ProviderMessageID, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func safeErrorClass(err error) string {

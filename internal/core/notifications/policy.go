@@ -57,6 +57,26 @@ type Policy struct {
 	ReminderLead               time.Duration
 	Categories                 map[domain.NotificationKind]Category
 	Templates                  map[domain.NotificationKind]Template
+	// Confirmations is the validated approved confirmation catalog. A nil slice means
+	// the legacy development/test shape; an empty non-nil slice is a versioned catalog
+	// that approves no confirmation triggers.
+	Confirmations []Confirmation
+}
+
+// Confirmation trigger names are fixed by the implemented withdrawal state source.
+const (
+	ConfirmationTriggerWithdrawalReceived = "withdrawal_received"
+	ConfirmationTriggerWithdrawalStatus   = "withdrawal_status"
+)
+
+// Confirmation is one approved catalog entry: a fixed trigger, optional terminal
+// status, the approved category/template to use, and the minimum delay after the
+// committed occurrence before the confirmation may be enqueued.
+type Confirmation struct {
+	Trigger string
+	Status  string
+	Kind    domain.NotificationKind
+	Delay   time.Duration
 }
 
 type Defaults struct {
@@ -80,9 +100,22 @@ type rawPolicy struct {
 			InApp *bool `json:"in_app"`
 		} `json:"credit_expiry"`
 	} `json:"defaults"`
-	CreditExpiryReminderLead *string                `json:"credit_expiry_reminder_lead,omitempty"`
-	Categories               map[string]rawCategory `json:"categories,omitempty"`
-	Templates                map[string]rawTemplate `json:"templates,omitempty"`
+	CreditExpiryReminderLead *string                 `json:"credit_expiry_reminder_lead,omitempty"`
+	Categories               map[string]rawCategory  `json:"categories,omitempty"`
+	Templates                map[string]rawTemplate  `json:"templates,omitempty"`
+	ConfirmationCatalog      *rawConfirmationCatalog `json:"confirmation_catalog,omitempty"`
+}
+
+type rawConfirmationCatalog struct {
+	Version       *string            `json:"version"`
+	Confirmations *[]rawConfirmation `json:"confirmations"`
+}
+
+type rawConfirmation struct {
+	Trigger *string `json:"trigger"`
+	Status  *string `json:"status,omitempty"`
+	Kind    *string `json:"kind"`
+	Delay   *string `json:"delay,omitempty"`
 }
 
 type rawCategory struct {
@@ -110,6 +143,9 @@ var knownKinds = []domain.NotificationKind{
 	domain.NotificationCreditExpired,
 	domain.NotificationWithdrawalReceived,
 	domain.NotificationWithdrawalStatus,
+	domain.NotificationWithdrawalRefunded,
+	domain.NotificationWithdrawalRejected,
+	domain.NotificationWithdrawalClosedNoRefund,
 }
 
 // NotificationKinds returns a copy of the fixed implemented event set.
@@ -184,12 +220,16 @@ func ParsePolicy(data []byte) (Policy, error) {
 	if raw.ConfirmationCatalogVersion != nil {
 		policy.ConfirmationCatalogVersion = strings.TrimSpace(*raw.ConfirmationCatalogVersion)
 	}
-	extended := raw.Categories != nil || raw.Templates != nil || raw.TemplatesVersion != nil || raw.ConfirmationCatalogVersion != nil
+	extended := raw.Categories != nil || raw.Templates != nil || raw.TemplatesVersion != nil ||
+		raw.ConfirmationCatalogVersion != nil || raw.ConfirmationCatalog != nil
 	if !extended {
 		return policy, nil
 	}
 	if raw.Categories == nil || raw.Templates == nil {
 		return Policy{}, fmt.Errorf("%w: categories and templates are required in a versioned policy", errInvalidPolicy)
+	}
+	if raw.ConfirmationCatalog == nil {
+		return Policy{}, fmt.Errorf("%w: confirmation_catalog is required in a versioned policy", errInvalidPolicy)
 	}
 	if policy.TemplatesVersion == "" {
 		return Policy{}, fmt.Errorf("%w: templates_version is required in a versioned policy", errInvalidPolicy)
@@ -272,7 +312,112 @@ func ParsePolicy(data []byte) (Policy, error) {
 			return Policy{}, fmt.Errorf("%w: template for category %s is required", errInvalidPolicy, kind)
 		}
 	}
+	catalog := raw.ConfirmationCatalog
+	if catalog.Version == nil || strings.TrimSpace(*catalog.Version) == "" ||
+		strings.TrimSpace(*catalog.Version) != policy.ConfirmationCatalogVersion {
+		return Policy{}, fmt.Errorf("%w: confirmation_catalog.version must match confirmation_catalog_version", errInvalidPolicy)
+	}
+	if catalog.Confirmations == nil {
+		return Policy{}, fmt.Errorf("%w: confirmation_catalog.confirmations is required", errInvalidPolicy)
+	}
+	policy.Confirmations = make([]Confirmation, 0, len(*catalog.Confirmations))
+	for _, rawEntry := range *catalog.Confirmations {
+		if rawEntry.Trigger == nil || rawEntry.Kind == nil {
+			return Policy{}, fmt.Errorf("%w: confirmation entry requires trigger and kind", errInvalidPolicy)
+		}
+		entry := Confirmation{
+			Trigger: strings.TrimSpace(*rawEntry.Trigger),
+			Kind:    domain.NotificationKind(strings.TrimSpace(*rawEntry.Kind)),
+		}
+		if rawEntry.Status != nil {
+			entry.Status = strings.TrimSpace(*rawEntry.Status)
+		}
+		if rawEntry.Delay != nil && strings.TrimSpace(*rawEntry.Delay) != "" {
+			delay, err := parseISODuration(strings.TrimSpace(*rawEntry.Delay))
+			if err != nil || delay < 0 {
+				return Policy{}, fmt.Errorf("%w: confirmation delay must be an ISO-8601 duration", errInvalidPolicy)
+			}
+			entry.Delay = delay
+		}
+		policy.Confirmations = append(policy.Confirmations, entry)
+	}
+	if err := policy.ValidateConfirmations(); err != nil {
+		return Policy{}, err
+	}
 	return policy, nil
+}
+
+// ValidateConfirmations validates the approved confirmation catalog against the fixed
+// implemented triggers, allowed status-specific categories and the policy's own
+// categories/templates. Trigger selection, status selection, timing and copy therefore
+// all come from the approved artifact instead of being hardcoded to every terminal
+// status.
+func (p Policy) ValidateConfirmations() error {
+	seen := map[string]bool{}
+	for _, entry := range p.Confirmations {
+		key := entry.Trigger + ":" + entry.Status
+		if seen[key] {
+			return fmt.Errorf("%w: duplicate confirmation trigger %s", errInvalidPolicy, key)
+		}
+		seen[key] = true
+		switch entry.Trigger {
+		case ConfirmationTriggerWithdrawalReceived:
+			if entry.Status != "" {
+				return fmt.Errorf("%w: %s does not take a status", errInvalidPolicy, entry.Trigger)
+			}
+			if entry.Kind != domain.NotificationWithdrawalReceived {
+				return fmt.Errorf("%w: %s must use kind withdrawal_received", errInvalidPolicy, entry.Trigger)
+			}
+		case ConfirmationTriggerWithdrawalStatus:
+			allowedKind := domain.NotificationWithdrawalStatus
+			switch domain.WithdrawalStatus(entry.Status) {
+			case domain.WithdrawalRefunded:
+				allowedKind = domain.NotificationWithdrawalRefunded
+			case domain.WithdrawalRejected:
+				allowedKind = domain.NotificationWithdrawalRejected
+			case domain.WithdrawalClosedNoRefund:
+				allowedKind = domain.NotificationWithdrawalClosedNoRefund
+			default:
+				return fmt.Errorf("%w: withdrawal_status entry has unknown status %q", errInvalidPolicy, entry.Status)
+			}
+			if entry.Kind != domain.NotificationWithdrawalStatus && entry.Kind != allowedKind {
+				return fmt.Errorf("%w: withdrawal_status %s must use kind %s or withdrawal_status", errInvalidPolicy, entry.Status, allowedKind)
+			}
+		default:
+			return fmt.Errorf("%w: unknown confirmation trigger %q", errInvalidPolicy, entry.Trigger)
+		}
+		if entry.Delay < 0 {
+			return fmt.Errorf("%w: confirmation delay must not be negative", errInvalidPolicy)
+		}
+		if _, ok := p.Categories[entry.Kind]; !ok {
+			return fmt.Errorf("%w: confirmation trigger %s requires an approved category and template for %s", errInvalidPolicy, entry.Trigger, entry.Kind)
+		}
+		if _, ok := p.Templates[entry.Kind]; !ok {
+			return fmt.Errorf("%w: confirmation trigger %s requires an approved template for %s", errInvalidPolicy, entry.Trigger, entry.Kind)
+		}
+	}
+	return nil
+}
+
+// ConfirmationFor returns the approved catalog entry for a trigger/status. An empty
+// status matches the receipt trigger; terminal statuses require an exact entry.
+func (p Policy) ConfirmationFor(trigger, status string) (Confirmation, bool) {
+	for _, entry := range p.Confirmations {
+		if entry.Trigger == trigger && entry.Status == status {
+			return entry, true
+		}
+	}
+	return Confirmation{}, false
+}
+
+// HasConfirmationTrigger reports whether the approved catalog enables a trigger.
+func (p Policy) HasConfirmationTrigger(trigger string) bool {
+	for _, entry := range p.Confirmations {
+		if entry.Trigger == trigger {
+			return true
+		}
+	}
+	return false
 }
 
 func hasControl(value string, allowWhitespace bool) bool {
@@ -345,7 +490,7 @@ func (p Policy) Template(kind domain.NotificationKind) (Template, bool) {
 // for the production gate.
 func (p Policy) Versioned() bool {
 	return p.TemplatesVersion != "" && p.ConfirmationCatalogVersion != "" &&
-		len(p.Categories) > 0 && len(p.Templates) > 0
+		len(p.Categories) > 0 && len(p.Templates) > 0 && p.Confirmations != nil
 }
 
 var isoDurationPattern = regexp.MustCompile(`^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$`)

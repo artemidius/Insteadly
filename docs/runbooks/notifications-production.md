@@ -17,13 +17,25 @@ owner/counsel input below is installed and approved.
 
    - `INSTEADLY_NOTIFICATIONS_POLICY_FILE`: a **versioned** policy with
      `version`, `templates_version`, `confirmation_catalog_version`,
-     `defaults`, `categories` and `templates`. Every category needs an explicit
-     `classification` (`optional_service` or `required_confirmation`),
-     `template_version` and `channel_defaults.{email,in_app}`; every template needs a
-     matching `version`, `subject` and `text`. Optional template text must include
-     `{{unsubscribe_url}}`; required confirmation templates must not. Only
-     `{{app_origin}}` and `{{unsubscribe_url}}` placeholders are accepted. No final
-     copy is built into the binary.
+     `defaults`, `categories`, `templates` and `confirmation_catalog`. Every category
+     needs an explicit `classification` (`optional_service` or
+     `required_confirmation`), `template_version` and
+     `channel_defaults.{email,in_app}`; every template needs a matching `version`,
+     `subject` and `text`. Optional template text must include `{{unsubscribe_url}}`;
+     required confirmation templates must not. Only `{{app_origin}}` and
+     `{{unsubscribe_url}}` placeholders are accepted. No final copy is built into the
+     binary.
+   - The validated `confirmation_catalog` artifact has `version` (which must match the
+     top-level `confirmation_catalog_version`) and `confirmations`, a list of approved
+     entries: `trigger`, optional `status`, `kind` and optional `delay` (ISO-8601, from
+     the committed occurrence before enqueueing). Fixed triggers are
+     `withdrawal_received` (no status, kind `withdrawal_received`) and
+     `withdrawal_status` (status `refunded`, `rejected` or `closed_no_refund`, kind
+     `withdrawal_status` or the status-specific `withdrawal_refunded`,
+     `withdrawal_rejected`, `withdrawal_closed_no_refund`). Duplicate trigger/status
+     entries, unknown triggers/statuses/kinds, unapproved categories/templates and
+     invalid delays fail parsing. A status or delay absent from the catalog is never
+     triggered; approved status-specific kinds select their own approved template copy.
    - `INSTEADLY_NOTIFICATIONS_APPROVAL_FILE`: strict JSON with
      `policy_version`, `templates_version`, `confirmation_catalog_version`,
      `terms_version`, `privacy_version`, `approved_by` and `approved_at` (RFC3339).
@@ -49,13 +61,17 @@ and monitor address before any live send.
 ## Implemented categories and triggers (Stage 7E PR1)
 
 - Existing optional categories: `call_outcome`, `credit_expiring`, `credit_expired`.
-- Approved confirmation categories implemented now: `withdrawal_received` (committed
-  withdrawal request creation) and `withdrawal_status` (committed terminal status).
-  Their fixed dedupe keys are `withdrawal_received:<request_id>` and
-  `withdrawal_status:<request_id>`; events are derived by a watermark sweep over
-  committed state, never inside the withdrawal transaction. A replay or a later status
-  change for the same request cannot duplicate the confirmation. A newly added trigger
-  starts at enablement time and never backfills historical withdrawals.
+- Confirmation triggers come only from the validated approved
+  `confirmation_catalog`: `withdrawal_received` (committed withdrawal request
+  creation) and `withdrawal_status` (approved terminal statuses only, with optional
+  timing and status-specific kind/copy). Fixed dedupe keys are
+  `withdrawal_received:<request_id>` and `withdrawal_status:<request_id>`; events are
+  derived by a watermark sweep over committed state, never inside the withdrawal
+  transaction. A replay or later status change cannot duplicate the confirmation.
+  Enablement is tracked atomically with the source watermark: first enablement and
+  re-enablement after a disabled period start at enablement time, so disabled-period
+  withdrawals are never backfilled. The initial enablement happens at service start,
+  before the first tick.
 - Support-intake and account-deletion confirmations are not added by this PR. Any such
   category requires the later service implementation, approved copy and, for deletion,
   an explicit counsel decision; the safe default remains no post-deletion email.
@@ -79,9 +95,15 @@ available when email is disabled.
   the same URL) turns email off for that optional category and cancels queued mail for
   it. Required confirmations return 400 and are unchanged.
 - In-account preferences remain at
-  `GET/PUT /api/v1/account/notification-preferences`; the response also carries each
-  category's classification so the UI cannot present a required confirmation as
-  optional. The email footer/preferences-link copy must come from the approved template.
+  `GET/PUT /api/v1/account/notification-preferences`. The response carries each policy
+  category's authoritative classification and effective channel state; the PUT accepts
+  a generic `categories` list (`kind`, `email`, `in_app`) for optional categories,
+  including newly approved optional confirmations, and the legacy four booleans remain
+  accepted for compatibility (they map to `call_outcome` and both legacy credit kinds).
+  Required confirmations ignore opt-out attempts. The UI reads effective category
+  state, so required checkboxes show their approved effective values and cannot be
+  changed. Re-enabling an optional category in the account reverses an unsubscribe.
+  The email footer/preferences-link copy must come from the approved template.
 
 ## Resend feedback webhook
 
@@ -90,7 +112,11 @@ available when email is disabled.
 - The secret must be the Resend/Svix `whsec_...` value. The handler verifies the
   Svix-style signature and timestamp tolerance, maps `email.bounced`/`email.complained`
   `data.email_id` through `ApplyEmailFeedback`, records a keyed suppression and
-  suppresses queued rows for that hash. Unknown event types are acknowledged with no
+  suppresses queued rows. Signed feedback that arrives before the outbox row stores the
+  provider id/hash is held as a safe pending provider-id record and applied once the
+  row is linked (or on the next dispatcher pass); no recipient content is stored.
+  Queued rows for the same current recipient are suppressed safely, while a changed
+  email does not lose unrelated mail. Unknown event types are acknowledged with no
   side effect; malformed or unsigned requests change nothing and return 4xx.
 - Never log recipients, subjects, bodies, provider payloads, signatures or secrets.
   Event payloads are bounded and not retained. Replays are idempotent through the

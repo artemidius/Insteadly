@@ -62,12 +62,20 @@ func categoryViews(categories []notifications.CategoryPreference) []notification
 	return out
 }
 
+type notificationCategoryUpdate struct {
+	Kind           string `json:"kind"`
+	Classification string `json:"classification,omitempty"`
+	Email          bool   `json:"email"`
+	InApp          bool   `json:"in_app"`
+}
+
 type notificationPreferenceUpdate struct {
-	Locale            string `json:"locale"`
-	CallOutcomesEmail bool   `json:"call_outcomes_email"`
-	CallOutcomesInApp bool   `json:"call_outcomes_in_app"`
-	CreditExpiryEmail bool   `json:"credit_expiry_email"`
-	CreditExpiryInApp bool   `json:"credit_expiry_in_app"`
+	Locale            string                       `json:"locale"`
+	CallOutcomesEmail bool                         `json:"call_outcomes_email"`
+	CallOutcomesInApp bool                         `json:"call_outcomes_in_app"`
+	CreditExpiryEmail bool                         `json:"credit_expiry_email"`
+	CreditExpiryInApp bool                         `json:"credit_expiry_in_app"`
+	Categories        []notificationCategoryUpdate `json:"categories,omitempty"`
 }
 
 func (a *API) notificationsForRequest(w http.ResponseWriter, r *http.Request) bool {
@@ -164,13 +172,17 @@ func (a *API) updateNotificationPreferences(w http.ResponseWriter, r *http.Reque
 	if !a.decodeStrictJSONMax(w, r, &req, maxNotificationBodyBytes) {
 		return
 	}
-	pref, err := a.app.Notifications.SavePreference(r.Context(), user.ID, struct {
-		Locale            string `json:"locale"`
-		CallOutcomesEmail bool   `json:"call_outcomes_email"`
-		CallOutcomesInApp bool   `json:"call_outcomes_in_app"`
-		CreditExpiryEmail bool   `json:"credit_expiry_email"`
-		CreditExpiryInApp bool   `json:"credit_expiry_in_app"`
-	}(req))
+	categories := make([]notifications.CategoryPreferenceInput, 0, len(req.Categories))
+	for _, category := range req.Categories {
+		categories = append(categories, notifications.CategoryPreferenceInput{
+			Kind: category.Kind, Email: category.Email, InApp: category.InApp,
+		})
+	}
+	pref, err := a.app.Notifications.SavePreference(r.Context(), user.ID, notifications.SavePreferenceInput{
+		Locale: req.Locale, CallOutcomesEmail: req.CallOutcomesEmail, CallOutcomesInApp: req.CallOutcomesInApp,
+		CreditExpiryEmail: req.CreditExpiryEmail, CreditExpiryInApp: req.CreditExpiryInApp,
+		Categories: categories,
+	})
 	if err != nil {
 		a.writeNotificationsError(w, r, err)
 		return

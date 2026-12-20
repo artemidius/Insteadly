@@ -43,10 +43,20 @@ type NotificationStore interface {
 	RecordEmailSuppression(ctx context.Context, suppression domain.EmailSuppression) error
 	FindEmailSuppression(ctx context.Context, recipientHash string) (domain.EmailSuppression, bool, error)
 	SuppressPendingEmailsByHash(ctx context.Context, recipientHash, reason string, now time.Time) (int, error)
+	SuppressPendingEmailsForUser(ctx context.Context, userID domain.UserID, reason string, now time.Time) (int, error)
+	RecordPendingEmailFeedback(ctx context.Context, providerMessageID, kind string, now time.Time) error
+	GetPendingEmailFeedback(ctx context.Context, providerMessageID string) (domain.PendingEmailFeedback, bool, error)
+	ListPendingEmailFeedback(ctx context.Context, limit int) ([]domain.PendingEmailFeedback, error)
+	DeletePendingEmailFeedback(ctx context.Context, providerMessageID string) error
 
 	GetSourceWatermark(ctx context.Context, source string) (SourceWatermark, bool, error)
 	InitSourceWatermark(ctx context.Context, source string, at time.Time) error
 	SetSourceWatermark(ctx context.Context, source string, at time.Time, id string) error
+	// SyncSourceEnablement atomically records whether a trigger is enabled and, on
+	// first enablement or re-enablement after a disabled period, resets the trigger's
+	// source watermark to now so the disabled period is never backfilled. The marker is
+	// a source-state row, not user data.
+	SyncSourceEnablement(ctx context.Context, marker, source string, enabled bool, now time.Time) error
 
 	ClaimNotificationDispatchLease(ctx context.Context, owner string, now, until time.Time) (bool, error)
 	ReleaseNotificationDispatchLease(ctx context.Context, owner string) error

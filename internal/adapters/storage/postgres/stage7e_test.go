@@ -39,14 +39,56 @@ func TestStage7ENotificationCategoryPreferencesAndWithdrawalFacts(t *testing.T) 
 		t.Fatalf("category preferences = %+v, %v, %v", got, ok, err)
 	}
 
-	// The new approved confirmation kind and subject type pass the migration checks.
-	if created, err := store.EnqueueNotification(ctx, domain.NotificationEvent{
-		ID: domain.NewNotificationEventID(), UserID: user.ID,
-		Kind: domain.NotificationWithdrawalReceived, SubjectType: domain.NotificationSubjectWithdrawalRequest,
-		SubjectID: "pg-withdrawal-receipt", OccurredAt: now, CreatedAt: now,
-		DedupeKey: "withdrawal_received:pg-withdrawal-receipt",
-	}, ports.NotificationChannels{InApp: true, Email: true}); err != nil || !created {
-		t.Fatalf("confirmation enqueue = %v, %v", created, err)
+	// Enablement reset is atomic and re-enablement restarts at its enablement time.
+	if err := store.SyncSourceEnablement(ctx, "enable:test", "test-source", true, now); err != nil {
+		t.Fatal(err)
+	}
+	if wm, ok, err := store.GetSourceWatermark(ctx, "test-source"); err != nil || !ok || !wm.At.Equal(now) {
+		t.Fatalf("enablement watermark = %+v, %v, %v", wm, ok, err)
+	}
+	if err := store.SetSourceWatermark(ctx, "test-source", now.Add(time.Minute), "event-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SyncSourceEnablement(ctx, "enable:test", "test-source", false, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	reenabled := now.Add(3 * time.Minute)
+	if err := store.SyncSourceEnablement(ctx, "enable:test", "test-source", true, reenabled); err != nil {
+		t.Fatal(err)
+	}
+	if wm, ok, err := store.GetSourceWatermark(ctx, "test-source"); err != nil || !ok || !wm.At.Equal(reenabled) || wm.ID != "" {
+		t.Fatalf("re-enablement watermark = %+v, %v, %v", wm, ok, err)
+	}
+
+	// The new approved confirmation kinds and subject type pass the migration checks.
+	for _, kind := range []domain.NotificationKind{
+		domain.NotificationWithdrawalReceived, domain.NotificationWithdrawalStatus,
+		domain.NotificationWithdrawalRefunded, domain.NotificationWithdrawalRejected,
+		domain.NotificationWithdrawalClosedNoRefund,
+	} {
+		if created, err := store.EnqueueNotification(ctx, domain.NotificationEvent{
+			ID: domain.NewNotificationEventID(), UserID: user.ID,
+			Kind: kind, SubjectType: domain.NotificationSubjectWithdrawalRequest,
+			SubjectID: "pg-" + string(kind), OccurredAt: now, CreatedAt: now,
+			DedupeKey: string(kind) + ":pg-" + string(kind),
+		}, ports.NotificationChannels{InApp: true, Email: true}); err != nil || !created {
+			t.Fatalf("confirmation enqueue %s = %v, %v", kind, created, err)
+		}
+	}
+	if err := store.RecordPendingEmailFeedback(ctx, "provider-pg-early", "bounce", now); err != nil {
+		t.Fatal(err)
+	}
+	if pending, found, err := store.GetPendingEmailFeedback(ctx, "provider-pg-early"); err != nil || !found || pending.Kind != "bounce" {
+		t.Fatalf("pending feedback = %+v, %v, %v", pending, found, err)
+	}
+	if pending, err := store.ListPendingEmailFeedback(ctx, 10); err != nil || len(pending) != 1 {
+		t.Fatalf("pending feedback list = %+v, %v", pending, err)
+	}
+	if err := store.DeletePendingEmailFeedback(ctx, "provider-pg-early"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.GetPendingEmailFeedback(ctx, "provider-pg-early"); err != nil || found {
+		t.Fatalf("pending feedback not deleted: found=%v err=%v", found, err)
 	}
 
 	cat, err := cataloguefixture.New()

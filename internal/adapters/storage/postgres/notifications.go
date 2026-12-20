@@ -629,3 +629,108 @@ func (s *Store) ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time
 	}
 	return facts, rows.Err()
 }
+
+func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string, enabled bool, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	now = now.UTC()
+	var markerID string
+	err = tx.QueryRow(ctx, `SELECT watermark_id FROM notification_source_state WHERE source=$1 FOR UPDATE`, marker).Scan(&markerID)
+	markerExists := true
+	if errors.Is(err, pgx.ErrNoRows) {
+		markerExists = false
+	} else if err != nil {
+		return err
+	}
+	if enabled {
+		if !markerExists || markerID != "enabled" {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'',$3)
+				ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id='', updated_at=EXCLUDED.updated_at`,
+				source, now, now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'enabled',$3)
+				ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id='enabled', updated_at=EXCLUDED.updated_at`,
+				marker, now, now); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `
+			INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+			VALUES ($1,$2,'',$3)
+			ON CONFLICT (source) DO NOTHING`, source, now, now); err != nil {
+			return err
+		}
+	} else if markerExists && markerID == "enabled" {
+		if _, err := tx.Exec(ctx, `UPDATE notification_source_state SET watermark_id='disabled', updated_at=$2 WHERE source=$1`, marker, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) SuppressPendingEmailsForUser(ctx context.Context, userID domain.UserID, reason string, now time.Time) (int, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE notification_email_outbox
+		SET state='suppressed', last_error_class=$2, updated_at=$3
+		WHERE user_id=$1 AND state IN ('pending','retry')`, string(userID), reason, now.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+func (s *Store) RecordPendingEmailFeedback(ctx context.Context, providerMessageID, kind string, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO email_feedback_pending (provider_message_id, kind, created_at)
+		VALUES ($1,$2,$3) ON CONFLICT (provider_message_id) DO NOTHING`,
+		providerMessageID, kind, now.UTC())
+	return err
+}
+
+func (s *Store) GetPendingEmailFeedback(ctx context.Context, providerMessageID string) (domain.PendingEmailFeedback, bool, error) {
+	var item domain.PendingEmailFeedback
+	err := s.pool.QueryRow(ctx, `
+		SELECT provider_message_id, kind, created_at FROM email_feedback_pending WHERE provider_message_id=$1`,
+		providerMessageID).Scan(&item.ProviderMessageID, &item.Kind, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PendingEmailFeedback{}, false, nil
+	}
+	if err != nil {
+		return domain.PendingEmailFeedback{}, false, err
+	}
+	return item, true, nil
+}
+
+func (s *Store) ListPendingEmailFeedback(ctx context.Context, limit int) ([]domain.PendingEmailFeedback, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT provider_message_id, kind, created_at FROM email_feedback_pending
+		ORDER BY created_at, provider_message_id LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.PendingEmailFeedback, 0)
+	for rows.Next() {
+		var item domain.PendingEmailFeedback
+		if err := rows.Scan(&item.ProviderMessageID, &item.Kind, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeletePendingEmailFeedback(ctx context.Context, providerMessageID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM email_feedback_pending WHERE provider_message_id=$1`, providerMessageID)
+	return err
+}

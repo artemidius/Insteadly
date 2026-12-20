@@ -4,7 +4,12 @@ import { api, errorMessage } from '../api'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
 import { PageHeader } from '../shell/AppShell'
-import type { NotificationItem, NotificationPreferences, NotificationPreferenceUpdate } from '../types'
+import type {
+  NotificationCategoryPreference,
+  NotificationItem,
+  NotificationPreferences,
+  NotificationPreferenceUpdate,
+} from '../types'
 
 function kindLabel(t: (key: string) => string, kind: NotificationItem['kind']): string {
   switch (kind) {
@@ -16,9 +21,62 @@ function kindLabel(t: (key: string) => string, kind: NotificationItem['kind']): 
       return t('notifications_kind_withdrawal_received')
     case 'withdrawal_status':
       return t('notifications_kind_withdrawal_status')
+    case 'withdrawal_refunded':
+      return t('notifications_kind_withdrawal_refunded')
+    case 'withdrawal_rejected':
+      return t('notifications_kind_withdrawal_rejected')
+    case 'withdrawal_closed_no_refund':
+      return t('notifications_kind_withdrawal_closed_no_refund')
     default:
       return t('notifications_kind_credit_expired')
   }
+}
+
+function categoryLabel(t: (key: string) => string, kind: NotificationCategoryPreference['kind']): string {
+  switch (kind) {
+    case 'call_outcome':
+      return t('notifications_call_outcomes')
+    case 'credit_expiring':
+      return t('notifications_kind_credit_expiring')
+    case 'credit_expired':
+      return t('notifications_kind_credit_expired')
+    case 'withdrawal_received':
+      return t('notifications_kind_withdrawal_received')
+    case 'withdrawal_status':
+      return t('notifications_kind_withdrawal_status')
+    case 'withdrawal_refunded':
+      return t('notifications_kind_withdrawal_refunded')
+    case 'withdrawal_rejected':
+      return t('notifications_kind_withdrawal_rejected')
+    case 'withdrawal_closed_no_refund':
+      return t('notifications_kind_withdrawal_closed_no_refund')
+    default:
+      return String(kind).replace(/_/g, ' ')
+  }
+}
+
+function effectiveCategories(prefs: NotificationPreferences): NotificationCategoryPreference[] {
+  if (prefs.categories?.length) return prefs.categories
+  return [
+    {
+      kind: 'call_outcome',
+      classification: 'optional_service',
+      email: prefs.call_outcomes_email,
+      in_app: prefs.call_outcomes_in_app,
+    },
+    {
+      kind: 'credit_expiring',
+      classification: 'optional_service',
+      email: prefs.credit_expiry_email,
+      in_app: prefs.credit_expiry_in_app,
+    },
+    {
+      kind: 'credit_expired',
+      classification: 'optional_service',
+      email: prefs.credit_expiry_email,
+      in_app: prefs.credit_expiry_in_app,
+    },
+  ]
 }
 
 function outcomeLabel(t: (key: string) => string, outcome?: NotificationItem['outcome']): string {
@@ -66,9 +124,14 @@ export function NotificationsPage() {
     void load()
   }, [load])
 
-  const toggle = (key: keyof Omit<NotificationPreferenceUpdate, 'locale'>) => {
+  const toggleCategory = (kind: NotificationCategoryPreference['kind'], channel: 'email' | 'in_app') => {
     if (!prefs) return
-    setPrefs({ ...prefs, [key]: !prefs[key] })
+    setPrefs({
+      ...prefs,
+      categories: effectiveCategories(prefs).map((category) =>
+        category.kind === kind ? { ...category, [channel]: !category[channel] } : category,
+      ),
+    })
     setSaved(false)
   }
 
@@ -78,13 +141,22 @@ export function NotificationsPage() {
     setSaveError(null)
     setSaved(false)
     try {
-      const updated = await api.updateNotificationPreferences({
+      const categories = effectiveCategories(prefs)
+      const byKind = (kind: string) => categories.find((category) => category.kind === kind)
+      const update: NotificationPreferenceUpdate = {
         locale: prefs.locale,
-        call_outcomes_email: prefs.call_outcomes_email,
-        call_outcomes_in_app: prefs.call_outcomes_in_app,
-        credit_expiry_email: prefs.credit_expiry_email,
-        credit_expiry_in_app: prefs.credit_expiry_in_app,
-      })
+        call_outcomes_email: byKind('call_outcome')?.email ?? prefs.call_outcomes_email,
+        call_outcomes_in_app: byKind('call_outcome')?.in_app ?? prefs.call_outcomes_in_app,
+        credit_expiry_email: Boolean(byKind('credit_expiring')?.email && byKind('credit_expired')?.email),
+        credit_expiry_in_app: Boolean(byKind('credit_expiring')?.in_app && byKind('credit_expired')?.in_app),
+        categories: categories.map((category) => ({
+          kind: category.kind,
+          classification: category.classification,
+          email: category.email,
+          in_app: category.in_app,
+        })),
+      }
+      const updated = await api.updateNotificationPreferences(update)
       setPrefs(updated)
       setSaved(true)
     } catch (err) {
@@ -115,14 +187,7 @@ export function NotificationsPage() {
   }
 
   const locales = prefs?.reviewed_locales?.length ? prefs.reviewed_locales : prefs ? [prefs.locale] : []
-  const required = (kinds: string[]) =>
-    Boolean(
-      prefs?.categories?.some(
-        (category) => kinds.includes(category.kind) && category.classification === 'required_confirmation',
-      ),
-    )
-  const callOutcomesRequired = required(['call_outcome'])
-  const creditExpiryRequired = required(['credit_expiring', 'credit_expired'])
+  const categories = prefs ? effectiveCategories(prefs) : []
 
   return (
     <div className="app-page">
@@ -179,50 +244,33 @@ export function NotificationsPage() {
           <section aria-labelledby="notification-preferences">
             <h2 id="notification-preferences">{t('notifications_preferences_title')}</h2>
             {!prefs.email_available && <p className="muted">{t('notifications_email_unavailable')}</p>}
-            <fieldset>
-              <legend>{t('notifications_call_outcomes')}</legend>
-              {callOutcomesRequired && <p className="muted">{t('notifications_required_note')}</p>}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={prefs.call_outcomes_email}
-                  disabled={callOutcomesRequired}
-                  onChange={() => toggle('call_outcomes_email')}
-                />
-                {t('notifications_email')}
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={prefs.call_outcomes_in_app}
-                  disabled={callOutcomesRequired}
-                  onChange={() => toggle('call_outcomes_in_app')}
-                />
-                {t('notifications_in_app')}
-              </label>
-            </fieldset>
-            <fieldset>
-              <legend>{t('notifications_credit_expiry')}</legend>
-              {creditExpiryRequired && <p className="muted">{t('notifications_required_note')}</p>}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={prefs.credit_expiry_email}
-                  disabled={creditExpiryRequired}
-                  onChange={() => toggle('credit_expiry_email')}
-                />
-                {t('notifications_email')}
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={prefs.credit_expiry_in_app}
-                  disabled={creditExpiryRequired}
-                  onChange={() => toggle('credit_expiry_in_app')}
-                />
-                {t('notifications_in_app')}
-              </label>
-            </fieldset>
+            {categories.map((category) => {
+              const required = category.classification === 'required_confirmation'
+              return (
+                <fieldset key={category.kind}>
+                  <legend>{categoryLabel(t, category.kind)}</legend>
+                  {required && <p className="muted">{t('notifications_required_note')}</p>}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={category.email}
+                      disabled={required}
+                      onChange={() => toggleCategory(category.kind, 'email')}
+                    />
+                    {t('notifications_email')}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={category.in_app}
+                      disabled={required}
+                      onChange={() => toggleCategory(category.kind, 'in_app')}
+                    />
+                    {t('notifications_in_app')}
+                  </label>
+                </fieldset>
+              )
+            })}
             <label htmlFor="notification-locale">{t('notifications_locale')}</label>
             <select
               id="notification-locale"

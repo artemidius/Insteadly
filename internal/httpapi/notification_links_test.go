@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -29,13 +30,21 @@ func versionedHTTPPolicy(t *testing.T) notifications.Policy {
       "categories": {
         "call_outcome": {"classification": "optional_service", "template_version": "tpl-call", "channel_defaults": {"email": true, "in_app": true}},
         "credit_expiring": {"classification": "optional_service", "template_version": "tpl-credit", "channel_defaults": {"email": true, "in_app": true}},
-        "credit_expired": {"classification": "optional_service", "template_version": "tpl-credit", "channel_defaults": {"email": true, "in_app": true}}
+        "credit_expired": {"classification": "optional_service", "template_version": "tpl-credit", "channel_defaults": {"email": true, "in_app": true}},
+        "withdrawal_received": {"classification": "optional_service", "template_version": "tpl-received", "channel_defaults": {"email": true, "in_app": true}},
+        "withdrawal_status": {"classification": "required_confirmation", "template_version": "tpl-status", "channel_defaults": {"email": true, "in_app": true}}
       },
       "templates": {
         "call_outcome": {"version": "tpl-call", "subject": "Synthetic call", "text": "Synthetic call {{app_origin}}/app/requests {{unsubscribe_url}}"},
         "credit_expiring": {"version": "tpl-credit", "subject": "Synthetic credit", "text": "Synthetic credit {{app_origin}}/app/credits {{unsubscribe_url}}"},
-        "credit_expired": {"version": "tpl-credit", "subject": "Synthetic credit", "text": "Synthetic credit {{app_origin}}/app/credits {{unsubscribe_url}}"}
-      }
+        "credit_expired": {"version": "tpl-credit", "subject": "Synthetic credit", "text": "Synthetic credit {{app_origin}}/app/credits {{unsubscribe_url}}"},
+        "withdrawal_received": {"version": "tpl-received", "subject": "Synthetic receipt", "text": "Synthetic receipt {{unsubscribe_url}}"},
+        "withdrawal_status": {"version": "tpl-status", "subject": "Synthetic status", "text": "Synthetic status wording."}
+      },
+      "confirmation_catalog": {"version": "http-confirmations-1", "confirmations": [
+        {"trigger": "withdrawal_received", "kind": "withdrawal_received"},
+        {"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"}
+      ]}
     }`))
 	if err != nil {
 		t.Fatalf("ParsePolicy: %v", err)
@@ -184,7 +193,25 @@ func TestSignedResendFeedbackWebhookSuppressesRecipient(t *testing.T) {
 	if _, found, err := store.FindEmailSuppression(t.Context(), hash); err != nil || !found {
 		t.Fatalf("signed bounce did not suppress: found=%v err=%v", found, err)
 	}
-	// A repeated signed event is idempotent and an unsigned event changes nothing.
+	// A repeated signed event is idempotent.
+	replay, _ := http.NewRequest(http.MethodPost, ts.URL+"/webhooks/email/resend", strings.NewReader(string(body)))
+	for name, values := range headers {
+		for _, value := range values {
+			replay.Header.Add(name, value)
+		}
+	}
+	replayResp, err := ts.Client().Do(replay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replayResp.Body.Close()
+	if replayResp.StatusCode != http.StatusOK {
+		t.Fatalf("signed replay status = %d", replayResp.StatusCode)
+	}
+	if _, found, err := store.FindEmailSuppression(t.Context(), hash); err != nil || !found {
+		t.Fatalf("signed replay removed suppression: found=%v err=%v", found, err)
+	}
+	// An unsigned event changes nothing.
 	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/webhooks/email/resend", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	resp2, err := ts.Client().Do(req)
@@ -194,5 +221,63 @@ func TestSignedResendFeedbackWebhookSuppressesRecipient(t *testing.T) {
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unsigned webhook status = %d", resp2.StatusCode)
+	}
+}
+
+func TestNotificationPreferencesAreGenericAcrossPolicyCategories(t *testing.T) {
+	ts, a, provider, _, store := newFirebaseServer(t, nil)
+	attachVersionedNotifications(t, a, store)
+	cookie, _ := signedInFirebase(t, ts, provider, "generic-pref-uid", "generic-pref@example.test")
+	// The required confirmation ignores an attempted opt-out; the optional new category
+	// is accepted and can be turned back on.
+	update := `{"locale":"en","categories":[{"kind":"withdrawal_received","email":false,"in_app":true},{"kind":"withdrawal_status","email":false,"in_app":false}]}`
+	resp := doWithCookie(t, ts, http.MethodPut, "/api/v1/account/notification-preferences", update, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("generic update status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	var prefs struct {
+		Categories []struct {
+			Kind           string `json:"kind"`
+			Classification string `json:"classification"`
+			Email          bool   `json:"email"`
+			InApp          bool   `json:"in_app"`
+		} `json:"categories"`
+		CallOutcomesInApp bool `json:"call_outcomes_in_app"`
+	}
+	body := readBody(t, resp)
+	if err := json.Unmarshal([]byte(body), &prefs); err != nil {
+		t.Fatal(err)
+	}
+	byKind := map[string]struct {
+		classification string
+		email, inApp   bool
+	}{}
+	for _, category := range prefs.Categories {
+		byKind[category.Kind] = struct {
+			classification string
+			email, inApp   bool
+		}{category.Classification, category.Email, category.InApp}
+	}
+	if byKind["withdrawal_received"].classification != "optional_service" || byKind["withdrawal_received"].email {
+		t.Fatalf("optional new category update = %+v", byKind["withdrawal_received"])
+	}
+	if byKind["withdrawal_status"].classification != "required_confirmation" || !byKind["withdrawal_status"].email || !byKind["withdrawal_status"].inApp {
+		t.Fatalf("required new category was opted out = %+v", byKind["withdrawal_status"])
+	}
+	// Reverse the optional preference on the same generic endpoint.
+	update = `{"locale":"en","categories":[{"kind":"withdrawal_received","email":true,"in_app":true}]}`
+	resp = doWithCookie(t, ts, http.MethodPut, "/api/v1/account/notification-preferences", update, cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("generic reversal status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	body = readBody(t, resp)
+	if !strings.Contains(body, `"kind":"withdrawal_received"`) || !strings.Contains(body, `"email":true`) {
+		t.Fatalf("generic reversal response = %s", body)
+	}
+	// Unknown categories are strict input errors.
+	resp = doWithCookie(t, ts, http.MethodPut, "/api/v1/account/notification-preferences",
+		`{"locale":"en","categories":[{"kind":"invented_category","email":true,"in_app":true}]}`, cookie)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown category status = %d", resp.StatusCode)
 	}
 }

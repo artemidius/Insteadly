@@ -6,11 +6,14 @@ import "time"
 type NotificationKind string
 
 const (
-	NotificationCallOutcome        NotificationKind = "call_outcome"
-	NotificationCreditExpiring     NotificationKind = "credit_expiring"
-	NotificationCreditExpired      NotificationKind = "credit_expired"
-	NotificationWithdrawalReceived NotificationKind = "withdrawal_received"
-	NotificationWithdrawalStatus   NotificationKind = "withdrawal_status"
+	NotificationCallOutcome              NotificationKind = "call_outcome"
+	NotificationCreditExpiring           NotificationKind = "credit_expiring"
+	NotificationCreditExpired            NotificationKind = "credit_expired"
+	NotificationWithdrawalReceived       NotificationKind = "withdrawal_received"
+	NotificationWithdrawalStatus         NotificationKind = "withdrawal_status"
+	NotificationWithdrawalRefunded       NotificationKind = "withdrawal_refunded"
+	NotificationWithdrawalRejected       NotificationKind = "withdrawal_rejected"
+	NotificationWithdrawalClosedNoRefund NotificationKind = "withdrawal_closed_no_refund"
 )
 
 // NotificationOutcome is the safe call-outcome category. Detail/fail text, practice,
@@ -113,6 +116,15 @@ type EmailOutboxItem struct {
 	CreatedAt         time.Time        `json:"created_at"`
 	UpdatedAt         time.Time        `json:"updated_at"`
 	SentAt            *time.Time       `json:"sent_at,omitempty"`
+}
+
+// PendingEmailFeedback stores a signed provider feedback event whose provider message
+// id has not yet been linked to an outbox row. It carries no recipient, subject, body or
+// provider payload and is cleared once applied.
+type PendingEmailFeedback struct {
+	ProviderMessageID string    `json:"provider_message_id"`
+	Kind              string    `json:"kind"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 // EmailSuppression is a keyed recipient hash only, never a raw address.

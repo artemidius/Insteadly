@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '../i18n'
@@ -34,9 +34,11 @@ function installFetch(options: { empty?: boolean; fail?: boolean; emailAvailable
     email_available: options.emailAvailable ?? false,
     categories: options.required
       ? [
-          { kind: 'call_outcome', classification: 'required_confirmation', email: true, in_app: true },
-          { kind: 'credit_expiring', classification: 'required_confirmation', email: true, in_app: true },
-          { kind: 'credit_expired', classification: 'required_confirmation', email: true, in_app: true },
+          { kind: 'call_outcome', classification: 'required_confirmation', email: true, in_app: false },
+          { kind: 'credit_expiring', classification: 'required_confirmation', email: true, in_app: false },
+          { kind: 'credit_expired', classification: 'required_confirmation', email: false, in_app: true },
+          { kind: 'withdrawal_received', classification: 'required_confirmation', email: true, in_app: true },
+          { kind: 'withdrawal_status', classification: 'required_confirmation', email: true, in_app: false },
         ]
       : undefined,
   }
@@ -123,13 +125,26 @@ describe('NotificationsPage', () => {
     await waitFor(() => expect(screen.getByText('Read')).toBeInTheDocument())
   })
 
-  it('marks required confirmations as not optional in preferences', async () => {
+  it('uses effective category state for required confirmations', async () => {
     vi.stubGlobal('fetch', installFetch({ empty: true, required: true }))
     renderPage()
     await waitFor(() => expect(screen.getByText('No notifications yet.')).toBeInTheDocument())
-    expect(screen.getAllByText('Required account confirmations are always sent.')).toHaveLength(2)
-    expect(screen.getAllByLabelText('Email')[0]).toBeDisabled()
-    expect(screen.getAllByLabelText('In app')[0]).toBeDisabled()
+    expect(screen.getAllByText('Required account confirmations are always sent.')).toHaveLength(5)
+    // Effective required state wins over the legacy saved boolean (which is false here).
+    const callGroup = screen.getByRole('group', { name: 'Call outcomes' })
+    expect(within(callGroup).getByLabelText('Email')).toBeChecked()
+    expect(within(callGroup).getByLabelText('Email')).toBeDisabled()
+    expect(within(callGroup).getByLabelText('In app')).not.toBeChecked()
+    expect(within(callGroup).getByLabelText('In app')).toBeDisabled()
+    // Required withdrawal confirmations are surfaced with their approved effective state.
+    const receivedGroup = screen.getByRole('group', { name: 'Withdrawal request received' })
+    expect(within(receivedGroup).getByLabelText('Email')).toBeChecked()
+    expect(within(receivedGroup).getByLabelText('Email')).toBeDisabled()
+    expect(within(receivedGroup).getByLabelText('In app')).toBeChecked()
+    expect(within(receivedGroup).getByLabelText('In app')).toBeDisabled()
+    const statusGroup = screen.getByRole('group', { name: 'Withdrawal update' })
+    expect(within(statusGroup).getByLabelText('Email')).toBeChecked()
+    expect(within(statusGroup).getByLabelText('In app')).not.toBeChecked()
   })
 
   it('shows a safe error state', async () => {

@@ -17,13 +17,14 @@ import (
 // notificationState is the local development/e2e equivalent of migration 0009. It is
 // not a production system of record and stores no recipient address or message content.
 type notificationState struct {
-	Events       map[string]domain.NotificationEvent             `json:"events"`
-	InApp        map[string]domain.InAppNotification             `json:"in_app"`
-	Preferences  map[domain.UserID]domain.NotificationPreference `json:"preferences"`
-	Outbox       map[string]domain.EmailOutboxItem               `json:"outbox"`
-	Suppressions map[string]domain.EmailSuppression              `json:"suppressions"`
-	Watermarks   map[string]ports.SourceWatermark                `json:"watermarks"`
-	Dispatch     *localDispatchLease                             `json:"dispatch_lease,omitempty"`
+	Events          map[string]domain.NotificationEvent             `json:"events"`
+	InApp           map[string]domain.InAppNotification             `json:"in_app"`
+	Preferences     map[domain.UserID]domain.NotificationPreference `json:"preferences"`
+	Outbox          map[string]domain.EmailOutboxItem               `json:"outbox"`
+	Suppressions    map[string]domain.EmailSuppression              `json:"suppressions"`
+	PendingFeedback map[string]domain.PendingEmailFeedback          `json:"pending_feedback"`
+	Watermarks      map[string]ports.SourceWatermark                `json:"watermarks"`
+	Dispatch        *localDispatchLease                             `json:"dispatch_lease,omitempty"`
 }
 
 type localDispatchLease struct {
@@ -33,12 +34,13 @@ type localDispatchLease struct {
 
 func emptyNotificationState() *notificationState {
 	return &notificationState{
-		Events:       map[string]domain.NotificationEvent{},
-		InApp:        map[string]domain.InAppNotification{},
-		Preferences:  map[domain.UserID]domain.NotificationPreference{},
-		Outbox:       map[string]domain.EmailOutboxItem{},
-		Suppressions: map[string]domain.EmailSuppression{},
-		Watermarks:   map[string]ports.SourceWatermark{},
+		Events:          map[string]domain.NotificationEvent{},
+		InApp:           map[string]domain.InAppNotification{},
+		Preferences:     map[domain.UserID]domain.NotificationPreference{},
+		Outbox:          map[string]domain.EmailOutboxItem{},
+		Suppressions:    map[string]domain.EmailSuppression{},
+		PendingFeedback: map[string]domain.PendingEmailFeedback{},
+		Watermarks:      map[string]ports.SourceWatermark{},
 	}
 }
 
@@ -72,6 +74,9 @@ func (s *Store) loadNotificationState() (*notificationState, error) {
 	}
 	if state.Suppressions == nil {
 		state.Suppressions = map[string]domain.EmailSuppression{}
+	}
+	if state.PendingFeedback == nil {
+		state.PendingFeedback = map[string]domain.PendingEmailFeedback{}
 	}
 	if state.Watermarks == nil {
 		state.Watermarks = map[string]ports.SourceWatermark{}
@@ -860,4 +865,143 @@ func (s *Store) ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time
 		facts = facts[:limit]
 	}
 	return facts, nil
+}
+
+func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string, enabled bool, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.notificationMu.Lock()
+	defer s.notificationMu.Unlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return err
+	}
+	now = now.UTC()
+	markerState, markerOK := state.Watermarks[marker]
+	changed := false
+	if enabled {
+		if !markerOK || markerState.ID != "enabled" {
+			state.Watermarks[source] = ports.SourceWatermark{Source: source, At: now, ID: "", UpdatedAt: now}
+			state.Watermarks[marker] = ports.SourceWatermark{Source: marker, At: now, ID: "enabled", UpdatedAt: now}
+			changed = true
+		} else if _, sourceOK := state.Watermarks[source]; !sourceOK {
+			state.Watermarks[source] = ports.SourceWatermark{Source: source, At: now, ID: "", UpdatedAt: now}
+			markerState.UpdatedAt = now
+			state.Watermarks[marker] = markerState
+			changed = true
+		}
+	} else if markerOK && markerState.ID == "enabled" {
+		markerState.ID = "disabled"
+		markerState.UpdatedAt = now
+		state.Watermarks[marker] = markerState
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return s.saveNotificationState(state)
+}
+
+func (s *Store) SuppressPendingEmailsForUser(ctx context.Context, userID domain.UserID, reason string, now time.Time) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	s.notificationMu.Lock()
+	defer s.notificationMu.Unlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for id, item := range state.Outbox {
+		if item.UserID != userID || (item.State != domain.EmailPending && item.State != domain.EmailRetry) {
+			continue
+		}
+		item.State = domain.EmailSuppressed
+		item.LastErrorClass = reason
+		item.UpdatedAt = now
+		state.Outbox[id] = item
+		count++
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	return count, s.saveNotificationState(state)
+}
+
+func (s *Store) RecordPendingEmailFeedback(ctx context.Context, providerMessageID, kind string, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.notificationMu.Lock()
+	defer s.notificationMu.Unlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return err
+	}
+	if _, exists := state.PendingFeedback[providerMessageID]; !exists {
+		state.PendingFeedback[providerMessageID] = domain.PendingEmailFeedback{
+			ProviderMessageID: providerMessageID, Kind: kind, CreatedAt: now.UTC(),
+		}
+		return s.saveNotificationState(state)
+	}
+	return nil
+}
+
+func (s *Store) GetPendingEmailFeedback(ctx context.Context, providerMessageID string) (domain.PendingEmailFeedback, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.PendingEmailFeedback{}, false, err
+	}
+	s.notificationMu.RLock()
+	defer s.notificationMu.RUnlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return domain.PendingEmailFeedback{}, false, err
+	}
+	item, ok := state.PendingFeedback[providerMessageID]
+	return item, ok, nil
+}
+
+func (s *Store) ListPendingEmailFeedback(ctx context.Context, limit int) ([]domain.PendingEmailFeedback, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.notificationMu.RLock()
+	defer s.notificationMu.RUnlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.PendingEmailFeedback, 0, len(state.PendingFeedback))
+	for _, item := range state.PendingFeedback {
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].ProviderMessageID < out[j].ProviderMessageID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *Store) DeletePendingEmailFeedback(ctx context.Context, providerMessageID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.notificationMu.Lock()
+	defer s.notificationMu.Unlock()
+	state, err := s.loadNotificationState()
+	if err != nil {
+		return err
+	}
+	if _, exists := state.PendingFeedback[providerMessageID]; !exists {
+		return nil
+	}
+	delete(state.PendingFeedback, providerMessageID)
+	return s.saveNotificationState(state)
 }

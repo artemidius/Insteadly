@@ -586,6 +586,9 @@ export type NotificationKind =
   | 'credit_expired'
   | 'withdrawal_received'
   | 'withdrawal_status'
+  | 'withdrawal_refunded'
+  | 'withdrawal_rejected'
+  | 'withdrawal_closed_no_refund'
 
 export interface NotificationItem {
   id: string
@@ -628,6 +631,7 @@ export interface NotificationPreferenceUpdate {
   call_outcomes_in_app: boolean
   credit_expiry_email: boolean
   credit_expiry_in_app: boolean
+  categories?: NotificationCategoryPreference[]
 }
 
 export interface SupportGrant {

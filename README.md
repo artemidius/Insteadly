@@ -60,8 +60,9 @@ notification preference persistence coverage. Email still requires an enabled ac
 verified address, explicit preference, hash key and public origin. Stage 7E PR1 adds the
 production approval/legal gate, versioned policy/category/template classification,
 signed optional-category preference/unsubscribe and one-click, the signed Resend feedback
-webhook and approved confirmation triggers; production notifications remain fail-closed
-because no approved policy, copy, sender confirmation or final legal gate is installed.
+webhook and approved confirmation triggers (including a validated status-specific
+confirmation catalog); production notifications remain fail-closed because no approved
+policy, copy, sender confirmation or final legal gate is installed.
 The 6F/7A public-contact material is `contact@insteadly.org`; the owner must confirm the
 production sender and monitor address. The live host remains
 `environment=development` with test/demo data; the owner-approved live email and the

@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/artemidius/insteadly/internal/core/domain"
 )
 
 const testVersionedPolicyJSON = `{
@@ -28,6 +31,15 @@ const testVersionedPolicyJSON = `{
     "credit_expired": {"version": "tpl-credit-1", "subject": "Synthetic credit expired", "text": "Synthetic approved credit wording {{app_origin}}/app/credits {{unsubscribe_url}}"},
     "withdrawal_received": {"version": "tpl-withdrawal-1", "subject": "Synthetic withdrawal received", "text": "Synthetic approved withdrawal receipt wording."},
     "withdrawal_status": {"version": "tpl-withdrawal-1", "subject": "Synthetic withdrawal status", "text": "Synthetic approved withdrawal status wording."}
+  },
+  "confirmation_catalog": {
+    "version": "confirmations-approved-1",
+    "confirmations": [
+      {"trigger": "withdrawal_received", "kind": "withdrawal_received"},
+      {"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"},
+      {"trigger": "withdrawal_status", "status": "rejected", "kind": "withdrawal_status"},
+      {"trigger": "withdrawal_status", "status": "closed_no_refund", "kind": "withdrawal_status"}
+    ]
   }
 }`
 
@@ -153,5 +165,75 @@ func TestApprovalFileIsStrictAndExplicit(t *testing.T) {
 	}
 	if _, err := LoadApproval(""); err == nil {
 		t.Fatal("empty approval path accepted")
+	}
+}
+
+func TestConfirmationCatalogIsValidated(t *testing.T) {
+	cases := map[string]string{
+		"catalog version mismatch": strings.Replace(testVersionedPolicyJSON,
+			`"version": "confirmations-approved-1"`, `"version": "confirmations-other"`, 1),
+		"missing confirmations": strings.Replace(testVersionedPolicyJSON,
+			`"confirmations": [`, `"entries": [`, 1),
+		"unknown trigger": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_received", "kind": "withdrawal_received"}`,
+			`{"trigger": "invented_trigger", "kind": "withdrawal_received"}`, 1),
+		"receipt with status": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_received", "kind": "withdrawal_received"}`,
+			`{"trigger": "withdrawal_received", "status": "refunded", "kind": "withdrawal_received"}`, 1),
+		"wrong receipt kind": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_received", "kind": "withdrawal_received"}`,
+			`{"trigger": "withdrawal_received", "kind": "withdrawal_status"}`, 1),
+		"unknown status": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"}`,
+			`{"trigger": "withdrawal_status", "status": "invented", "kind": "withdrawal_status"}`, 1),
+		"duplicate status": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_status", "status": "rejected", "kind": "withdrawal_status"}`,
+			`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"}`, 1),
+		"invalid delay": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"}`,
+			`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status", "delay": "later"}`, 1),
+		"status kind mismatch": strings.Replace(testVersionedPolicyJSON,
+			`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"}`,
+			`{"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_received"}`, 1),
+	}
+	for name, body := range cases {
+		if _, err := ParsePolicy([]byte(body)); err == nil {
+			t.Errorf("%s: invalid confirmation catalog accepted", name)
+		}
+	}
+}
+
+func TestConfirmationCatalogAllowsStatusSpecificKindAndDelay(t *testing.T) {
+	body := strings.Replace(testVersionedPolicyJSON,
+		`"withdrawal_status": {"classification": "required_confirmation", "template_version": "tpl-withdrawal-1", "channel_defaults": {"email": true, "in_app": true}}`,
+		`"withdrawal_status": {"classification": "required_confirmation", "template_version": "tpl-withdrawal-1", "channel_defaults": {"email": true, "in_app": true}},
+    "withdrawal_refunded": {"classification": "required_confirmation", "template_version": "tpl-refunded-1", "channel_defaults": {"email": true, "in_app": true}}`, 1)
+	body = strings.Replace(body,
+		`"withdrawal_status": {"version": "tpl-withdrawal-1", "subject": "Synthetic withdrawal status", "text": "Synthetic approved withdrawal status wording."}`,
+		`"withdrawal_status": {"version": "tpl-withdrawal-1", "subject": "Synthetic withdrawal status", "text": "Synthetic approved withdrawal status wording."},
+    "withdrawal_refunded": {"version": "tpl-refunded-1", "subject": "Synthetic refunded confirmation", "text": "Synthetic approved refunded wording."}`, 1)
+	body = strings.Replace(body,
+		`"confirmations": [
+      {"trigger": "withdrawal_received", "kind": "withdrawal_received"},
+      {"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_status"},
+      {"trigger": "withdrawal_status", "status": "rejected", "kind": "withdrawal_status"},
+      {"trigger": "withdrawal_status", "status": "closed_no_refund", "kind": "withdrawal_status"}
+    ]`,
+		`"confirmations": [
+      {"trigger": "withdrawal_status", "status": "refunded", "kind": "withdrawal_refunded", "delay": "PT1H"}
+    ]`, 1)
+	policy, err := ParsePolicy([]byte(body))
+	if err != nil {
+		t.Fatalf("ParsePolicy: %v", err)
+	}
+	if len(policy.Confirmations) != 1 || policy.Confirmations[0].Kind != domain.NotificationWithdrawalRefunded ||
+		policy.Confirmations[0].Delay != time.Hour {
+		t.Fatalf("confirmations = %+v", policy.Confirmations)
+	}
+	if _, ok := policy.ConfirmationFor(ConfirmationTriggerWithdrawalStatus, "refunded"); !ok {
+		t.Fatal("status-specific confirmation not found")
+	}
+	if _, ok := policy.ConfirmationFor(ConfirmationTriggerWithdrawalReceived, ""); ok {
+		t.Fatal("receipt trigger unexpectedly enabled")
 	}
 }

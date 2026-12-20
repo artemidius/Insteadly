@@ -300,23 +300,38 @@ contact confirmation, retention period or legal approval.
   templates include `{{unsubscribe_url}}`; required confirmations exclude it. The code
   follows the approved classification instead of deciding which messages are
   transactional.
-- **Preferences and unsubscribe.** Optional email renders the approved link and the RFC
-  8058 `List-Unsubscribe`/`List-Unsubscribe-Post` headers with an opaque AES-GCM
+- **Preferences and unsubscribe.** Preferences are generic across the policy's
+  categories (including new optional confirmations); the API/UI expose each category's
+  effective classification and channel state, while the legacy four booleans remain
+  compatibility projections. Optional email renders the approved link and the RFC 8058
+  `List-Unsubscribe`/`List-Unsubscribe-Post` headers with an opaque AES-GCM
   authenticated token derived from the email hash secret. The token contains no raw
   user ID, address or content. `GET /unsubscribe` only confirms; `POST /unsubscribe`
   (form or one-click) saves email-off for that category and cancels queued mail.
-  Required confirmations refuse unsubscribe and follow approved channel defaults.
+  Required confirmations refuse unsubscribe, ignore opt-out attempts and follow
+  approved channel defaults. `credit_expiring` and `credit_expired` are independently
+  classified and controlled; the legacy shared flag is only a compatibility projection.
 - **Signed feedback.** `POST /webhooks/email/resend` verifies the Svix-style
   `whsec_...` signature and timestamp window, maps `email.bounced`/`email.complained`
   provider message IDs through `ApplyEmailFeedback`, and suppresses the keyed hash.
-  Unknown events are acknowledged; malformed/unsigned requests change nothing. No
-  recipient, subject, body, payload or secret is logged or retained.
-- **Approved confirmation triggers.** `withdrawal_received` and `withdrawal_status` are
-  derived by committed-state watermarks with fixed dedupe keys
+  Early signed feedback (before the provider id is linked to the outbox row) is held as
+  a safe pending provider-id record and applied once linked, so suppression is never
+  dropped; queued rows for the same current recipient are suppressed safely. Unknown
+  events are acknowledged; malformed/unsigned requests change nothing. No recipient,
+  subject, body, payload or secret is logged or retained.
+- **Approved confirmation catalog and triggers.** The versioned policy now carries a
+  validated `confirmation_catalog` artifact (`version` matching the top-level catalog
+  version plus approved `confirmations` entries with trigger, optional status, kind and
+  delay). Fixed triggers are `withdrawal_received` and `withdrawal_status`; statuses,
+  timing and status-specific copy/kinds are selected only from that approved artifact.
+  Events are derived by committed-state watermarks with fixed dedupe keys
   (`withdrawal_received:<id>`, `withdrawal_status:<id>`), never inside the withdrawal
-  transaction, with no backfill. Only an approved policy that names those categories
-  enables them. Support-intake/deletion confirmations are not added here; deletion has
-  the safe no-post-deletion-email default until counsel decides.
+  transaction, with no backfill. Enablement is tracked atomically with each trigger's
+  watermark: first enablement and re-enablement after a disabled period start at
+  enablement time, and initial enablement happens at service start before the first
+  tick. Absent categories/catalog entries disable triggers. Support-intake/deletion
+  confirmations are not added here; deletion has the safe no-post-deletion-email
+  default until counsel decides.
 - **Tests.** Fake Resend/SMTP-free servers and synthetic policy/approval/legal/trigger
   fixtures cover approved and refused versions, optional vs required behavior, signed
   tokens and one-click cancellation, signed feedback suppression, stable idempotency and
