@@ -267,6 +267,7 @@ func (s *Service) RecordOperatorRequest(ctx context.Context, in OperatorRequestI
 	if err != nil {
 		return RequestMetadataView{}, false, err
 	}
+	s.observeSupportAudit(audit.Action, audit.Outcome)
 	return requestToMetadataView(saved), duplicate, nil
 }
 
@@ -455,6 +456,7 @@ func (s *Service) UpdateRequestStatus(ctx context.Context, in RequestStatusInput
 		}
 		return RequestMetadataView{}, err
 	}
+	s.observeSupportAudit(audit.Action, audit.Outcome)
 	updated := current
 	updated.Status = in.Status
 	updated.UpdatedAt = now

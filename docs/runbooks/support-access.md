@@ -140,7 +140,9 @@ retention period is an open policy gate. Support-request events are immutable, c
 only safe action/reason codes and actor identifiers, and are classified as retained
 `support_audit`: they are counted in the account-deletion `support_audit` proof and are
 not foreign-key-blocked when an approved future policy deletes the request row. The
-request row itself stays in the `support_request` class.
+request row itself stays in the `support_request` class. Operator-audit owner resolution
+falls back to the retained event `request_id` -> `user_id` mapping after a request row is
+deleted, so grant/message-read audit remains in the owner's proof and export.
 
 ## Audited restrictions
 

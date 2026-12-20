@@ -789,8 +789,10 @@ return and is never in audit metadata or logs. Operator mailbox intake/status wr
 their operator audit row in the same store transaction; a failed audit rolls back the
 write. Support-request event history is appended immutably, classified as `support_audit`
 (counted by the account-deletion proof), and has no request-row foreign key so it survives
-a later approved request deletion. Customer notice copy is an explicitly versioned
-artifact loaded via `INSTEADLY_SUPPORT_NOTICE_FILE`; there is no built-in notice and
+a later approved request deletion; operator-audit owner resolution falls back to this
+retained `request_id` -> `user_id` mapping. Atomic operator writes also emit the
+content-free support-access metric after success (including duplicate intake retries).
+Customer notice copy is an explicitly versioned artifact loaded via `INSTEADLY_SUPPORT_NOTICE_FILE`; there is no built-in notice and
 unapproved/provisional artifacts are refused in production. The operator CLI
 `cmd/insteadly-support` records mailbox intake and status actions; no staff credential,
 mailbox send, free-text search, bulk export or attachment path is added. Support stays

@@ -75,7 +75,9 @@ export audit rows; deletion proof is retained while the request exists); identit
 support_request, support_audit and financial_records are retained in this stage; the
 support-request class has no approved period or account-deletion choice yet. Support-request
 event history is counted under support_audit in the deletion proof (and its
-`include_support_audit_summaries` export remains content-free). Financial purge is
+`include_support_audit_summaries` export remains content-free). Operator audit for a
+support request remains owner-resolvable after a request row is deleted via the retained
+event history's request/user mapping. Financial purge is
 code-disabled. Account deletion retains email_suppressions on purpose (keyed hashes only;
 no per-user hold/block) and records a retained proof step; scheduled retention still
 applies their reviewed period.

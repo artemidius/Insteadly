@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/support"
 )
@@ -385,5 +386,60 @@ func TestSupportWriteAuditIsAtomicAndDuplicateRetriesAreAudited(t *testing.T) {
 	}
 	if statusAudits != 1 {
 		t.Fatalf("status audit rows = %d, want 1", statusAudits)
+	}
+}
+
+func TestSupportWriteMetricsEmitAllowedIntakeAndStatus(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.bootstrapAndStaff(t)
+	registry := metrics.NewRegistry()
+	f.svc.Metrics = registry
+	input := support.OperatorRequestInput{
+		ActorID: f.agent, UserID: f.owner, Category: domain.SupportCategoryCall,
+		Source: domain.SupportRequestSourceEmail, Evidence: "metric-ref",
+		IdempotencyKey: "metric-key-1",
+	}
+	recorded, duplicate, err := f.svc.RecordOperatorRequest(ctx, input)
+	if err != nil || duplicate {
+		t.Fatalf("operator intake = %+v, %v, %v", recorded, duplicate, err)
+	}
+	if _, duplicate, err := f.svc.RecordOperatorRequest(ctx, input); err != nil || !duplicate {
+		t.Fatalf("duplicate intake = %v, %v", duplicate, err)
+	}
+	f.store.failAudit = true
+	failedInput := input
+	failedInput.IdempotencyKey = "metric-key-failed"
+	if _, _, err := f.svc.RecordOperatorRequest(ctx, failedInput); err == nil {
+		t.Fatal("intake succeeded while audit failed")
+	}
+	f.store.failAudit = false
+	if _, err := f.svc.UpdateRequestStatus(ctx, support.RequestStatusInput{
+		ActorID: f.agent, RequestID: recorded.ID, Status: domain.SupportRequestStatusUnderReview,
+		ReasonCode: domain.SupportReasonTriage,
+	}); err != nil {
+		t.Fatalf("status action: %v", err)
+	}
+	deniedInput := input
+	deniedInput.ActorID = f.owner
+	deniedInput.IdempotencyKey = "metric-key-denied"
+	if _, _, err := f.svc.RecordOperatorRequest(ctx, deniedInput); !errors.Is(err, support.ErrDenied) {
+		t.Fatalf("non-operator intake error = %v", err)
+	}
+	var buf strings.Builder
+	registry.Render(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		`insteadly_support_access_total{result="allowed"} 3`,
+		`insteadly_support_access_total{result="denied"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics missing %q: %s", want, out)
+		}
+	}
+	for _, forbidden := range []string{string(f.agent), string(f.owner), "metric-ref"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("metrics leaked %q: %s", forbidden, out)
+		}
 	}
 }

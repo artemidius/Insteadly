@@ -130,6 +130,15 @@ scope, and survive request-row deletion in Postgres; the staff UI clears request
 state on every subject switch, ignores stale async results, gates rendering on the current
 matching active grant, and has switching, failed-fetch and expired-grant tests.
 
+Third review round (same PR, branch updated) fixed and covered: operator-audit owner
+resolution for `support_request` subjects now falls back to the retained request-event
+`request_id` -> `user_id` mapping in Postgres and local storage, so grant/message-read
+operator audit remains in owner proof/export after request-row deletion (dedicated
+Postgres and local export + account-deletion-proof tests); allowed atomic intake/status
+writes (including duplicate retries) emit `insteadly_support_access_total`, with a
+content-free metric test. `go test -count=1 ./...`, race, Postgres, backuprestore, web
+typecheck/165 tests/build and Playwright 131 were rerun after these fixes.
+
 ## Blocked owner/counsel inputs
 
 | Required input / exit item | Status |

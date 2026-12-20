@@ -317,11 +317,21 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 		if err != nil {
 			return "", err
 		}
-		req, ok := state.Requests[subjectID]
-		if !ok {
-			return "", ports.ErrNotFound
+		if req, ok := state.Requests[subjectID]; ok {
+			return req.UserID, nil
 		}
-		return req.UserID, nil
+		// The request row may have been deleted after approval; the retained append-only
+		// event history keeps the durable request_id -> user_id owner mapping for audit.
+		events, err := s.readSupportRequestEventsLocked()
+		if err != nil {
+			return "", err
+		}
+		for _, event := range events {
+			if event.RequestID == subjectID {
+				return event.UserID, nil
+			}
+		}
+		return "", ports.ErrNotFound
 	default:
 		return "", ports.ErrNotFound
 	}
@@ -691,15 +701,7 @@ func (s *Store) TransitionSupportRequestWithAudit(ctx context.Context, id string
 	return nil
 }
 
-func (s *Store) ListSupportRequestEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if limit <= 0 {
-		limit = 200
-	}
-	s.supportMu.RLock()
-	defer s.supportMu.RUnlock()
+func (s *Store) readSupportRequestEventsLocked() ([]domain.SupportRequestEvent, error) {
 	f, err := os.Open(s.supportRequestEventsPath())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -708,7 +710,7 @@ func (s *Store) ListSupportRequestEventsForUser(ctx context.Context, userID doma
 		return nil, fmt.Errorf("local support: open request events: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	out := make([]domain.SupportRequestEvent, 0)
+	events := make([]domain.SupportRequestEvent, 0)
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -720,12 +722,32 @@ func (s *Store) ListSupportRequestEventsForUser(ctx context.Context, userID doma
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			return nil, fmt.Errorf("local support: decode request event: %w", err)
 		}
-		if event.UserID == userID {
-			out = append(out, event)
-		}
+		events = append(events, event)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	return events, nil
+}
+
+func (s *Store) ListSupportRequestEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	events, err := s.readSupportRequestEventsLocked()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.SupportRequestEvent, 0)
+	for _, event := range events {
+		if event.UserID == userID {
+			out = append(out, event)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {

@@ -655,11 +655,21 @@ func (s *Service) appendAudit(ctx context.Context, in auditEvent) error {
 	if err := s.Store.AppendOperatorAudit(ctx, event); err != nil {
 		return err
 	}
-	if s.Metrics != nil && strings.HasPrefix(event.Action, "support.") &&
-		(event.Outcome == "allowed" || event.Outcome == "denied") {
-		s.Metrics.Inc("insteadly_support_access_total", map[string]string{"result": event.Outcome})
-	}
+	s.observeSupportAudit(event.Action, event.Outcome)
 	return nil
+}
+
+// observeSupportAudit emits the content-free support metric for an audited action. Atomic
+// write paths call it after a successful store transaction so allowed operator writes are
+// counted just like read/denied audit rows.
+func (s *Service) observeSupportAudit(action, outcome string) {
+	if s == nil || s.Metrics == nil || !strings.HasPrefix(action, "support.") {
+		return
+	}
+	if outcome != "allowed" && outcome != "denied" {
+		return
+	}
+	s.Metrics.Inc("insteadly_support_access_total", map[string]string{"result": outcome})
 }
 
 // Allowed metadata keys are fixed, scalar/count-only and content-free. Anything else

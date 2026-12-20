@@ -173,7 +173,13 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 	case domain.SupportSubjectCreditLot:
 		err = s.pool.QueryRow(ctx, `SELECT user_id FROM credit_lots WHERE id=$1`, subjectID).Scan(&userID)
 	case domain.SupportSubjectSupportRequest:
-		err = s.pool.QueryRow(ctx, `SELECT user_id FROM support_requests WHERE id=$1`, subjectID).Scan(&userID)
+		// The request row may have been deleted after approval; the retained append-only
+		// event history keeps the durable request_id -> user_id owner mapping for audit.
+		err = s.pool.QueryRow(ctx, `SELECT user_id FROM (
+			SELECT user_id FROM support_requests WHERE id=$1
+			UNION ALL
+			SELECT user_id FROM support_request_events WHERE request_id=$1
+		) owners LIMIT 1`, subjectID).Scan(&userID)
 	default:
 		return "", ports.ErrNotFound
 	}
@@ -473,8 +479,9 @@ func (s *Store) ListOperatorAuditForUser(ctx context.Context, userID domain.User
 		          SELECT id FROM purchases WHERE user_id = $1))
 		   OR (e.subject_type = 'credit_lot' AND e.subject_id IN (
 		          SELECT id FROM credit_lots WHERE user_id = $1))
-		   OR (e.subject_type = 'support_request' AND e.subject_id IN (
-		          SELECT id FROM support_requests WHERE user_id = $1))
+		   OR (e.subject_type = 'support_request' AND (
+		          e.subject_id IN (SELECT id FROM support_requests WHERE user_id = $1)
+		          OR e.subject_id IN (SELECT request_id FROM support_request_events WHERE user_id = $1)))
 		ORDER BY e.occurred_at DESC, e.id DESC LIMIT $2`, string(userID), limit)
 	if err != nil {
 		return nil, err
