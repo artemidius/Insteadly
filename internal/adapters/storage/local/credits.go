@@ -950,6 +950,9 @@ func (t *localCreditTx) InsertWithdrawalRefundAttempt(a domain.WithdrawalRefundA
 		if existing.ProviderIdempotencyKey == a.ProviderIdempotencyKey {
 			return fmt.Errorf("local credits: refund attempt provider key: %w", ports.ErrConflict)
 		}
+		if a.OperatorIdempotencyKey != "" && existing.OperatorIdempotencyKey == a.OperatorIdempotencyKey {
+			return fmt.Errorf("local credits: refund attempt operator key: %w", ports.ErrConflict)
+		}
 		if existing.RequestID == a.RequestID && existing.AttemptNumber == a.AttemptNumber {
 			return fmt.Errorf("local credits: refund attempt number: %w", ports.ErrConflict)
 		}

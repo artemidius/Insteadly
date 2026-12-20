@@ -557,7 +557,7 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 		refundLedger := refundLedgerByPurchase[p.ID]
 		attempts := attemptsByPurchase[p.ID]
 		mismatches := reconcileMismatches(p, inspection)
-		mismatches = append(mismatches, reconcileWithdrawalMismatches(p, inspection, requests, localRefunds, refundLedger)...)
+		mismatches = append(mismatches, reconcileWithdrawalMismatches(p, inspection, requests, attempts, localRefunds, refundLedger)...)
 		items = append(items, ReconcileItem{
 			Purchase: p, Provider: inspection,
 			WithdrawalRequests: requests, RefundAttempts: attempts,
@@ -571,8 +571,28 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 // reconcileWithdrawalMismatches reports provider-success/local-settlement gaps, local
 // refund/provider-missing gaps and amount/currency/status differences. It only reads the
 // records handed in and never changes the ledger or a request.
-func reconcileWithdrawalMismatches(p domain.Purchase, in domain.PackPaymentInspection, requests []domain.WithdrawalRequest, localRefunds []domain.ProviderRefundRecord, refundLedger []domain.CreditLedgerEntry) []string {
+func reconcileWithdrawalMismatches(p domain.Purchase, in domain.PackPaymentInspection, requests []domain.WithdrawalRequest, attempts []domain.WithdrawalRefundAttempt, localRefunds []domain.ProviderRefundRecord, refundLedger []domain.CreditLedgerEntry) []string {
 	var mismatches []string
+	for _, attempt := range attempts {
+		switch attempt.State {
+		case domain.RefundAttemptInProgress:
+			// An in-progress/ambiguous attempt with no provider result blocks release and
+			// must not disappear from reconciliation just because no provider row exists.
+			mismatches = append(mismatches, "withdrawal_refund_attempt_in_progress:"+string(attempt.ID))
+		case domain.RefundAttemptSubmitted:
+			found := false
+			for _, refund := range localRefunds {
+				if refund.ProviderRefundID == attempt.ProviderRefundID &&
+					(refund.Status == "pending" || refund.Status == "succeeded") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				mismatches = append(mismatches, "withdrawal_refund_attempt_provider_missing:"+string(attempt.ID))
+			}
+		}
+	}
 	providerByID := make(map[string]domain.PackRefundInspection, len(in.Refunds))
 	for _, refund := range in.Refunds {
 		if refund.RefundID == "" {

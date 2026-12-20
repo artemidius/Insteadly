@@ -92,6 +92,13 @@ evidence. It is not a substitute for the account function.
   ambiguous API error keeps the attempt `in_progress` (hold retained, no provider row
   yet); retry the same attempt or let a signed refund event resolve it. A provider success
   event settles the request and cancels unused credits even after an ambiguous call.
+  Definitive pre-create failures (local validation, PaymentIntent read, or a provider 4xx
+  rejection before any refund is created) mark the attempt failed instead, so a corrected
+  new attempt or rejection/abandonment is possible. Provider refund rows are terminal-status
+  sticky: a late unordered `pending` event after a terminal failed/canceled row never
+  reopens it. The operator idempotency key is stored on each new attempt: repeating the same
+  `-idempotency-key` replays/conflicts rather than starting another provider attempt; a new
+  explicit attempt requires a new operator key.
 - **Provider result.** A provider-confirmed `succeeded` refund closes the request as
   `refunded` and appends one idempotent `refund` ledger entry for the unused credits.
   `pending`/`failed`/`canceled` keeps the hold and cancels no credits. A provider API error
@@ -113,10 +120,17 @@ evidence. It is not a substitute for the account function.
   account page shows a "Refund status" column. Provider refund ids/amounts stay internal.
 - **Reconciliation.** `insteadly-credits reconcile` remains read-only and mode-scoped. It
   lists provider refunds by PaymentIntent and reports local-refund/provider-missing,
-  provider-success/local-settlement, missing credit cancellation and
-  amount/currency/status/refund-id mismatches alongside the existing purchase checks. It
-  never auto-refunds. `withdrawal-inspect` shows the append-only events, durable refund
-  attempts and provider refund rows.
+  provider-success/local-settlement, missing credit cancellation,
+  amount/currency/status/refund-id mismatches and unresolved/in-progress or
+  submitted-without-provider attempts alongside the existing purchase checks. It never
+  auto-refunds. `withdrawal-inspect` shows the append-only events, durable refund attempts
+  and provider refund rows.
+- **DB timeout note.** The provider call deliberately runs inside the bounded per-user
+  transaction (the CLI timeout is 30 seconds). Before enabling live refunds, verify the
+  Postgres session/server settings: `statement_timeout` and
+  `idle_in_transaction_session_timeout` must be disabled (`0`) or above 30 seconds. The
+  local store's in-process lock is bounded by the same call. Do not lower a DB timeout
+  below the command timeout.
 - In-account confirmation is immediate; email confirmation is blocked on 7E production
   notifications and the legal gate and is not promised by this stage.
 - Records are financial/audit records: do not delete them on rollback. Disable the gate or

@@ -3,6 +3,7 @@ package stripe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
 type refundStripeFixture struct {
@@ -196,11 +198,15 @@ func TestLivePackRefundValidatesModePaymentIntentAmountCurrencyAndResponse(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRefundStripeFixture(t, tc.mutate)
 			adapter := newLiveAdapter(t, f.server.URL, false, false, "")
-			if _, err := adapter.CreatePackRefund(context.Background(), domain.PackRefundInput{
+			_, refundErr := adapter.CreatePackRefund(context.Background(), domain.PackRefundInput{
 				Purchase: liveRefundPurchase(), WithdrawalRequestID: "wr-refund-bad",
 				AmountMinor: 239, Currency: "EUR",
-			}); err == nil {
+			})
+			if refundErr == nil {
 				t.Fatal("invalid refund was accepted")
+			}
+			if got := errors.Is(refundErr, ports.ErrRefundNotSubmitted); got != (tc.expectCall == 0) {
+				t.Errorf("ErrRefundNotSubmitted = %v, want %v (err=%v)", got, tc.expectCall == 0, refundErr)
 			}
 			f.mu.Lock()
 			calls := f.refundCalls
@@ -241,6 +247,49 @@ func TestLivePackRefundValidatesModePaymentIntentAmountCurrencyAndResponse(t *te
 		Purchase: liveRefundPurchase(), WithdrawalRequestID: "test-adapter-live", AmountMinor: 239, Currency: "EUR",
 	}); err == nil {
 		t.Error("live purchase accepted by test refund adapter")
+	}
+}
+
+func TestLivePackRefundClassifiesProviderRejectionAndServerErrors(t *testing.T) {
+	cases := []struct {
+		name          string
+		status        int
+		wantSubmitted bool
+	}{
+		{"permission rejected before create", http.StatusUnauthorized, true},
+		{"invalid request rejected before create", http.StatusBadRequest, true},
+		{"provider server error is ambiguous", http.StatusInternalServerError, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/payment_intents/"):
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"id": "pi_live_refund", "object": "payment_intent", "livemode": true,
+						"currency": "eur", "amount": 399, "amount_received": 399, "status": "succeeded",
+					})
+				case r.Method == http.MethodPost && r.URL.Path == "/v1/refunds":
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": "rejected", "type": "invalid_request_error"}})
+				default:
+					http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			adapter := newLiveAdapter(t, srv.URL, false, false, "")
+			_, err := adapter.CreatePackRefund(context.Background(), domain.PackRefundInput{
+				Purchase: liveRefundPurchase(), WithdrawalRequestID: "wr-refund-post-error",
+				AmountMinor: 239, Currency: "EUR",
+			})
+			if err == nil {
+				t.Fatal("provider error was accepted")
+			}
+			if got := errors.Is(err, ports.ErrRefundNotSubmitted); got != tc.wantSubmitted {
+				t.Fatalf("ErrRefundNotSubmitted = %v, want %v (err=%v)", got, tc.wantSubmitted, err)
+			}
+		})
 	}
 }
 

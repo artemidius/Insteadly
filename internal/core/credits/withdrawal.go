@@ -2,6 +2,7 @@ package credits
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -786,6 +787,13 @@ func (s *Service) recordProviderRefundTx(ctx context.Context, tx ports.CreditTx,
 		if existing.Status == in.Status || (existing.Status == "succeeded" && req.Status == domain.WithdrawalRefunded) {
 			return req, nil
 		}
+		if !providerRefundRowTransitionAllowed(existing.Status, in.Status) {
+			// Terminal provider rows are sticky: a late out-of-order pending event for a
+			// failed/canceled refund must not reopen the row or block release, and a
+			// succeeded row is never downgraded. Only an unreported success may correct a
+			// terminal failure; all other status changes stay on the terminal result.
+			return req, nil
+		}
 		existing.Status = in.Status
 		existing.UpdatedAt = now
 		if in.ProviderCreatedAt != nil {
@@ -909,6 +917,18 @@ func findRefundAttempt(attempts []domain.WithdrawalRefundAttempt, id domain.With
 	return domain.WithdrawalRefundAttempt{}, false
 }
 
+func refundAttemptByOperatorKey(attempts []domain.WithdrawalRefundAttempt, key string) (domain.WithdrawalRefundAttempt, bool) {
+	if strings.TrimSpace(key) == "" {
+		return domain.WithdrawalRefundAttempt{}, false
+	}
+	for _, attempt := range attempts {
+		if attempt.OperatorIdempotencyKey == key {
+			return attempt, true
+		}
+	}
+	return domain.WithdrawalRefundAttempt{}, false
+}
+
 // ExecuteWithdrawalRefund is the explicit, separate operator action that creates the
 // provider refund for an APPROVED request. Approval fixed the amount and hold; this method
 // rechecks the request, purchase and mode, calls the stored PaymentIntent through the
@@ -920,8 +940,12 @@ func findRefundAttempt(attempts []domain.WithdrawalRefundAttempt, id domain.With
 // provider call itself runs while the same user lock is held, so a concurrent dispute or
 // needs_review change cannot slip in after the pre-check, and an in-flight/ambiguous call
 // blocks rejection/abandonment until a provider result (or a signed event) resolves it.
-// A retry of an uncertain attempt reuses its attempt and provider idempotency key; only a
-// terminal failed/canceled attempt permits a new attempt with a new key.
+// This is intentionally a bounded transaction (the CLI enforces the 30s command timeout):
+// the runbook requires Postgres statement_timeout and idle_in_transaction_session_timeout
+// to be disabled or above that timeout; the local store's in-process lock is bounded by
+// the same call. A retry of an uncertain attempt reuses its attempt and provider
+// idempotency key; only a terminal failed/canceled attempt permits a new attempt with a
+// new key, and each new attempt requires a new operator idempotency key.
 func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefundInput) (domain.WithdrawalRequest, error) {
 	if err := s.requireWithdrawalGate(); err != nil {
 		return domain.WithdrawalRequest{}, err
@@ -984,6 +1008,32 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 		}
 		latest, hasLatest := latestRefundAttempt(attempts, current.ID)
 		reuseAttempt := false
+		if keyed, foundKey := refundAttemptByOperatorKey(attempts, in.IdempotencyKey); foundKey {
+			if keyed.RequestID != current.ID || keyed.UserID != in.UserID || keyed.Actor != strings.TrimSpace(in.Actor) {
+				return ports.ErrConflict
+			}
+			if !hasLatest || latest.ID != keyed.ID {
+				// The key belongs to an earlier attempt that has since been superseded; it is
+				// not a valid retry key for the newer attempt.
+				return ports.ErrConflict
+			}
+			switch keyed.State {
+			case domain.RefundAttemptInProgress, domain.RefundAttemptSubmitted:
+				attempt, reuseAttempt = keyed, true
+			case domain.RefundAttemptFailed, domain.RefundAttemptCanceled:
+				// Repeating the same operator key replays the terminal attempt outcome; it
+				// never starts a second provider attempt. A new explicit attempt requires a
+				// new operator idempotency key.
+				out, replay = current, true
+				return nil
+			case domain.RefundAttemptSucceeded:
+				if current.Status != domain.WithdrawalRefunded {
+					return ports.ErrWithdrawalState
+				}
+				out, replay = current, true
+				return nil
+			}
+		}
 		if hasLatest {
 			switch latest.State {
 			case domain.RefundAttemptSucceeded:
@@ -1017,6 +1067,7 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 			ID: domain.NewWithdrawalRefundAttemptID(), RequestID: current.ID, PurchaseID: p.ID,
 			UserID: in.UserID, AttemptNumber: attemptNumber,
 			ProviderIdempotencyKey: providerRefundIdempotencyKey(current.ID, attemptNumber),
+			OperatorIdempotencyKey: strings.TrimSpace(in.IdempotencyKey),
 			State:                  domain.RefundAttemptInProgress,
 			Actor:                  strings.TrimSpace(in.Actor), Reason: strings.TrimSpace(in.Reason),
 			CreatedAt: now, UpdatedAt: now,
@@ -1103,6 +1154,26 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 			AmountMinor:            current.RefundAmountMinor, Currency: current.Currency,
 		})
 		if callErr != nil {
+			if errors.Is(callErr, ports.ErrRefundNotSubmitted) {
+				// Definitive pre-create validation/permission failure: no provider refund
+				// create call was sent. Mark the attempt terminal failed so a corrected
+				// explicit attempt or rejection/abandonment is possible.
+				attempt.State = domain.RefundAttemptFailed
+				attempt.Reason = "provider refund not submitted: " + callErr.Error()
+				attempt.UpdatedAt = now
+				if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+					return err
+				}
+				if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+					ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+					Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_attempt_failed",
+					Reason: attempt.Reason, CreatedAt: now,
+				}); err != nil {
+					return err
+				}
+				postErr = callErr
+				return nil
+			}
 			// The provider call may have succeeded even though the response was lost.
 			// Keep the durable attempt in progress (or submitted) so RejectWithdrawal
 			// blocks and a later signed success can still settle the request.
@@ -1157,6 +1228,24 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 		return domain.WithdrawalRequest{}, fmt.Errorf("withdrawals: execute provider refund: %w", postErr)
 	}
 	return out, nil
+}
+
+// providerRefundRowTransitionAllowed encodes the provider refund row's terminal status
+// rules. pending may move to any provider result. succeeded is final. failed/canceled are
+// final against a late pending/canceled/failed event (Stripe webhooks are not ordered);
+// only a provider-confirmed success may prevail over a terminal failure.
+func providerRefundRowTransitionAllowed(existing, next string) bool {
+	if existing == next {
+		return false
+	}
+	switch existing {
+	case "succeeded":
+		return false
+	case "failed", "canceled":
+		return next == "succeeded"
+	default:
+		return true
+	}
 }
 
 // SelectProviderRefund chooses one deterministic provider refund row for a request. A

@@ -24,7 +24,7 @@ const providerRefundColumns = `id, withdrawal_request_id, purchase_id, user_id, 
 	provider_refund_id, amount_minor, currency, status, provider_created_at, created_at, updated_at`
 
 const refundAttemptColumns = `id, withdrawal_request_id, purchase_id, user_id, attempt_number,
-	provider_idempotency_key, state, provider_refund_id, actor, reason, created_at, updated_at`
+	provider_idempotency_key, operator_idempotency_key, state, provider_refund_id, actor, reason, created_at, updated_at`
 
 func scanWithdrawal(row creditRowScanner) (domain.WithdrawalRequest, error) {
 	var (
@@ -115,11 +115,11 @@ func scanProviderRefund(row creditRowScanner) (domain.ProviderRefundRecord, erro
 
 func scanRefundAttempt(row creditRowScanner) (domain.WithdrawalRefundAttempt, error) {
 	var (
-		a                       domain.WithdrawalRefundAttempt
-		id, requestID, purchase string
-		uid, key, state         string
+		a                            domain.WithdrawalRefundAttempt
+		id, requestID, purchase      string
+		uid, key, operatorKey, state string
 	)
-	if err := row.Scan(&id, &requestID, &purchase, &uid, &a.AttemptNumber, &key,
+	if err := row.Scan(&id, &requestID, &purchase, &uid, &a.AttemptNumber, &key, &operatorKey,
 		&state, &a.ProviderRefundID, &a.Actor, &a.Reason, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		return domain.WithdrawalRefundAttempt{}, err
 	}
@@ -128,6 +128,7 @@ func scanRefundAttempt(row creditRowScanner) (domain.WithdrawalRefundAttempt, er
 	a.PurchaseID = domain.PurchaseID(purchase)
 	a.UserID = domain.UserID(uid)
 	a.ProviderIdempotencyKey = key
+	a.OperatorIdempotencyKey = operatorKey
 	a.State = domain.WithdrawalRefundAttemptState(state)
 	a.CreatedAt = a.CreatedAt.UTC()
 	a.UpdatedAt = a.UpdatedAt.UTC()
@@ -501,10 +502,10 @@ func (t *postgresCreditTx) InsertWithdrawalRefundAttempt(a domain.WithdrawalRefu
 	}
 	_, err := t.tx.Exec(t.ctx,
 		`INSERT INTO withdrawal_refund_attempts (`+refundAttemptColumns+`) VALUES
-		($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		string(a.ID), string(a.RequestID), string(a.PurchaseID), string(a.UserID),
-		a.AttemptNumber, a.ProviderIdempotencyKey, string(a.State), a.ProviderRefundID,
-		a.Actor, a.Reason, a.CreatedAt, a.UpdatedAt)
+		a.AttemptNumber, a.ProviderIdempotencyKey, a.OperatorIdempotencyKey, string(a.State),
+		a.ProviderRefundID, a.Actor, a.Reason, a.CreatedAt, a.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert refund attempt: %w", mapCreditConflict(err))
 	}

@@ -32,7 +32,7 @@ No full-access key is required or recommended. All §1/§6 gates remain blocked.
 | `go test -race -count=1 ./...` | Passed (all Go packages; includes new fake-Stripe refund execution/events/reconciliation, core execution/retry/abandonment/ordering/mismatch/cross-mode, CLI and HTTP tests) |
 | `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed (ephemeral Postgres testcontainer; migration `0016_withdrawal_refund_attempts.sql` expected-set and durable attempt lifecycle coverage; existing withdrawal/provider-refund parity remains green) |
 | `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with the expected migration set including `0016` |
-| `go test ./internal/adapters/payments/stripe ./internal/core/credits ./cmd/insteadly-credits ./internal/httpapi ./internal/core/config -count=1` | Passed (focused PR3 suites) |
+| `go test ./internal/adapters/payments/stripe ./internal/core/credits ./cmd/insteadly-credits ./internal/httpapi ./internal/core/config ./cmd/insteadly-preflight -count=1` | Passed (focused PR3 and preflight suites) |
 | `cd web && npm run typecheck` | Passed |
 | `cd web && npm test -- --reporter=dot` | Passed: 26 files, 156 tests (adds provider refund status UI test) |
 | `cd web && npm run build` | Passed |
@@ -119,6 +119,44 @@ Full Go race suite, Postgres-tagged storage tests (migration `0016`), backuprest
 tests, web typecheck/tests (26 files, 156 tests)/build, `gofmt`, `go vet` and Go/webembed
 builds were rerun after these fixes and passed. No real provider call, live refund or
 legal/live gate was enabled.
+
+### Re-review follow-up (2026-12-20)
+
+All five findings from the second PR #54 review were fixed on the same branch with tests:
+
+1. **[major] Definitive pre-create failures no longer wedge the attempt.** The adapter wraps
+   local validation/PaymentIntent-read failures and provider 4xx create rejections with
+   `ports.ErrRefundNotSubmitted`; network/timeout/5xx/post-create failures remain
+   ambiguous. `ExecuteWithdrawalRefund` marks a `not submitted` attempt `failed` (audited
+   `refund_attempt_failed`) so a corrected new attempt or reject/abandonment is possible.
+   Real-adapter tests cover PaymentIntent-currency validation before any POST, retry after
+   correction, and reject after the definitive failure; adapter tests cover 4xx versus 5xx
+   classification.
+2. **[major] Terminal provider rows are sticky.** `providerRefundRowTransitionAllowed`
+   prevents a late unordered `pending` event from reopening a failed/canceled row (and
+   never downgrades success); only an unreported provider success may prevail over a
+   terminal failure. `retry_after_failed`-style coverage verifies a late
+   `refund.created`/pending event leaves the attempt and row failed, hold retained, and
+   rejection possible.
+3. **[minor] Bounded DB transaction documented and verified.** The intentional lock-held
+   30s provider call is documented in the runbooks/credits docs; a Postgres test reads
+   `statement_timeout` and `idle_in_transaction_session_timeout` and requires them disabled
+   (0) or above 30s. The local store's equivalent in-process lock is bounded by the same
+   command timeout.
+4. **[minor] Operator idempotency key persisted on attempts.** Migration 0016 now stores
+   `operator_idempotency_key` with a unique partial index; a new attempt records the key,
+   the same key replays a terminal failed/canceled attempt (or conflicts when reused on a
+   different request/actor), and a new explicit attempt requires a new operator key. Tests
+   cover same-key replay (no second provider call/attempt) and new-key retry.
+5. **[minor] Reconciliation reports unresolved attempts.** Attempts in `in_progress`
+   produce `withdrawal_refund_attempt_in_progress:<id>` mismatches and `submitted` attempts
+   without a pending/succeeded provider row produce
+   `withdrawal_refund_attempt_provider_missing:<id>`; tests cover the in-progress wedge.
+
+After these fixes the full Go race suite, Postgres-tagged tests (migration 0016),
+backuprestore-tagged tests, preflight tests, web typecheck/tests (26 files, 156 tests)/build,
+`gofmt`, `go vet` and Go/webembed builds all passed again. No live provider call, live
+refund or legal/live gate was enabled.
 
 ### Blocked inputs (not supplied, not invented, not simulated in production)
 

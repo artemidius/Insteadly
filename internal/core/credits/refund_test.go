@@ -2,13 +2,17 @@ package credits
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
@@ -183,6 +187,99 @@ func TestWithdrawalRefundExecutionRequiresConfirmAndIsSeparateFromApproval(t *te
 	// A different execution key on an already-refunded request is a state conflict.
 	if _, err := executeRefund(t, f, req.ID, "execute-2"); !errors.Is(err, ports.ErrWithdrawalState) {
 		t.Fatalf("second execute err = %v", err)
+	}
+}
+
+func TestWithdrawalRefundRealAdapterValidationFailureMarksAttemptFailed(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	var (
+		mu            sync.Mutex
+		wrongCurrency = true
+		refundCalls   int
+	)
+	purchase := f.paidPurchase(t, "refund-real-validation")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/payment_intents/"+purchase.StripePaymentIntentID:
+			mu.Lock()
+			currency := "eur"
+			if wrongCurrency {
+				currency = "usd"
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": purchase.StripePaymentIntentID, "object": "payment_intent", "livemode": false,
+				"currency": currency, "amount": purchase.PriceMinor, "amount_received": purchase.PriceMinor,
+				"status": "succeeded",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/refunds":
+			mu.Lock()
+			refundCalls++
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "re_validation_success", "object": "refund", "amount": purchase.PriceMinor, "currency": "eur",
+				"status": "succeeded", "payment_intent": purchase.StripePaymentIntentID, "created": 1760000700,
+			})
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	adapter, err := paymentsstripe.NewPackAdapter(paymentsstripe.PackConfig{
+		Mode: domain.PaymentModeTest, SecretKey: "sk_test_refund", WebhookSecret: "whsec_refund",
+		PublicURL: "https://example.test", BaseURL: srv.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewPackAdapter: %v", err)
+	}
+	f.svc.Refunder = adapter
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-real-validation")
+	if _, err := executeRefund(t, f, req.ID, "validation-failure"); err == nil || !strings.Contains(err.Error(), "currency") {
+		t.Fatalf("validation failure err = %v", err)
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("validation failure attempt = %+v err=%v", attempts, err)
+	}
+	mu.Lock()
+	callsBefore := refundCalls
+	mu.Unlock()
+	if callsBefore != 0 {
+		t.Fatalf("definitive validation failure reached POST /v1/refunds: %d", callsBefore)
+	}
+	// After a definitive failure the operator can retry with a corrected request. The next
+	// explicit attempt uses a new attempt/provider key and this time reaches the provider.
+	mu.Lock()
+	wrongCurrency = false
+	mu.Unlock()
+	settled, err := executeRefund(t, f, req.ID, "validation-retry")
+	if err != nil || settled.Status != domain.WithdrawalRefunded {
+		t.Fatalf("validation retry = %+v err=%v", settled, err)
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 2 || attempts[0].State != domain.RefundAttemptFailed ||
+		attempts[1].State != domain.RefundAttemptSucceeded || attempts[0].ProviderIdempotencyKey == attempts[1].ProviderIdempotencyKey {
+		t.Fatalf("attempts after validation retry = %+v err=%v", attempts, err)
+	}
+
+	// A second approved request with the same definitive failure can be rejected/abandoned
+	// (the attempt was marked failed, not left in progress).
+	second := f.paidPurchase(t, "refund-real-validation-abandon")
+	secondReq := submitApprovedWithdrawal(t, f, second.ID, "refund-real-validation-abandon")
+	mu.Lock()
+	wrongCurrency = true
+	mu.Unlock()
+	if _, err := executeRefund(t, f, secondReq.ID, "validation-abandon"); err == nil {
+		t.Fatal("validation failure on second request was accepted")
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: secondReq.ID, Actor: "operator-1", Reason: "abandon after validation failure",
+		IdempotencyKey: "validation-abandon-reject",
+	}); err != nil {
+		t.Fatalf("reject after definitive validation failure: %v", err)
 	}
 }
 
@@ -415,6 +512,19 @@ func TestWithdrawalRefundFailureKeepsHoldAndAllowsExplicitRetry(t *testing.T) {
 	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
 	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
 		t.Fatalf("failed attempt = %+v err=%v", attempts, err)
+	}
+	// Repeating the same operator idempotency key replays the terminal attempt outcome
+	// without starting another provider attempt. A new attempt needs a new operator key.
+	replayedFailed, err := executeRefund(t, f, req.ID, "retry-failed")
+	if err != nil || replayedFailed.Status != domain.WithdrawalApproved {
+		t.Fatalf("same-key replay = %+v err=%v", replayedFailed, err)
+	}
+	if refunder.callCount() != 1 {
+		t.Fatalf("same operator key started another provider call: %d", refunder.callCount())
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("same-key replay changed attempts = %+v err=%v", attempts, err)
 	}
 	// An explicit retry after a terminal failed/canceled result is a NEW provider attempt:
 	// it gets a new provider idempotency key (a reused key would only return the stored
@@ -653,6 +763,55 @@ func TestWithdrawalRefundWebhookEventsAreIdempotentAndOrdered(t *testing.T) {
 	}
 }
 
+func TestWithdrawalRefundLatePendingEventCannotResurrectTerminalFailure(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-late-pending")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-late-pending")
+	refunder := &fakeRefunder{results: []domain.PackRefundResult{{
+		RefundID: "re_terminal_failed", Status: "failed",
+	}}}
+	f.svc.Refunder = refunder
+	if _, err := executeRefund(t, f, req.ID, "terminal-failure"); err != nil {
+		t.Fatalf("terminal provider failure: %v", err)
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("terminal attempt = %+v err=%v", attempts, err)
+	}
+	if refunds := refundsForRequest(t, f, req.ID); len(refunds) != 1 || refunds[0].Status != "failed" {
+		t.Fatalf("terminal provider row = %+v", refunds)
+	}
+	// Webhooks are not ordered: a stale refund.created/pending for the same terminal refund
+	// arrives after refund.failed. It must not reopen either the attempt or the provider row.
+	late := providerRefundEvent(purchase, req.ID, "evt_late_pending", "re_terminal_failed", "pending", req.RefundAmountMinor, "EUR")
+	late.Type = eventRefundCreated
+	late.WithdrawalRefundAttemptID = &attempts[0].ID
+	if err := f.svc.ApplyPaymentEvent(ctx, late); err != nil {
+		t.Fatalf("late pending event: %v", err)
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("attempt after late pending = %+v err=%v", attempts, err)
+	}
+	if refunds := refundsForRequest(t, f, req.ID); len(refunds) != 1 || refunds[0].Status != "failed" {
+		t.Fatalf("provider row after late pending = %+v", refunds)
+	}
+	if got := balanceFor(t, f.svc, f.user); got.Held != 5 || got.Available != 0 {
+		t.Fatalf("late pending released/changed hold: %+v", got)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "abandon terminal failure",
+		IdempotencyKey: "abandon-after-late-pending",
+	}); err != nil {
+		t.Fatalf("reject after late pending: %v", err)
+	}
+	if got := balanceFor(t, f.svc, f.user); got.Held != 0 || got.Available != 5 {
+		t.Fatalf("abandoned hold = %+v", got)
+	}
+}
+
 func TestWithdrawalRefundWebhookAmountCurrencyAndMalformedEventsDoNotMutate(t *testing.T) {
 	f := newFixture(t, "at-vienna")
 	ctx := context.Background()
@@ -807,6 +966,36 @@ func TestReconcileWithdrawalRefundMismatches(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestReconcileReportsInProgressRefundAttempt(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "reconcile-attempt-in-progress")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "reconcile-attempt-in-progress")
+	f.svc.Refunder = &fakeRefunder{errs: []error{errors.New("provider timeout")}}
+	if _, err := executeRefund(t, f, req.ID, "reconcile-attempt"); err == nil {
+		t.Fatal("ambiguous provider error was reported as success")
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptInProgress {
+		t.Fatalf("attempt = %+v err=%v", attempts, err)
+	}
+	f.svc.Reconciler = &fakeReconciler{inspection: domain.PackPaymentInspection{
+		PaymentStatus: "paid", Currency: "EUR", AmountTotalMinor: purchase.PriceMinor,
+	}}
+	items, err := f.svc.Reconcile(ctx, &f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || len(items[0].RefundAttempts) != 1 {
+		t.Fatalf("reconcile attempts = %+v", items)
+	}
+	want := "withdrawal_refund_attempt_in_progress:" + string(attempts[0].ID)
+	if !strings.Contains(strings.Join(items[0].Mismatches, ","), want) {
+		t.Fatalf("mismatches = %v, want %q", items[0].Mismatches, want)
+	}
 }
 
 func int64ptr(v int64) *int64 { return &v }

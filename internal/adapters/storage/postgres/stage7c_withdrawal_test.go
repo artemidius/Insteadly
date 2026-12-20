@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -216,7 +217,8 @@ func TestStage7CWithdrawalRecordsHoldsAndProviderResultParity(t *testing.T) {
 	}
 	attempts, err := svc.WithdrawalRefundAttempts(ctx, user.ID)
 	if err != nil || len(attempts) != 1 || attempts[0].RequestID != secondReq.ID ||
-		attempts[0].State != domain.RefundAttemptInProgress {
+		attempts[0].State != domain.RefundAttemptInProgress ||
+		attempts[0].OperatorIdempotencyKey != "pg-attempt-1" {
 		t.Fatalf("attempt after ambiguous error = %+v err=%v", attempts, err)
 	}
 	if _, err := svc.RejectWithdrawal(ctx, credits.WithdrawalDecisionInput{
@@ -277,4 +279,28 @@ type pgFailingRefunder struct{}
 
 func (pgFailingRefunder) CreatePackRefund(context.Context, domain.PackRefundInput) (domain.PackRefundResult, error) {
 	return domain.PackRefundResult{}, errors.New("provider timeout")
+}
+
+func TestPostgresRefundTransactionTimeoutsAreNotBelowTheCommandTimeout(t *testing.T) {
+	ctx := context.Background()
+	conn, err := connectForTest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for _, setting := range []string{"statement_timeout", "idle_in_transaction_session_timeout"} {
+		var raw string
+		if err := conn.QueryRow(ctx, `SELECT setting FROM pg_settings WHERE name = $1`, setting).Scan(&raw); err != nil {
+			t.Fatalf("read %s: %v", setting, err)
+		}
+		ms, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			t.Fatalf("%s setting %q: %v", setting, raw, err)
+		}
+		// The explicit refund provider call holds the per-user transaction up to the CLI's
+		// 30s command timeout. 0 disables the timeout; otherwise it must exceed 30s.
+		if ms != 0 && ms <= 30000 {
+			t.Fatalf("Postgres %s = %dms; must be disabled (0) or above the 30s refund command timeout", setting, ms)
+		}
+	}
 }

@@ -119,10 +119,15 @@ With the gate open and the owner-approved inputs above:
    amount/currency/PaymentIntent from the operator. A durable attempt is committed before
    the provider call (and the call is bounded by a timeout). A failed/canceled provider
    result keeps the hold for an explicit new attempt with a new provider idempotency key
-   or `withdrawal-reject` abandonment; pending keeps the hold until a signed refund event
-   settles it. An ambiguous API error/timeout keeps the attempt in progress and blocks
-   abandonment; retry the same attempt/key or let a signed success settle it. `-confirm` is
-   required and the command refuses a test/live mode mismatch.
+   and a new operator idempotency key, or `withdrawal-reject` abandonment; pending keeps
+   the hold until a signed refund event settles it. An ambiguous API error/timeout keeps
+   the attempt in progress and blocks abandonment; retry the same attempt/key or let a
+   signed success settle it. Definitive pre-create validation/permission/4xx failures mark
+   the attempt failed (no refund was sent), so a corrected attempt or reject is possible.
+   Repeating the same operator key replays/conflicts rather than starting another provider
+   attempt. The provider call is bounded by the 30s command timeout; verify Postgres
+   `statement_timeout` and `idle_in_transaction_session_timeout` are disabled or above 30s
+   before live use. `-confirm` is required and the command refuses a test/live mismatch.
 4. **Confirm** from signed refund events and `insteadly-credits withdrawal-inspect`; the
    account page shows request status and `provider_refund_status`. A provider-confirmed
    success cancels only the unused credits through one idempotent ledger entry. Email

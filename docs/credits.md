@@ -336,6 +336,11 @@ customer route can execute a refund, and live mode never auto-refunds.
   failed/canceled result uses `pack-refund:<request-id>:<attempt-number>`, and a retry of
   an uncertain (API timeout) attempt reuses that same attempt/key. A reused Stripe key
   returns the stored result, so a failed refund is never retried with the old key.
+  Definitive pre-create failures (local validation/PaymentIntent read or a provider 4xx
+  rejection before a refund is created) are distinguishable via
+  `ports.ErrRefundNotSubmitted`; they mark the attempt failed so a corrected attempt or
+  rejection is possible. Network/timeout and post-create failures remain ambiguous and
+  retain the attempt.
 - **Signed refund events.** The pack webhook normalizes `refund.created`, `refund.updated`
   and `refund.failed` (provider refund id, amount, currency, status, PaymentIntent and
   purchase/request metadata). Live mode requires the live secret and a live event; a
@@ -356,8 +361,17 @@ customer route can execute a refund, and live mode never auto-refunds.
   success still settles the request and cancels unused credits; an uncertain retry reuses
   the same attempt and provider idempotency key. Only a provider-confirmed
   `failed`/`canceled` result is terminal and permits an explicit new attempt (new provider
-  key) or abandonment. The CLI bounds the execution call with a timeout; a timeout is an
-  ambiguous result, not a failure that releases the hold. An open dispute,
+  key) or abandonment. Each new attempt stores its operator idempotency key: repeating the
+  same `withdrawal-refund -idempotency-key` replays/conflicts instead of starting another
+  provider attempt, so a new explicit attempt requires a new operator key. Provider refund
+  rows are also terminal-status sticky: a late unordered `pending`/`refund.created` event
+  after a terminal failed/canceled row never reopens it; only a provider-confirmed success
+  may prevail over a terminal failure. The CLI bounds the execution call with a 30-second
+  timeout; a timeout is an ambiguous result, not a failure that releases the hold. The
+  provider call intentionally runs inside the bounded per-user transaction (the CLI limits
+  it to 30s): operators must keep Postgres `statement_timeout` and
+  `idle_in_transaction_session_timeout` disabled or above 30s; the local store holds its
+  in-process lock for the same bounded call. An open dispute,
   `needs_review`/chargeback-lost/refunded purchase or missing stored PaymentIntent blocks
   execution before any provider call.
 - **Provider result and credits.** A provider-confirmed `succeeded` refund closes the
@@ -378,8 +392,9 @@ customer route can execute a refund, and live mode never auto-refunds.
   PaymentIntent through the adapter and now reports each withdrawal request, durable refund
   attempt, local provider refund row and provider refund match/mismatch, including
   local-refund/provider-missing, provider-success/local-settlement gaps, missing credit
-  cancellation and amount/currency/status/refund-id differences. It never auto-refunds or
-  mutates credits.
+  cancellation, amount/currency/status/refund-id differences and unresolved
+  `in_progress`/`submitted` attempts (so a stuck/ambiguous attempt is visible). It never
+  auto-refunds or mutates credits.
   The existing session/charge/dispute/receipt checks remain. `live-check` also requires
   the `refund.created`, `refund.updated` and `refund.failed` webhook subscriptions.
 - **UI/API.** The owner withdrawal list adds `provider_refund_status`

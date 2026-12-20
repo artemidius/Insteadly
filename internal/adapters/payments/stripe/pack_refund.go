@@ -2,6 +2,7 @@ package stripe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,7 +10,24 @@ import (
 	stripe "github.com/stripe/stripe-go/v87"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
 )
+
+// refundNotSubmitted wraps a definitive pre-create failure. The caller knows no provider
+// refund-create call was sent and may mark the durable attempt failed. A provider 4xx is
+// also definitive (Stripe rejected the create before making a refund); network/timeout and
+// 5xx responses remain ambiguous and must retain the attempt.
+func refundNotSubmitted(err error) error {
+	return fmt.Errorf("%w: %w", ports.ErrRefundNotSubmitted, err)
+}
+
+func stripeCreateRefundRejected(err error) bool {
+	var stripeErr *stripe.Error
+	if errors.As(err, &stripeErr) {
+		return stripeErr.HTTPStatusCode >= 400 && stripeErr.HTTPStatusCode < 500
+	}
+	return false
+}
 
 // normalizeRefundStatus maps provider refund states to the four statuses the financial
 // record and UI support. requires_action means the refund is not settled and still needs
@@ -54,43 +72,43 @@ func withdrawalRefundAttemptIDFromMetadata(metadata map[string]string) *domain.W
 // the refund back to the purchase and request for signed events and reconciliation.
 func (a *PackAdapter) CreatePackRefund(ctx context.Context, in domain.PackRefundInput) (domain.PackRefundResult, error) {
 	if in.Purchase.Mode != a.cfg.Mode {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: purchase mode does not match the adapter mode")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: purchase mode does not match the adapter mode"))
 	}
 	if strings.TrimSpace(string(in.Purchase.ID)) == "" {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: purchase id is required")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: purchase id is required"))
 	}
 	if strings.TrimSpace(string(in.WithdrawalRequestID)) == "" {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: withdrawal request id is required")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: withdrawal request id is required"))
 	}
 	if in.AmountMinor <= 0 {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund amount must be positive")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: refund amount must be positive"))
 	}
 	currency := strings.ToUpper(strings.TrimSpace(in.Currency))
 	if currency == "" || currency != strings.ToUpper(strings.TrimSpace(in.Purchase.Currency)) {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund currency does not match the purchase")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: refund currency does not match the purchase"))
 	}
 	paymentIntentID := strings.TrimSpace(in.Purchase.StripePaymentIntentID)
 	if paymentIntentID == "" {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: purchase has no stored payment intent")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: purchase has no stored payment intent"))
 	}
 	paymentIntent, err := a.client.V1PaymentIntents.Retrieve(ctx, paymentIntentID, nil)
 	if err != nil {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: retrieve payment intent: %w", err)
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: retrieve payment intent: %w", err))
 	}
 	if !a.livemodeMatches(paymentIntent.Livemode) {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: payment intent livemode does not match the adapter mode")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: payment intent livemode does not match the adapter mode"))
 	}
 	if !strings.EqualFold(string(paymentIntent.Currency), currency) {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: payment intent currency does not match the refund")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: payment intent currency does not match the refund"))
 	}
 	if paymentIntent.Status != "" && paymentIntent.Status != stripe.PaymentIntentStatusSucceeded {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: payment intent is not in a refundable state")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: payment intent is not in a refundable state"))
 	}
 	if paymentIntent.AmountReceived <= 0 {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: payment intent has no captured amount")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: payment intent has no captured amount"))
 	}
 	if in.AmountMinor > paymentIntent.AmountReceived {
-		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund amount exceeds the captured payment intent amount")
+		return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: refund amount exceeds the captured payment intent amount"))
 	}
 	metadata := map[string]string{
 		"purchase_id":           string(in.Purchase.ID),
@@ -113,6 +131,9 @@ func (a *PackAdapter) CreatePackRefund(ctx context.Context, in domain.PackRefund
 	params.SetIdempotencyKey(idempotencyKey)
 	refund, err := a.client.V1Refunds.Create(ctx, params)
 	if err != nil {
+		if stripeCreateRefundRejected(err) {
+			return domain.PackRefundResult{}, refundNotSubmitted(fmt.Errorf("stripe pack: create refund rejected: %w", err))
+		}
 		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: create refund: %w", err)
 	}
 	if strings.TrimSpace(refund.ID) == "" {

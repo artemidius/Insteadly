@@ -317,6 +317,24 @@ func TestCLIWithdrawalRefundRetryAfterFailedUsesNewProviderKey(t *testing.T) {
 		t.Fatalf("first attempt = %+v err=%v", attempts, err)
 	}
 	firstKey := attempts[0].ProviderIdempotencyKey
+	// Repeating the same operator idempotency key replays the terminal failed outcome and
+	// does not start another provider attempt.
+	stdout.Reset()
+	stderr.Reset()
+	if err := runWithdrawalRefundWithDependencies(args, &stdout, &stderr, deps); err == nil ||
+		!strings.Contains(err.Error(), "hold is retained") {
+		t.Fatalf("same-key replay err = %v", err)
+	}
+	capture.mu.Lock()
+	replayCalls := capture.calls
+	capture.mu.Unlock()
+	if replayCalls != 1 {
+		t.Fatalf("same operator key called provider again: %d", replayCalls)
+	}
+	attempts, err = svc.WithdrawalRefundAttempts(context.Background(), purchase.UserID)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("same-key replay changed attempts = %+v err=%v", attempts, err)
+	}
 	// New explicit operator action after the terminal failed attempt must mint a new
 	// provider attempt/key; reusing the cached failed key would not create a new refund.
 	args[9] = "cli-refund-retry-2"

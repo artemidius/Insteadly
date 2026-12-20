@@ -13,6 +13,7 @@ CREATE TABLE withdrawal_refund_attempts (
     user_id                  text NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     attempt_number           integer NOT NULL CHECK (attempt_number > 0),
     provider_idempotency_key text NOT NULL,
+    operator_idempotency_key text NOT NULL DEFAULT '',
     state                    text NOT NULL,
     provider_refund_id       text NOT NULL DEFAULT '',
     actor                    text NOT NULL DEFAULT '',
@@ -30,3 +31,7 @@ CREATE INDEX withdrawal_refund_attempts_purchase_idx ON withdrawal_refund_attemp
 CREATE INDEX withdrawal_refund_attempts_owner_idx ON withdrawal_refund_attempts (user_id, created_at);
 CREATE INDEX withdrawal_refund_attempts_provider_refund_idx ON withdrawal_refund_attempts (provider_refund_id)
     WHERE provider_refund_id <> '';
+-- A new explicit provider attempt carries its operator idempotency key. Reusing the same
+-- operator key replays/conflicts instead of starting a second provider attempt.
+CREATE UNIQUE INDEX withdrawal_refund_attempts_operator_key_idx ON withdrawal_refund_attempts (operator_idempotency_key)
+    WHERE operator_idempotency_key <> '';

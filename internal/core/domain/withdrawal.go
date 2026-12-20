@@ -125,6 +125,7 @@ type WithdrawalRefundAttempt struct {
 	UserID                 UserID
 	AttemptNumber          int
 	ProviderIdempotencyKey string
+	OperatorIdempotencyKey string
 	State                  WithdrawalRefundAttemptState
 	ProviderRefundID       string
 	Actor                  string
