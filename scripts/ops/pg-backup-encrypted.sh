@@ -6,7 +6,10 @@
 # "verify" mode that authenticates the ciphertext (AEAD tag or MAC) without writing
 # plaintext; the wrapper verifies before it moves or uploads the artifact. The plain
 # pg-backup.sh output exists only in a private temporary directory and is removed on
-# every exit path. The DSN and any key material are never echoed or put in argv.
+# every exit path. The DSN and any key material are never echoed or put in argv. When
+# INSTEADLY_BACKUP_MARKER_FILE is set, the wrapper writes the success marker (mode 0644,
+# non-secret timestamp) only after the off-site put succeeds; the inner plain backup
+# never writes it. The marker's parent directory must be searchable by the service user.
 set -euo pipefail
 
 usage() {
@@ -60,7 +63,7 @@ if [ -n "$service" ]; then
 else
   backup_args+=(--dsn-env "$dsn_env")
 fi
-if ! bash "$script_dir/pg-backup.sh" "${backup_args[@]}"; then
+if ! INSTEADLY_BACKUP_MARKER_FILE= bash "$script_dir/pg-backup.sh" "${backup_args[@]}"; then
   echo "pg-backup-encrypted: plain backup failed" >&2
   exit 1
 fi
@@ -86,6 +89,32 @@ if ! mv "$encrypted" "$file"; then
 fi
 if ! "$offsite_cmd" put "$file" "$label"; then
   echo "pg-backup-encrypted: off-site copy failed" >&2
+  exit 1
+fi
+write_marker() {
+  local marker="$1"
+  if [ -z "$marker" ]; then
+    return 0
+  fi
+  local tmp="${marker}.tmp.$$"
+  if ! (umask 077; printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"); then
+    echo "pg-backup-encrypted: could not write backup marker" >&2
+    return 1
+  fi
+  # The marker is a non-secret UTC timestamp and must be readable by the service
+  # user (for example insteadly) even when a root backup timer writes it.
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp"
+    echo "pg-backup-encrypted: could not make backup marker readable" >&2
+    return 1
+  fi
+  if ! mv "$tmp" "$marker"; then
+    rm -f "$tmp"
+    echo "pg-backup-encrypted: could not place backup marker" >&2
+    return 1
+  fi
+}
+if ! write_marker "${INSTEADLY_BACKUP_MARKER_FILE:-}"; then
   exit 1
 fi
 echo "pg-backup-encrypted: encrypted backup complete; off-site copy complete"

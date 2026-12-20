@@ -104,6 +104,9 @@ type App struct {
 	Metrics *metrics.Registry
 	// MetricsAddr is the actual loopback listener address after Start (for tests/ops).
 	MetricsAddr string
+	// readiness is the configured store's read-only ping probe for the loopback /readyz
+	// check. It is set from the concrete storage adapter and is nil for hand-built Apps.
+	readiness storageReadiness
 
 	// Scheduler drives due orders through Runner.Run and owns retries/requeues.
 	// App.Start starts it; App.Close stops it before the runner.
@@ -224,6 +227,9 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Metrics.Enabled && !loopbackAddr(cfg.Metrics.Addr) {
 		return nil, fmt.Errorf("metrics: loopback address is required")
 	}
+	if err := cfg.ValidateMonitoring(); err != nil {
+		return nil, err
+	}
 	if cfg.Notifications.Enabled && cfg.Notifications.EmailProvider != "" && cfg.Notifications.EmailProvider != "off" {
 		if cfg.Notifications.EmailFrom == "" || cfg.Notifications.EmailHashKey == "" || cfg.PublicSite.Origin == "" {
 			return nil, fmt.Errorf("notifications: email requires sender address, hash key and public site origin")
@@ -302,6 +308,10 @@ func New(cfg config.Config) (*App, error) {
 	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, callFactory, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log, cfg.Environment == "production")
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
+	}
+	var storeReadiness storageReadiness
+	if probe, ok := callFactory.(storageReadiness); ok {
+		storeReadiness = probe
 	}
 	var notificationStore ports.NotificationStore
 	var notificationSource ports.NotificationSource
@@ -832,6 +842,7 @@ func New(cfg config.Config) (*App, error) {
 		Support:       supportService,
 		DataPrivacy:   dataPrivacy,
 		Metrics:       metricsRegistry,
+		readiness:     storeReadiness,
 		Events:        hub,
 		Webhooks:      webhooks,
 		Catalogue:     catalogueSource,
@@ -901,7 +912,11 @@ func (a *App) Start(ctx context.Context) {
 				a.metricsListener = ln
 				a.MetricsAddr = ln.Addr().String()
 				mux := http.NewServeMux()
-				mux.Handle("/metrics", a.Metrics.Handler())
+				mux.Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					a.refreshBackupMetrics(time.Now())
+					a.Metrics.Handler().ServeHTTP(w, r)
+				}))
+				mux.HandleFunc("GET /readyz", a.readyz)
 				a.metricsServer = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 				go func() {
 					if err := a.metricsServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && a.Log != nil {

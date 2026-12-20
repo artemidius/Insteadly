@@ -112,6 +112,31 @@ func runScript(t *testing.T, env map[string]string, script string, args ...strin
 	return string(out), err
 }
 
+func requireBackupMarker(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("backup marker missing: %v", err)
+	}
+	// The documented setup lets a root backup timer write the marker while the
+	// unprivileged service user reads it; the non-secret timestamp is therefore 0644.
+	if mode := info.Mode().Perm(); mode != 0o644 {
+		t.Fatalf("backup marker mode = %04o, want 0644", mode)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("backup marker unreadable: %v", err)
+	}
+	ts, err := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("backup marker is not RFC3339: %q: %v", data, err)
+	}
+	if age := time.Since(ts); age < -time.Minute || age > time.Minute {
+		t.Fatalf("backup marker timestamp = %s (age %s)", ts, age)
+	}
+	return ts
+}
+
 func TestBackupRestoreLocalDrill(t *testing.T) {
 	ctx := context.Background()
 	store, err := pgstore.New(ctx, pgstore.Config{DSN: sourceDSN})
@@ -140,8 +165,11 @@ func TestBackupRestoreLocalDrill(t *testing.T) {
 	_ = conn.Close(ctx)
 
 	dump := filepath.Join(t.TempDir(), "insteadly.dump")
-	out, err := runScript(t, map[string]string{"INSTEADLY_TEST_BACKUP_DSN": sourceDSN},
-		"pg-backup.sh", "--file", dump, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	marker := filepath.Join(t.TempDir(), "backup.marker")
+	out, err := runScript(t, map[string]string{
+		"INSTEADLY_TEST_BACKUP_DSN":    sourceDSN,
+		"INSTEADLY_BACKUP_MARKER_FILE": marker,
+	}, "pg-backup.sh", "--file", dump, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
 	if err != nil {
 		t.Fatalf("backup failed: %v: %s", err, out)
 	}
@@ -151,14 +179,22 @@ func TestBackupRestoreLocalDrill(t *testing.T) {
 	if _, err := os.Stat(dump); err != nil {
 		t.Fatalf("dump missing: %v", err)
 	}
+	requireBackupMarker(t, marker)
 
-	// Missing env var fails closed and never prints a secret.
-	out, err = runScript(t, map[string]string{}, "pg-backup.sh", "--file", filepath.Join(t.TempDir(), "x.dump"), "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	// Missing env var fails closed and never prints a secret; it must not create a
+	// success marker.
+	failedMarker := filepath.Join(t.TempDir(), "failed.marker")
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_BACKUP_MARKER_FILE": failedMarker,
+	}, "pg-backup.sh", "--file", filepath.Join(t.TempDir(), "x.dump"), "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
 	if err == nil {
 		t.Fatalf("backup without DSN env succeeded: %s", out)
 	}
 	if strings.Contains(out, "synthetic-local-password") {
 		t.Fatalf("missing-env output leaked a secret: %s", out)
+	}
+	if _, statErr := os.Stat(failedMarker); statErr == nil {
+		t.Fatal("failed backup wrote a success marker")
 	}
 
 	// Restore without --confirm must be refused.
@@ -346,12 +382,14 @@ esac
 	label := "synthetic-phase7e-drill"
 	key := "synthetic-local-backup-key"
 	localEncrypted := filepath.Join(t.TempDir(), "insteadly.dump.enc")
+	marker := filepath.Join(t.TempDir(), "encrypted-backup.marker")
 	backupEnv := map[string]string{
 		"INSTEADLY_TEST_BACKUP_DSN":    sourceDSN,
 		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
 		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
 		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
 		"INSTEADLY_TEST_BACKUP_KEY":    key,
+		"INSTEADLY_BACKUP_MARKER_FILE": marker,
 	}
 
 	out, err := runScript(t, backupEnv, "pg-backup-encrypted.sh",
@@ -359,8 +397,30 @@ esac
 	if err != nil {
 		t.Fatalf("encrypted backup failed: %v: %s", err, out)
 	}
-	if strings.Contains(out, sourceDSN) || strings.Contains(out, "synthetic-local-password") || strings.Contains(out, key) {
-		t.Fatalf("encrypted backup output leaked a secret: %s", out)
+	if strings.Contains(out, sourceDSN) || strings.Contains(out, "synthetic-local-password") || strings.Contains(out, key) ||
+		strings.Contains(out, marker) {
+		t.Fatalf("encrypted backup output leaked a secret or marker path: %s", out)
+	}
+	requireBackupMarker(t, marker)
+
+	// A failed off-site put must not update the success marker even though the inner
+	// plain backup and encryption already succeeded.
+	offsiteFailureMarker := filepath.Join(t.TempDir(), "offsite-failure.marker")
+	offsiteFailureFile := filepath.Join(t.TempDir(), "offsite-failure.dump.enc")
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_TEST_BACKUP_DSN":    sourceDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+		"INSTEADLY_TEST_OFFSITE_DIR":   filepath.Join(t.TempDir(), "missing-offsite"),
+		"INSTEADLY_TEST_BACKUP_KEY":    key,
+		"INSTEADLY_BACKUP_MARKER_FILE": offsiteFailureMarker,
+	}, "pg-backup-encrypted.sh", "--file", offsiteFailureFile,
+		"--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	if err == nil {
+		t.Fatalf("encrypted backup with a failed off-site put succeeded: %s", out)
+	}
+	if _, statErr := os.Stat(offsiteFailureMarker); statErr == nil {
+		t.Fatal("failed off-site backup wrote a success marker")
 	}
 	encryptedBytes, err := os.ReadFile(localEncrypted)
 	if err != nil {

@@ -824,6 +824,23 @@ off-site command capability, and the runbooks document the still-open owner gate
 Postgres 18 production restore drill recipe. No production migration, credential
 installation, restore or enablement is performed by the code.
 
+Stage 7E PR5 adds monitoring/readiness and proxy-aware limits without enabling production.
+`App.Start` serves `/readyz` on the same loopback metrics listener as `/metrics`: the store
+readiness probe pings storage, Postgres additionally requires the exact compiled migration
+set, and an owner-supplied backup marker is checked against an owner-supplied
+`INSTEADLY_BACKUP_MAX_AGE` (unconfigured/missing/stale makes readiness `503`, so green
+readiness always asserts backup freshness). The backup scripts write the non-secret
+mode-`0644` RFC3339 marker only after a successful dump (the encrypted wrapper only after
+the off-site put), and the registry exposes fixed backup timestamp/age gauges. `httpapi` rate
+limits now derive anonymous client IPs from `X-Forwarded-For` only when the immediate peer
+is in the explicit trusted-proxy list, walking the chain right-to-left to ignore spoofed
+prefixes; the bucket map is bounded with expired eviction. Production rate limits refuse a
+missing trusted-proxy list or an unset per-class value, and no final production rate-limit
+value, alert provider, threshold, on-call owner, monitoring account or backup marker path
+is committed. See [runbooks/monitoring-rate-limits.md](runbooks/monitoring-rate-limits.md),
+[runbooks/logs-metrics-alerts.md](runbooks/logs-metrics-alerts.md) and
+[runbooks/production-account-ops.md](runbooks/production-account-ops.md).
+
 Stage 5B adds `internal/core/dataprivacy` and migration `0011_retention_deletion.sql`
 (applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 absent). `app.New` builds the privacy
 service only when a valid owner/counsel policy file is configured (export then exists);

@@ -86,24 +86,27 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 	}
 	lines := parseLines(t, output)
 	want := map[string]string{
-		"storage.provider":                   "local",
-		"storage.reachable":                  "true",
-		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18",
-		"migrations.expected_tables":         "47",
-		"migrations.applied":                 "not-applicable-local",
-		"migrations.tables":                  "not-applicable-local",
-		"migrations.version3_present":        "false",
-		"clean_store.clean":                  "not-applicable-local",
-		"notifications.enabled":              "false",
-		"notifications.email_provider":       "off",
-		"notifications.email_key_configured": "false",
-		"retention.enabled":                  "false",
-		"retention.approval_file_configured": "false",
-		"retention.approval_policy_version":  "none",
-		"support.enabled":                    "false",
-		"owner_gate.signoff":                 "required",
-		"pilot_status":                       "preflight_only_not_launched",
-		"local_preflight":                    "ok",
+		"storage.provider":                       "local",
+		"storage.reachable":                      "true",
+		"migrations.expected":                    "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18",
+		"migrations.expected_tables":             "47",
+		"migrations.applied":                     "not-applicable-local",
+		"migrations.tables":                      "not-applicable-local",
+		"migrations.version3_present":            "false",
+		"clean_store.clean":                      "not-applicable-local",
+		"notifications.enabled":                  "false",
+		"notifications.email_provider":           "off",
+		"notifications.email_key_configured":     "false",
+		"retention.enabled":                      "false",
+		"retention.approval_file_configured":     "false",
+		"retention.approval_policy_version":      "none",
+		"support.enabled":                        "false",
+		"backup.marker_file_configured":          "false",
+		"backup.max_age":                         "0s",
+		"rate_limits.trusted_proxies_configured": "false",
+		"owner_gate.signoff":                     "required",
+		"pilot_status":                           "preflight_only_not_launched",
+		"local_preflight":                        "ok",
 	}
 	for key, value := range want {
 		if got := lines[key]; got != value {
@@ -226,30 +229,37 @@ func TestPreflightReportsSeededCountsPoliciesAndGates(t *testing.T) {
 	t.Setenv("INSTEADLY_CREDIT_EXPIRY_INTERVAL", "30s")
 	t.Setenv("INSTEADLY_METRICS_ENABLED", "true")
 	t.Setenv("INSTEADLY_METRICS_ADDR", "127.0.0.1:19090")
+	marker := filepath.Join(t.TempDir(), "backup.marker")
+	t.Setenv("INSTEADLY_BACKUP_MARKER_FILE", marker)
+	t.Setenv("INSTEADLY_BACKUP_MAX_AGE", "24h")
+	t.Setenv("INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES", "127.0.0.1/32")
 	output, err := runPreflight(t)
 	if err != nil {
 		t.Fatalf("preflight: %v\n%s", err, output)
 	}
 	lines := parseLines(t, output)
 	want := map[string]string{
-		"notifications.policy_version":         "synthetic-preflight-notify-1",
-		"notifications.credit_expiry_interval": "30s",
-		"notifications.outbox.pending":         "1",
-		"notifications.outbox.state.pending":   "1",
-		"credits.due_lot_users":                "1",
-		"retention.policy_version":             "synthetic-preflight-retention-1",
-		"retention.approval_file_configured":   "true",
-		"retention.approval_policy_version":    "synthetic-preflight-retention-1",
-		"retention.last_run_state":             "completed",
-		"retention.last_run_policy_version":    "synthetic-preflight-retention-1",
-		"retention.active_holds":               "1",
-		"retention.deletions.blocked":          "1",
-		"support.operators.active":             "2",
-		"support.grants.active":                "1",
-		"support.grants.expired":               "1",
-		"metrics.enabled":                      "true",
-		"metrics.addr":                         "127.0.0.1:19090",
-		"local_preflight":                      "ok",
+		"notifications.policy_version":           "synthetic-preflight-notify-1",
+		"notifications.credit_expiry_interval":   "30s",
+		"notifications.outbox.pending":           "1",
+		"notifications.outbox.state.pending":     "1",
+		"credits.due_lot_users":                  "1",
+		"retention.policy_version":               "synthetic-preflight-retention-1",
+		"retention.approval_file_configured":     "true",
+		"retention.approval_policy_version":      "synthetic-preflight-retention-1",
+		"retention.last_run_state":               "completed",
+		"retention.last_run_policy_version":      "synthetic-preflight-retention-1",
+		"retention.active_holds":                 "1",
+		"retention.deletions.blocked":            "1",
+		"support.operators.active":               "2",
+		"support.grants.active":                  "1",
+		"support.grants.expired":                 "1",
+		"metrics.enabled":                        "true",
+		"metrics.addr":                           "127.0.0.1:19090",
+		"backup.marker_file_configured":          "true",
+		"backup.max_age":                         "24h0m0s",
+		"rate_limits.trusted_proxies_configured": "true",
+		"local_preflight":                        "ok",
 	}
 	for key, value := range want {
 		if got := lines[key]; got != value {

@@ -334,11 +334,20 @@ var registry = map[string]setter{
 	"INSTEADLY_METRICS_ADDR": {
 		apply: strSetter(func(c *Config, v string) { c.Metrics.Addr = v }),
 	},
+	"INSTEADLY_BACKUP_MARKER_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Backup.MarkerFile = v }),
+	},
+	"INSTEADLY_BACKUP_MAX_AGE": {
+		apply: durationSetter(func(c *Config, v time.Duration) { c.Backup.MaxAge = v }),
+	},
 	"INSTEADLY_RATE_LIMITS_ENABLED": {
 		apply: boolSetter(func(c *Config, v bool) { c.RateLimits.Enabled = v }),
 	},
 	"INSTEADLY_RATE_LIMITS_JSON": {
 		apply: strSetter(func(c *Config, v string) { c.RateLimits.JSON = v }),
+	},
+	"INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES": {
+		apply: strSetter(func(c *Config, v string) { c.RateLimits.TrustedProxies = v }),
 	},
 	"INSTEADLY_TRANSLATOR_PROVIDER": {
 		apply: strSetter(func(c *Config, v string) { c.Translator.Provider = v }),
@@ -530,6 +539,7 @@ func defaults() Config {
 			AccountDeletionTick: 30 * time.Second,
 		},
 		Metrics:    Metrics{Enabled: false, Addr: "127.0.0.1:9090"},
+		Backup:     Backup{},
 		RateLimits: RateLimits{Enabled: false},
 		OpenAI: OpenAI{
 			BaseURL:       "https://api.openai.com/v1",

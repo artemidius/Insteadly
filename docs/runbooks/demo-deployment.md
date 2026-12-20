@@ -301,7 +301,8 @@ accounts, calls, payments, or production use:
 - **Email/support:** notification policy/live provider/domain and production staff
   credentials; currently off.
 - **Retention/operations:** reviewed retention/export policy, production Postgres/secrets,
-  backups/restore, monitoring/alerting/on-call, trusted-proxy/distributed rate limits.
+  backups/restore, monitoring/alerting/on-call, owner-supplied trusted-proxy/rate-limit
+  values and distributed rate limits.
 - **SEO/content:** Search Console/Bing/GA4/prompt baseline, content/locale review.
 - **Pilot:** cohort/invite mechanism, sign-off owners and all carried Stage 3/4 gates.
 

@@ -1,6 +1,6 @@
 // Package ratelimit holds the Stage 5B in-process HTTP rate-limit configuration.
 // Limits are operational starting values, not security boundaries; distributed limits
-// and trusted-proxy IP semantics are open production gates.
+// remain an open production gate. Trusted proxies are explicit and empty by default.
 package ratelimit
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -29,6 +30,14 @@ const (
 type Limit struct {
 	Requests int           `json:"requests"`
 	Window   time.Duration `json:"-"`
+}
+
+// Classes returns the fixed route classes in a stable order.
+func Classes() []string {
+	return []string{
+		ClassAuth, ClassAccount, ClassIntake, ClassCheckout, ClassExport,
+		ClassSupport, ClassSupportIntake, ClassTranscript, ClassGeneral,
+	}
 }
 
 // Defaults returns fresh operational defaults. They are overridable and not a legal
@@ -83,12 +92,43 @@ func ParseOverrides(raw string) (map[string]Limit, error) {
 
 // ValidClass reports whether name is a known route class.
 func ValidClass(name string) bool {
-	switch name {
-	case ClassAuth, ClassAccount, ClassIntake, ClassCheckout, ClassExport,
-		ClassSupport, ClassSupportIntake, ClassTranscript, ClassGeneral:
-		return true
+	for _, class := range Classes() {
+		if name == class {
+			return true
+		}
 	}
 	return false
+}
+
+// ParseTrustedProxies parses the owner-supplied comma-separated proxy IP/CIDR list.
+// Hostnames and malformed entries fail closed. An empty value trusts no proxy.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			return nil, errors.New("rate limits: empty trusted proxy entry")
+		}
+		if strings.Contains(entry, "/") {
+			prefix, err := netip.ParsePrefix(entry)
+			if err != nil || prefix.Addr().Is4In6() || prefix.Addr().Zone() != "" {
+				return nil, fmt.Errorf("rate limits: invalid trusted proxy %q", entry)
+			}
+			out = append(out, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(entry)
+		if err != nil || addr.Is4In6() || addr.Zone() != "" {
+			return nil, fmt.Errorf("rate limits: invalid trusted proxy %q", entry)
+		}
+		addr = addr.Unmap()
+		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return out, nil
 }
 
 // Resolve merges defaults with validated overrides.

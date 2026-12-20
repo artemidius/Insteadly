@@ -118,6 +118,23 @@ See [docs/runbooks/production-migration.md](docs/runbooks/production-migration.m
 [docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md) and
 [docs/runbooks/secrets.md](docs/runbooks/secrets.md).
 
+**Stage 7E PR5 (monitoring, readiness and rate limits)** adds the loopback `/readyz`
+check on the separate metrics listener (store ping, exact Postgres migration-set match,
+and owner-configured backup marker age; no marker monitor means `503`/`not_configured`,
+so green readiness always asserts backup freshness), backup success-marker support in
+the plain/encrypted backup scripts with `insteadly_backup_last_success_timestamp_seconds`
+/ `insteadly_backup_age_seconds` gauges, and explicit trusted-proxy client-IP handling
+for the in-process rate limiter. `X-Forwarded-For` is honored only from an explicitly listed
+immediate proxy, read right-to-left so client-supplied prefixes are ignored; the bucket
+map is bounded, `429` stays a clean JSON error with `Retry-After`, and production rate
+limits refuse a missing trusted-proxy list or an unset per-class value. Metrics,
+readiness, backup age and rate limits remain default-off and no alert provider,
+threshold, on-call owner, monitoring account, trusted-proxy address or final production
+rate-limit value is invented. See
+[docs/runbooks/logs-metrics-alerts.md](docs/runbooks/logs-metrics-alerts.md),
+[docs/runbooks/monitoring-rate-limits.md](docs/runbooks/monitoring-rate-limits.md) and
+[docs/runbooks/production-account-ops.md](docs/runbooks/production-account-ops.md).
+
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
 `8bf1034`). Stage 4B (owner-only live translated transcript) is merged as
@@ -426,10 +443,13 @@ ignored.
 | `INSTEADLY_RETENTION_TICK` | `30s` | scheduled retention tick |
 | `INSTEADLY_RETENTION_BATCH` | `100` | bounded retention batch size (1..1000) |
 | `INSTEADLY_ACCOUNT_DELETION_TICK` | `30s` | account-deletion data worker tick |
-| `INSTEADLY_METRICS_ENABLED` | `false` | separate loopback-only Prometheus-text listener; no alert provider is shipped |
-| `INSTEADLY_METRICS_ADDR` | `127.0.0.1:9090` | loopback-only metrics listener address |
-| `INSTEADLY_RATE_LIMITS_ENABLED` | `false` | in-process HTTP rate limits (not a security boundary; existing durable caps remain) |
-| `INSTEADLY_RATE_LIMITS_JSON` | — | per-class rate-limit overrides; unknown classes fail startup |
+| `INSTEADLY_METRICS_ENABLED` | `false` | separate loopback-only Prometheus-text listener serving `/metrics` and the `/readyz` storage/migration/backup readiness check; no alert provider, route, thresholds or on-call is shipped |
+| `INSTEADLY_METRICS_ADDR` | `127.0.0.1:9090` | loopback-only metrics/readiness listener address |
+| `INSTEADLY_BACKUP_MARKER_FILE` | — | owner path written by the backup scripts only after success (encrypted wrapper after the off-site put); the non-secret timestamp marker is mode `0644` and its directory must be service-readable/traversable; exposes its age on `/readyz` and `/metrics`; requires `INSTEADLY_METRICS_ENABLED=true` and `INSTEADLY_BACKUP_MAX_AGE`; without it `/readyz` is `503`/`not_configured` |
+| `INSTEADLY_BACKUP_MAX_AGE` | — | owner-supplied positive backup-age threshold required with `INSTEADLY_BACKUP_MARKER_FILE`; no default is committed; a missing/stale/unconfigured marker monitor makes `/readyz` fail |
+| `INSTEADLY_RATE_LIMITS_ENABLED` | `false` | in-process HTTP rate limits (not a security boundary; existing durable caps remain); the bucket map is bounded and production requires explicit proxy/class values |
+| `INSTEADLY_RATE_LIMITS_JSON` | — | per-class rate-limit overrides; unknown classes fail startup; production requires every class to be explicit (no final production values are committed) |
+| `INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES` | — | comma-separated IP/CIDR list whose `X-Forwarded-For` is trusted only when it is the immediate peer; empty trusts no proxy; required for production rate limits; owner supplies the reverse-proxy addresses |
 
 Stage 4B uses the `INSTEADLY_CALL_TRANSCRIPT_*` prefix for its new gate so enabling the
 call-request transcript cannot silently activate the legacy C7 post-call recording

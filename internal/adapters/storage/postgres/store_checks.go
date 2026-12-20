@@ -112,6 +112,33 @@ func (s *Store) CleanStoreCounts(ctx context.Context) (CleanStoreCounts, error) 
 	return counts, nil
 }
 
+// Ping is the read-only readiness probe used by the loopback /readyz endpoint. It
+// selects no rows and never migrates.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("postgres: unreachable")
+	}
+	return nil
+}
+
+// MigrationSetMatches reports whether the applied migration set is exactly the compiled
+// set. It reads schema_migrations only; the startup gate separately requires the exact
+// table count and clean-store state.
+func (s *Store) MigrationSetMatches(ctx context.Context) error {
+	expected, err := ExpectedMigrationVersions()
+	if err != nil {
+		return fmt.Errorf("postgres: expected migrations: %w", err)
+	}
+	applied, err := s.AppliedMigrationVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("migrations: schema_migrations is missing or unreadable")
+	}
+	if migrationSetKey(applied) != migrationSetKey(expected) {
+		return fmt.Errorf("migrations: applied set %s does not match compiled set %s", migrationSetKey(applied), migrationSetKey(expected))
+	}
+	return nil
+}
+
 // VerifyProductionReady enforces the controlled production migration contract without
 // mutating the database. Production startup and operator CLIs call it instead of
 // Migrate: pending migrations are applied only by cmd/insteadly-migrate --apply after
