@@ -46,8 +46,8 @@ test.describe('public content', () => {
         await expect(page.locator('.ds-legal-banner')).toBeVisible()
         await expect(page.locator('.ds-legal-banner')).toContainText('not final legal or compliance approval')
         await expect(page.locator('.ds-legal__meta')).toContainText('Provisional')
-        await expect(page.locator('.ds-legal__meta')).toContainText('Version: phase7-provisional-1')
-        await expect(page.locator('.ds-legal__meta')).toContainText('Effective: 2026-12-19')
+        await expect(page.locator('.ds-legal__meta')).toContainText('Version: phase7-temporary-1')
+        await expect(page.locator('.ds-legal__meta')).toContainText('Effective: 2026-12-20')
       } else {
         await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index,follow')
         await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
