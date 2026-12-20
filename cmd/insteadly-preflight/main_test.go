@@ -89,8 +89,11 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 		"storage.provider":                   "local",
 		"storage.reachable":                  "true",
 		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18",
+		"migrations.expected_tables":         "47",
 		"migrations.applied":                 "not-applicable-local",
+		"migrations.tables":                  "not-applicable-local",
 		"migrations.version3_present":        "false",
+		"clean_store.clean":                  "not-applicable-local",
 		"notifications.enabled":              "false",
 		"notifications.email_provider":       "off",
 		"notifications.email_key_configured": "false",
@@ -324,6 +327,17 @@ func TestPreflightFailsClosedOnMissingOrInvalidLocalPrerequisites(t *testing.T) 
 			t.Fatal("notifications without a policy file were accepted")
 		}
 	})
+}
+
+func TestCheckTableCountRequiresExactCompiledCount(t *testing.T) {
+	if err := checkTableCount(47, 47); err != nil {
+		t.Fatalf("exact table count rejected: %v", err)
+	}
+	for _, actual := range []int{0, 44, 46, 48} {
+		if err := checkTableCount(47, actual); err == nil {
+			t.Fatalf("table count %d was accepted for expected 47", actual)
+		}
+	}
 }
 
 func TestCheckMigrationSetRejectsGapMismatchAndVersion3(t *testing.T) {

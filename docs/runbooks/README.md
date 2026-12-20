@@ -15,13 +15,14 @@ data, real credentials or a live provider.
 | [incident-kill-switch.md](incident-kill-switch.md) | Stop dialing, cancel active calls, stop workers, revoke support |
 | [support-access.md](support-access.md) | Owner support intake/receipts, `contact@insteadly.org` operator mailbox intake, staff queue, JIT message grants, audit and audited restrictions |
 | [abuse-response.md](abuse-response.md) | Per-user call/checkout restrictions, holds, evidence, recovery |
-| [backup-restore.md](backup-restore.md) | Local backup/restore scripts and the restore drill |
+| [backup-restore.md](backup-restore.md) | Plain local scripts (interim), encrypted/off-site wrapper capability and the Postgres 18 production restore drill recipe |
 | [logs-metrics-alerts.md](logs-metrics-alerts.md) | Loopback metrics, log redaction, alert queries/thresholds |
 | [secrets.md](secrets.md) | Secret inventory, presence checks, rotation and no-secret-in-logs |
 | [seo-measurement.md](seo-measurement.md) | Owner-run Search Console/Bing/GA4/crawler/referral measurement; no live calls |
 | [pilot-readiness.md](pilot-readiness.md) | Open gates, sign-off owners and read-only preflight (`cmd/insteadly-preflight`) |
 | [pilot-smoke.md](pilot-smoke.md) | Deterministic loopback end-to-end pilot journey and expected observations |
 | [demo-deployment.md](demo-deployment.md) | Live demo at insteadly.org: host/runtime, build/install, verification, auth-off state, the Stage 6F development Resend/provisional-policy host delta and owner gates |
+| [production-migration.md](production-migration.md) | Controlled read-only migration/clean-store checks, explicit apply, production baseline and expected compiled set/table count |
 | [auth-production-readiness.md](auth-production-readiness.md) | Stage 7B production auth gates, owner readiness matrix, exact owner actions and cutover order; no production auth enabled |
 | [session-restart-drill.md](session-restart-drill.md) | Local Postgres session-restart proof and manual process-restart recipe; production drill remains blocked |
 | [demo-test-account-cleanup.md](demo-test-account-cleanup.md) | Blocked owner-authorized cleanup of the synthetic Firebase test identity and fresh-store demo-data pre-check |

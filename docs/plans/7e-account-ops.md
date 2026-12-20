@@ -75,18 +75,31 @@ gate — not a production claim.
   committed.
 - **Store/migrations:** Postgres auth/sessions and the production Postgres/HTTPS gates
   exist from 7B. Migrations are embedded and applied in filename order; the compiled
-  release includes through `0016` (7C's withdrawal/refund-attempt migrations), which the
-  production database now has applied (1–16, 44 tables). The live host is still on local
-  storage. `insteadly-preflight` is read-only and reports the applied migration set.
+  release includes through `0018` (7E PR1 notifications and PR2 support migrations), which
+  produces 1–18 with **47** public base tables including `schema_migrations`. The
+  production database still has the verified 1–16/44 baseline; the live host is still on
+  local storage. Stage 7E PR4 adds the controlled operator command
+  ([insteadly-migrate](../../cmd/insteadly-migrate/main.go)) with read-only `--check` and
+  `--clean-store` plus explicit `--apply`, exact compiled migration-set and table-count
+  verification, and a count-only clean-store refusal for demo/test data. It does not run
+  a production migration. `insteadly-preflight` remains read-only and now reports the
+  applied/expected table count and clean-store state.
 - **Operations:** migration `0011` provided the loopback metrics registry and in-process
   rate-limit middleware; both are off by default. `/healthz` is a liveness/provider
   summary, not a storage/migration readiness check. Rate-limit keys come from the session
   user or `RemoteAddr`; behind the host reverse proxy anonymous requests can share the
-  proxy address. Backup/restore scripts ([backup](../../scripts/ops/pg-backup.sh),
-  [restore scripts](../../scripts/ops/)); the local drill is synthetic. The host facts above
-  are the real production state.
+  proxy address. The existing plain backup/restore scripts ([backup](../../scripts/ops/pg-backup.sh),
+  [restore](../../scripts/ops/pg-restore.sh)) remain interim local support; Stage 7E PR4
+  adds the owner-supplied encryption/off-site wrapper capability
+  ([encrypted backup](../../scripts/ops/pg-backup-encrypted.sh),
+  [encrypted restore](../../scripts/ops/pg-restore-encrypted.sh)) and a synthetic local
+  encrypted restore drill. The production Postgres 18 restore recipe is documented but
+  not executed, and encryption method/key custody, off-site destination, final retention
+  and restore approval remain open owner/ops gates. The host facts above are the real
+  production state.
 - **Runbooks:** [retention-deletion](../runbooks/retention-deletion.md),
   [support-access](../runbooks/support-access.md),
+  [production-migration](../runbooks/production-migration.md),
   [backup-restore](../runbooks/backup-restore.md),
   [logs-metrics-alerts](../runbooks/logs-metrics-alerts.md),
   [secrets](../runbooks/secrets.md), [incident-kill-switch](../runbooks/incident-kill-switch.md)

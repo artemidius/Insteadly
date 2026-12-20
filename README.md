@@ -99,6 +99,22 @@ provider-first sign-in/account deletion request is the Stage 2 entry point and r
 available when Firebase identity is configured; only the later data-deletion worker and
 the owner export are behind the retention policy/approval/legal gate.
 
+**Stage 7E PR4 (store, migrations, secrets and backups)** adds the controlled
+`cmd/insteadly-migrate` operator path (`--check`, `--clean-store`, explicit `--apply`)
+with exact compiled migration-set verification (`1,2,4,...,18`; version 3 absent) and
+exact table-count verification (47 public base tables including `schema_migrations`,
+against the production baseline 1–16/44). It adds the read-only clean-store count check
+(demo/test accounts, test-mode purchases, demo-seeded credits/requests/appointments/
+notifications, synthetic directory rows), updates `insteadly-preflight` with the table
+count and clean-store state, and adds owner-supplied encryption/off-site backup and
+restore wrappers (`pg-backup-encrypted.sh`, `pg-restore-encrypted.sh`) with local
+encrypted restore tests. The existing plain local backup remains an interim; encryption
+method/key custody, off-site destination, final retention and restore approval remain
+open owner/ops gates, and no production migration, credential or enablement is added.
+See [docs/runbooks/production-migration.md](docs/runbooks/production-migration.md),
+[docs/runbooks/backup-restore.md](docs/runbooks/backup-restore.md) and
+[docs/runbooks/secrets.md](docs/runbooks/secrets.md).
+
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
 `8bf1034`). Stage 4B (owner-only live translated transcript) is merged as
@@ -350,7 +366,9 @@ ignored.
 | `INSTEADLY_DEEPSEEK_DIALOGUE_MODEL` | `deepseek-flash` | `deepseek-flash`, `deepseek-v4-pro` |
 | `INSTEADLY_STORAGE_PROVIDER` | `local` | `local`, `postgres`; production requires `postgres` (durable sessions) |
 | `INSTEADLY_STORAGE_LOCAL_DIR` | `./data` | storage root; also hosts blobs in postgres mode |
-| `INSTEADLY_POSTGRES_DSN` | — | **secret**; full libpq/URL DSN, required when provider is `postgres` and in production |
+| `INSTEADLY_POSTGRES_DSN` | — | **secret**; full libpq/URL DSN, required when provider is `postgres` and in production; also read by the controlled migration/preflight commands |
+| `INSTEADLY_PG_BACKUP_DSN` / `INSTEADLY_PG_RESTORE_DSN` | — | **secret**; owner-provided backup/restore script env names; scripts read the value, never echo or pass it in argv |
+| `INSTEADLY_BACKUP_CRYPT_CMD` / `INSTEADLY_BACKUP_OFFSITE_CMD` | — | Stage 7E PR4 owner-supplied executable commands for the encrypted/off-site wrappers; encryption method, key custody and destination remain open owner/ops gates (see [runbooks/backup-restore.md](docs/runbooks/backup-restore.md)) |
 | `INSTEADLY_SCHEDULER_ENABLED` | `true` | run the in-process scheduler |
 | `INSTEADLY_SCHEDULER_TICK` | `5s` | eligibility scan interval |
 | `INSTEADLY_SCHEDULER_MAX_ATTEMPTS` | `3` | total dial attempts including the first |

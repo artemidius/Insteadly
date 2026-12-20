@@ -65,6 +65,14 @@ func checkMigrationSet(expected, applied []int) error {
 	return nil
 }
 
+// checkTableCount requires the exact compiled base-table count, including schema_migrations.
+func checkTableCount(expected, actual int) error {
+	if expected != actual {
+		return fmt.Errorf("migrations: table count %d does not match expected compiled count %d", actual, expected)
+	}
+	return nil
+}
+
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) != 0 {
 		return errors.New("usage: insteadly-preflight (no flags; read-only local readiness report)")
@@ -113,6 +121,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("migrations: %w", err)
 	}
+	expectedTables, err := postgres.ExpectedTableCount()
+	if err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
@@ -124,6 +136,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		privacyStore ports.DataPrivacyStore
 		creditsStore ports.CreditStore
 		applied      []int
+		tableCount   int
+		cleanCounts  postgres.CleanStoreCounts
 		closer       io.Closer
 	)
 	switch cfg.Storage.Provider {
@@ -162,6 +176,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 			_ = closer.Close()
 			return errors.New("migrations: schema_migrations is missing or unreadable")
 		}
+		tableCount, err = store.TableCount(ctx)
+		if err != nil {
+			_ = closer.Close()
+			return errors.New("storage: table count is unreadable")
+		}
+		cleanCounts, err = store.CleanStoreCounts(ctx)
+		if err != nil {
+			_ = closer.Close()
+			return errors.New("clean-store: counts are unreadable")
+		}
 	default:
 		return fmt.Errorf("storage: unsupported provider %q", cfg.Storage.Provider)
 	}
@@ -172,6 +196,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	migrationErr := checkMigrationSet(expected, expected)
 	if cfg.Storage.Provider == "postgres" {
 		migrationErr = checkMigrationSet(expected, applied)
+		if migrationErr == nil {
+			migrationErr = checkTableCount(expectedTables, tableCount)
+		}
+		if migrationErr == nil && !cleanCounts.Clean() {
+			migrationErr = errors.New("clean-store: production store contains demo/test data; stop and let the owner decide")
+		}
 	}
 	version3 := false
 	for _, v := range applied {
@@ -247,12 +277,27 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "storage.provider=%s\n", cfg.Storage.Provider)
 	fmt.Fprintln(stdout, "storage.reachable=true")
 	fmt.Fprintf(stdout, "migrations.expected=%s\n", versionList(expected))
+	fmt.Fprintf(stdout, "migrations.expected_tables=%d\n", expectedTables)
 	if cfg.Storage.Provider == "local" {
 		fmt.Fprintln(stdout, "migrations.applied=not-applicable-local")
+		fmt.Fprintln(stdout, "migrations.tables=not-applicable-local")
 		fmt.Fprintln(stdout, "migrations.version3_present=false")
+		fmt.Fprintln(stdout, "clean_store.clean=not-applicable-local")
 	} else {
 		fmt.Fprintf(stdout, "migrations.applied=%s\n", versionList(applied))
+		fmt.Fprintf(stdout, "migrations.tables=%d\n", tableCount)
 		fmt.Fprintf(stdout, "migrations.version3_present=%t\n", version3)
+		fmt.Fprintf(stdout, "clean_store.clean=%t\n", cleanCounts.Clean())
+		fmt.Fprintf(stdout, "clean_store.demo_test_accounts=%d\n", cleanCounts.DemoTestAccounts)
+		fmt.Fprintf(stdout, "clean_store.test_mode_purchases=%d\n", cleanCounts.TestModePurchases)
+		fmt.Fprintf(stdout, "clean_store.demo_seeded_credit_lots=%d\n", cleanCounts.DemoSeededCreditLots)
+		fmt.Fprintf(stdout, "clean_store.demo_seeded_credit_ledger=%d\n", cleanCounts.DemoSeededCreditLedger)
+		fmt.Fprintf(stdout, "clean_store.demo_seeded_call_cards=%d\n", cleanCounts.DemoSeededCallCards)
+		fmt.Fprintf(stdout, "clean_store.demo_seeded_call_requests=%d\n", cleanCounts.DemoSeededCallRequests)
+		fmt.Fprintf(stdout, "clean_store.demo_seeded_appointments=%d\n", cleanCounts.DemoSeededAppointments)
+		fmt.Fprintf(stdout, "clean_store.demo_seeded_notifications=%d\n", cleanCounts.DemoSeededNotifications)
+		fmt.Fprintf(stdout, "clean_store.synthetic_directory_practices=%d\n", cleanCounts.SyntheticDirectoryPractices)
+		fmt.Fprintf(stdout, "clean_store.synthetic_directory_doctors=%d\n", cleanCounts.SyntheticDirectoryDoctors)
 	}
 	fmt.Fprintf(stdout, "calls.dialing_enabled=%t\n", control.DialingEnabled)
 	fmt.Fprintf(stdout, "calls.cancel_active=%t\n", control.CancelActive)

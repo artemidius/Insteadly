@@ -5,8 +5,10 @@
 package backuprestore
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,9 +27,10 @@ import (
 )
 
 var (
-	sourceDSN string
-	targetDSN string
-	repoRoot  string
+	sourceDSN    string
+	targetDSN    string
+	encryptedDSN string
+	repoRoot     string
 )
 
 func TestMain(m *testing.M) {
@@ -60,28 +63,42 @@ func TestMain(m *testing.M) {
 		_ = testcontainers.TerminateContainer(container)
 		os.Exit(1)
 	}
-	if _, err := admin.Exec(ctx, `CREATE DATABASE insteadly_restore`); err != nil {
-		fmt.Fprintf(os.Stderr, "backuprestore create target: %v\n", err)
-		_ = admin.Close(ctx)
-		_ = testcontainers.TerminateContainer(container)
-		os.Exit(1)
+	for _, database := range []string{"insteadly_restore", "insteadly_restore_encrypted"} {
+		if _, err := admin.Exec(ctx, `CREATE DATABASE `+database); err != nil {
+			fmt.Fprintf(os.Stderr, "backuprestore create target %s: %v\n", database, err)
+			_ = admin.Close(ctx)
+			_ = testcontainers.TerminateContainer(container)
+			os.Exit(1)
+		}
 	}
 	_ = admin.Close(ctx)
-	cfg, err := pgx.ParseConfig(sourceDSN)
+	targetDSN, err = databaseDSN(sourceDSN, "insteadly_restore")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "backuprestore parse: %v\n", err)
+		fmt.Fprintf(os.Stderr, "backuprestore target dsn: %v\n", err)
 		_ = testcontainers.TerminateContainer(container)
 		os.Exit(1)
 	}
-	targetCfg := cfg.Copy()
-	targetCfg.Database = "insteadly_restore"
-	targetDSN = targetCfg.ConnString()
+	encryptedDSN, err = databaseDSN(sourceDSN, "insteadly_restore_encrypted")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "backuprestore encrypted target dsn: %v\n", err)
+		_ = testcontainers.TerminateContainer(container)
+		os.Exit(1)
+	}
 
 	code := m.Run()
 	if err := testcontainers.TerminateContainer(container); err != nil {
 		fmt.Fprintf(os.Stderr, "backuprestore terminate: %v\n", err)
 	}
 	os.Exit(code)
+}
+
+func databaseDSN(source, database string) (string, error) {
+	parsed, err := url.Parse(source)
+	if err != nil {
+		return "", err
+	}
+	parsed.Path = "/" + database
+	return parsed.String(), nil
 }
 
 func runScript(t *testing.T, env map[string]string, script string, args ...string) (string, error) {
@@ -191,6 +208,18 @@ func TestBackupRestoreLocalDrill(t *testing.T) {
 	if count != 2 || email != "synthetic-drill-2@example.test" {
 		t.Fatalf("restored users = %d, %q", count, email)
 	}
+	wantTables, err := pgstore.ExpectedTableCount()
+	if err != nil {
+		t.Fatalf("expected table count: %v", err)
+	}
+	var tables int
+	if err := target.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
+		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`).Scan(&tables); err != nil {
+		t.Fatalf("target table count: %v", err)
+	}
+	if tables != wantTables || tables != 47 {
+		t.Fatalf("restored tables = %d, want %d (compiled expected 47)", tables, wantTables)
+	}
 
 	// A second restore into the now non-empty target without --confirm is refused and
 	// leaves the target unchanged.
@@ -205,5 +234,206 @@ func TestBackupRestoreLocalDrill(t *testing.T) {
 	}
 	if after != count {
 		t.Fatalf("refused restore changed users: %d -> %d", count, after)
+	}
+}
+
+func writeTestExecutable(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+	return path
+}
+
+// TestEncryptedOffsiteBackupRestoreDrill exercises the Stage 7E PR4 wrapper with
+// synthetic owner-supplied commands: a private local plaintext dump, owner-selected
+// encryption, an off-site fake destination and a fresh-target restore from the
+// off-site encrypted artifact. The fake commands and key are local test fixtures only.
+func TestEncryptedOffsiteBackupRestoreDrill(t *testing.T) {
+	ctx := context.Background()
+	store, err := pgstore.New(ctx, pgstore.Config{DSN: sourceDSN})
+	if err != nil {
+		t.Fatalf("source store: %v", err)
+	}
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatalf("migrate source: %v", err)
+	}
+	_ = store.Close()
+
+	conn, err := pgx.Connect(ctx, sourceDSN)
+	if err != nil {
+		t.Fatalf("connect source: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO users (id, email, password_hash, created_at)
+		VALUES ($1, $2, $3, now())`,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "synthetic-encrypted-drill@example.test", "synthetic-not-a-hash"); err != nil {
+		t.Fatalf("insert synthetic user: %v", err)
+	}
+	_ = conn.Close(ctx)
+
+	cryptCmd := writeTestExecutable(t, "fake-crypt.sh", `#!/usr/bin/env bash
+set -euo pipefail
+mode="$1"; in="$2"; out="$3"
+case "$mode" in
+  encrypt) openssl enc -aes-256-cbc -salt -pbkdf2 -pass env:INSTEADLY_TEST_BACKUP_KEY -in "$in" -out "$out" ;;
+  decrypt) openssl enc -d -aes-256-cbc -pbkdf2 -pass env:INSTEADLY_TEST_BACKUP_KEY -in "$in" -out "$out" ;;
+  *) echo "fake-crypt: unknown mode" >&2; exit 2 ;;
+esac
+`)
+	offsiteCmd := writeTestExecutable(t, "fake-offsite.sh", `#!/usr/bin/env bash
+set -euo pipefail
+mode="$1"
+dir="${INSTEADLY_TEST_OFFSITE_DIR:?}"
+case "$mode" in
+  put) cp "$2" "$dir/$3" ;;
+  get) cp "$dir/$2" "$3" ;;
+  *) echo "fake-offsite: unknown mode" >&2; exit 2 ;;
+esac
+`)
+	offsiteDir := t.TempDir()
+	label := "synthetic-phase7e-drill"
+	key := "synthetic-local-backup-key"
+	localEncrypted := filepath.Join(t.TempDir(), "insteadly.dump.enc")
+	backupEnv := map[string]string{
+		"INSTEADLY_TEST_BACKUP_DSN":    sourceDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
+		"INSTEADLY_TEST_BACKUP_KEY":    key,
+	}
+
+	out, err := runScript(t, backupEnv, "pg-backup-encrypted.sh",
+		"--file", localEncrypted, "--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	if err != nil {
+		t.Fatalf("encrypted backup failed: %v: %s", err, out)
+	}
+	if strings.Contains(out, sourceDSN) || strings.Contains(out, "synthetic-local-password") || strings.Contains(out, key) {
+		t.Fatalf("encrypted backup output leaked a secret: %s", out)
+	}
+	encryptedBytes, err := os.ReadFile(localEncrypted)
+	if err != nil {
+		t.Fatalf("encrypted local backup missing: %v", err)
+	}
+	if len(encryptedBytes) == 0 || bytes.HasPrefix(encryptedBytes, []byte("PGDMP")) {
+		t.Fatalf("local artifact does not look encrypted (len=%d)", len(encryptedBytes))
+	}
+	offsiteBytes, err := os.ReadFile(filepath.Join(offsiteDir, label))
+	if err != nil {
+		t.Fatalf("off-site artifact missing: %v", err)
+	}
+	if !bytes.Equal(encryptedBytes, offsiteBytes) {
+		t.Fatal("off-site artifact differs from the local encrypted backup")
+	}
+
+	// The restore drill must fetch from the off-site copy, not from the local artifact.
+	if err := os.Remove(localEncrypted); err != nil {
+		t.Fatalf("remove local encrypted artifact: %v", err)
+	}
+
+	// Missing owner-supplied commands fail closed before writing anything.
+	missingFile := filepath.Join(t.TempDir(), "missing.dump.enc")
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_TEST_BACKUP_DSN":    sourceDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   "",
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+	}, "pg-backup-encrypted.sh", "--file", missingFile, "--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	if err == nil {
+		t.Fatalf("encrypted backup without an encryption command succeeded: %s", out)
+	}
+	if _, statErr := os.Stat(missingFile); statErr == nil {
+		t.Fatal("failed encrypted backup left a file behind")
+	}
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_TEST_BACKUP_DSN":  sourceDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD": cryptCmd,
+	}, "pg-backup-encrypted.sh", "--file", missingFile, "--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	if err == nil {
+		t.Fatalf("encrypted backup without an off-site command succeeded: %s", out)
+	}
+	if _, statErr := os.Stat(missingFile); statErr == nil {
+		t.Fatal("failed off-site backup left a file behind")
+	}
+
+	restoreEnv := map[string]string{
+		"INSTEADLY_TEST_RESTORE_DSN":   encryptedDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
+		"INSTEADLY_TEST_BACKUP_KEY":    key,
+	}
+	out, err = runScript(t, restoreEnv, "pg-restore-encrypted.sh",
+		"--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
+	if err == nil {
+		t.Fatalf("encrypted restore without --confirm succeeded: %s", out)
+	}
+	out, err = runScript(t, restoreEnv, "pg-restore-encrypted.sh",
+		"--offsite-label", label, "--confirm", "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
+	if err != nil {
+		t.Fatalf("encrypted restore failed: %v: %s", err, out)
+	}
+	if strings.Contains(out, encryptedDSN) || strings.Contains(out, "synthetic-local-password") || strings.Contains(out, key) {
+		t.Fatalf("encrypted restore output leaked a secret: %s", out)
+	}
+
+	target, err := pgx.Connect(ctx, encryptedDSN)
+	if err != nil {
+		t.Fatalf("connect encrypted target: %v", err)
+	}
+	defer func() { _ = target.Close(ctx) }()
+	rows, err := target.Query(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		t.Fatalf("encrypted target migrations: %v", err)
+	}
+	var versions []int
+	for rows.Next() {
+		var version int
+		if err := rows.Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		versions = append(versions, version)
+	}
+	rows.Close()
+	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
+	if !reflect.DeepEqual(versions, want) {
+		t.Fatalf("encrypted restore migrations = %v, want %v", versions, want)
+	}
+	wantTables, err := pgstore.ExpectedTableCount()
+	if err != nil {
+		t.Fatalf("expected table count: %v", err)
+	}
+	var tables int
+	if err := target.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
+		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`).Scan(&tables); err != nil {
+		t.Fatalf("encrypted target table count: %v", err)
+	}
+	if tables != wantTables || tables != 47 {
+		t.Fatalf("encrypted target tables = %d, want %d (compiled expected 47)", tables, wantTables)
+	}
+	var syntheticUser int
+	if err := target.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = 'synthetic-encrypted-drill@example.test'`).Scan(&syntheticUser); err != nil {
+		t.Fatalf("encrypted target synthetic user: %v", err)
+	}
+	if syntheticUser != 1 {
+		t.Fatalf("restored synthetic user count = %d, want 1", syntheticUser)
+	}
+
+	// A second restore into the now non-empty target is refused by --require-empty
+	// without changing data.
+	var before int
+	if err := target.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runScript(t, restoreEnv, "pg-restore-encrypted.sh",
+		"--offsite-label", label, "--confirm", "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
+	if err == nil {
+		t.Fatalf("encrypted restore into a non-empty target succeeded: %s", out)
+	}
+	var after int
+	if err := target.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("refused encrypted restore changed users: %d -> %d", before, after)
 	}
 }

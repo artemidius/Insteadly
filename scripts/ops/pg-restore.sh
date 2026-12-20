@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
 # Stage 5B local/test Postgres restore. Restoring is destructive: a non-empty target is
-# refused unless --confirm is passed explicitly. Production restore remains an owner
-# gate. The DSN is read from an environment variable (or a private libpq service entry)
-# and is never echoed.
+# refused unless --confirm is passed explicitly; --require-empty refuses it even then.
+# Production restore remains an owner gate. The DSN is read from an environment variable
+# (or a private libpq service entry) and is never echoed.
 set -euo pipefail
 
 usage() {
-  echo "usage: pg-restore.sh --file <dump-path> --confirm [--dsn-env <VAR>] [--service <pg-service>]" >&2
+  echo "usage: pg-restore.sh --file <dump-path> --confirm [--require-empty] [--dsn-env <VAR>] [--service <pg-service>]" >&2
 }
 
 file=""
 dsn_env="INSTEADLY_PG_RESTORE_DSN"
 service=""
 confirm=""
+require_empty=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --file) file="${2:-}"; shift 2 ;;
     --dsn-env) dsn_env="${2:-}"; shift 2 ;;
     --service) service="${2:-}"; shift 2 ;;
     --confirm) confirm="yes"; shift 1 ;;
+    --require-empty) require_empty="yes"; shift 1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "pg-restore: unknown argument" >&2; usage; exit 2 ;;
   esac
@@ -116,6 +118,10 @@ tables="$(psql -X -t -A -c "SELECT count(*) FROM information_schema.tables WHERE
 }
 extra=()
 if [ "${tables:-0}" -gt 0 ]; then
+  if [ -n "$require_empty" ]; then
+    echo "pg-restore: target is non-empty; refusing with --require-empty" >&2
+    exit 2
+  fi
   echo "pg-restore: target is non-empty; --confirm accepted the destructive restore" >&2
   extra=(--clean --if-exists)
 fi

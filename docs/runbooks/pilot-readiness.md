@@ -19,9 +19,11 @@ go run ./cmd/insteadly-preflight
 ```
 
 It opens the configured store read-only (local `OpenReadOnly` never creates directories;
-Postgres `postgres.New` + `AppliedMigrationVersions` never migrates), loads configured
-policy files, and prints only safe state/counts. It fails non-zero for missing local
-storage/config, invalid configured policies or a migration-set mismatch/version-3 gap.
+Postgres `postgres.New` + `AppliedMigrationVersions` + `TableCount` +
+`CleanStoreCounts` never migrates), loads configured policy files, and prints only safe
+state/counts. It fails non-zero for missing local storage/config, invalid configured
+policies, a migration-set or table-count mismatch, a reserved version-3 gap, or
+non-zero clean-store markers.
 It reports outbox backlog, credit-expiry interval/due users, retention last run/blocked
 deletions, support operator/grant counts and metrics/rate-limit config. It does not call
 Search Console, Bing, GA4, email, Stripe, telephony, Firebase, an LLM, a backup store or
@@ -37,16 +39,23 @@ rmdir "$dir"
 ```
 
 Expected migration reporting: for Postgres, the embedded set
-`{1,2,4,5,6,7,8,9,10,11,12,13}` exactly, with version 3 absent; for local storage the report
-marks migrations not applicable. Never point this command at production just to "check"
-a live provider — external gates require the owner sign-offs below.
+`{1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}` exactly, `migrations.expected_tables=47`
+(public base tables including `schema_migrations`), version 3 absent and
+`clean_store.clean=true`; for local storage the report marks migrations and clean-store
+checks not applicable. The production database baseline before the owner-authorized
+migration window is 1–16/44 tables; use
+[production-migration.md](production-migration.md) for the controlled checks and
+[backup-restore.md](backup-restore.md) for the Postgres 18 encrypted/off-site restore
+recipe. Never point this command at production just to "check" a live provider — external
+gates require the owner sign-offs below.
 
 ## Deterministic local pilot smoke
 
 Run `make web-e2e`; see [pilot-smoke.md](pilot-smoke.md) for the fixture boundary, exact
 journey and expected observations. Both fixtures are loopback-only, use synthetic data
-and make no live calls. A separate backup/restore drill is `make test-backup-restore`
-(5B) and is not production backup evidence.
+and make no live calls. A separate encrypted/off-site restore drill is
+`make test-backup-restore` (local synthetic Postgres 16 containers) and is not production
+backup evidence; the production restore recipe remains an owner-authorized operation.
 
 ## Open gates and required sign-off (owner/counsel/ops)
 

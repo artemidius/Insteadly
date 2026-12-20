@@ -144,6 +144,57 @@ func ExpectedMigrationVersions() ([]int, error) {
 	return versions, nil
 }
 
+// expectedTableCounts maps a compiled or production migration set to the exact number
+// of public base tables (including schema_migrations) that set produces. The production
+// baseline 1-16 created 44 tables; 0017 adds one, 0018 adds two. Keep this table and the
+// embedded migrations in lockstep; the migration tests fail when they drift.
+var expectedTableCounts = []struct {
+	versions []int
+	tables   int
+}{
+	{versions: []int{}, tables: 0},
+	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, tables: 44},
+	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}, tables: 45},
+	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, tables: 47},
+}
+
+func migrationSetKey(versions []int) string {
+	if len(versions) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(versions))
+	for _, version := range versions {
+		parts = append(parts, strconv.Itoa(version))
+	}
+	return strings.Join(parts, ",")
+}
+
+// ExpectedTableCountForVersions returns the exact base-table count for a known
+// migration set. The second result is false for an unrecorded set, which controlled
+// migration checks treat as drift rather than guessing.
+func ExpectedTableCountForVersions(versions []int) (int, bool) {
+	key := migrationSetKey(versions)
+	for _, entry := range expectedTableCounts {
+		if migrationSetKey(entry.versions) == key {
+			return entry.tables, true
+		}
+	}
+	return 0, false
+}
+
+// ExpectedTableCount returns the exact base-table count for the compiled migration set.
+func ExpectedTableCount() (int, error) {
+	versions, err := ExpectedMigrationVersions()
+	if err != nil {
+		return 0, err
+	}
+	tables, ok := ExpectedTableCountForVersions(versions)
+	if !ok {
+		return 0, fmt.Errorf("postgres: no expected table count for compiled migration set %s", migrationSetKey(versions))
+	}
+	return tables, nil
+}
+
 // AppliedMigrationVersions reads the recorded schema_migrations versions without
 // creating, migrating or otherwise mutating the database.
 func (s *Store) AppliedMigrationVersions(ctx context.Context) ([]int, error) {

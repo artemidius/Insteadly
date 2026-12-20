@@ -807,7 +807,18 @@ sender are refused in production. `App.Start` starts the notification loop
 `internal/core/notify` worker, SMS/patient-phone fallback and Order semantics are
 untouched. After 5A the applied set was `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent.
 The compiled release now includes `0015`–`0018`; production's verified baseline remains
-1–16/44 tables until the owner-authorized 7E migration window.
+1–16/44 tables until the owner-authorized 7E migration window. Stage 7E PR4 adds the
+controlled operator path `cmd/insteadly-migrate` (`--check`, `--clean-store`, explicit
+`--apply`): it verifies the exact compiled migration set and table count (1–18/47 public
+base tables including `schema_migrations`), refuses unknown baselines and runs a
+read-only clean-store count check covering demo/test accounts, test-mode purchases,
+demo-seeded credits/requests/appointments/notifications and synthetic directory rows.
+`insteadly-preflight` reports the same expected/applied table count and clean-store
+state and fails on drift. Existing plain local backup/restore scripts remain interim;
+`pg-backup-encrypted.sh`/`pg-restore-encrypted.sh` add owner-supplied encryption and
+off-site command capability, and the runbooks document the still-open owner gates and the
+Postgres 18 production restore drill recipe. No production migration, credential
+installation, restore or enablement is performed by the code.
 
 Stage 5B adds `internal/core/dataprivacy` and migration `0011_retention_deletion.sql`
 (applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 absent). `app.New` builds the privacy
@@ -829,8 +840,9 @@ and httpapi boundaries are locked by tests: only the reviewed English pages rema
 indexable and the new /app surfaces, account/export APIs and other private routes stay
 noindex/no-store or robots-disallowed with no private path in sitemaps, hreflang, JSON-LD
 or robots allow rules. `cmd/insteadly-preflight` is read-only: it uses
-`local.OpenReadOnly` or `postgres.New` plus `AppliedMigrationVersions` (no migration),
-loads configured policies, prints safe state/counts and marks external owner gates open.
+`local.OpenReadOnly` or `postgres.New` plus `AppliedMigrationVersions`, `TableCount` and
+`CleanStoreCounts` (no migration), loads configured policies, prints safe state/counts and
+marks external owner gates open.
 `web/e2e/pilot.spec.ts` runs a deterministic loopback smoke against an isolated test-only
 fixture instance with fake email capture, staff/grant fixture, synthetic retention policy,
 shared fixture clock and deterministic hooks; all live/legal/provider/backup/support gates
