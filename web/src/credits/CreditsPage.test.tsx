@@ -460,6 +460,35 @@ describe('CreditsPage', () => {
     expect(posted[0]).not.toBe(posted[1])
   })
 
+  it('shows the provider refund confirmation status from the server', async () => {
+    const baseWithdrawal = {
+      purchase_id: 'pur-1',
+      source: 'account',
+      currency: 'EUR',
+      policy_version: 'policy-final-1',
+      terms_version: 'terms-final-1',
+      calculation_version: 'pro-rata-floor-v1',
+      granted_credits: 7,
+      consumed_credits: 0,
+      expired_credits: 0,
+      captured_gross_minor: 1234,
+      prior_refunded_minor: 0,
+      refund_amount_minor: 617,
+      requested_at: '2026-12-19T09:10:00Z',
+    }
+    const withdrawals = [
+      { ...baseWithdrawal, id: 'wr-pending', receipt_reference: 'WR-pending-1', status: 'approved', provider_refund_status: 'pending' },
+      { ...baseWithdrawal, id: 'wr-confirmed', receipt_reference: 'WR-confirmed-1', status: 'refunded', provider_refund_status: 'succeeded' },
+      { ...baseWithdrawal, id: 'wr-failed', receipt_reference: 'WR-failed-1', status: 'approved', provider_refund_status: 'failed' },
+    ]
+    installFetch({ withdrawalsAvailable: true, withdrawals })
+    renderCredits()
+    expect(await screen.findByRole('columnheader', { name: 'Refund status' })).toBeInTheDocument()
+    expect(await screen.findByText('Pending provider confirmation')).toBeInTheDocument()
+    expect(screen.getByText('Confirmed by provider')).toBeInTheDocument()
+    expect(screen.getByText('Refund failed')).toBeInTheDocument()
+  })
+
   it('shows the disabled state when pack checkout is unavailable', async () => {
     installFetch({ packsStatus: 503, packsErrorCode: 'payments_unavailable' })
     renderCredits()

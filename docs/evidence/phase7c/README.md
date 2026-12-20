@@ -1,5 +1,202 @@
 # Phase 7C evidence
 
+## PR3 — explicit Stripe refund execution, events and reconciliation
+
+- **Branch:** `phase7/stripe-refunds`
+- **Base:** `origin/main` `f603212` (includes merged 7C-PR1 `b74ef36` and PR2 `#53`)
+- **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4.3/§4.5/§4.6, §5 and §7 PR3
+- **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
+- **PR:** [#54 — Stage 7C PR3: explicit Stripe refund execution and reconciliation](https://github.com/artemidius/Insteadly/pull/54)
+
+### What PR3 delivers
+
+The Stripe Refunds port/adapter and explicit operator execution for approved consumer
+withdrawals, signed `refund.created`/`refund.updated`/`refund.failed` events, provider
+refund rows, provider-confirmed credit cancellation through the existing idempotent
+ledger path, failed/pending hold behavior, extended read-only reconciliation, owner
+`provider_refund_status` API/UI wiring, tests, runbooks and this evidence. It also adds
+the prerequisite restricted-live-key support: live mode accepts a least-privilege
+`rk_live_…` app key (and still accepts `sk_live_…`), while test mode requires
+`sk_test_…` and test-scoped keys are rejected in live mode.
+
+**Not in this PR / not done:** no live Stripe call, live charge, live refund, live
+Product/Price, tax/accountant/counsel approval, production enablement, market enablement
+or legal text. Approval and execution remain separate; only an explicit
+`withdrawal-refund -confirm` (or alias `withdrawal-execute -confirm`) can call Stripe.
+No full-access key is required or recommended. All §1/§6 gates remain blocked.
+
+### Commands actually run and observed results
+
+| Command | Result |
+|---|---|
+| `go test -race -count=1 ./...` | Passed (all Go packages; includes new fake-Stripe refund execution/events/reconciliation, core execution/retry/abandonment/ordering/mismatch/cross-mode, CLI and HTTP tests) |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed (ephemeral Postgres testcontainer; migration `0016_withdrawal_refund_attempts.sql` expected-set and durable attempt lifecycle coverage; existing withdrawal/provider-refund parity remains green) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with the expected migration set including `0016` |
+| `go test ./internal/adapters/payments/stripe ./internal/core/credits ./cmd/insteadly-credits ./internal/httpapi ./internal/core/config ./cmd/insteadly-preflight -count=1` | Passed (focused PR3 and preflight suites) |
+| `cd web && npm run typecheck` | Passed |
+| `cd web && npm test -- --reporter=dot` | Passed: 26 files, 156 tests (adds provider refund status UI test) |
+| `cd web && npm run build` | Passed |
+| `gofmt -l .` | No files listed |
+| `CGO_ENABLED=0 go vet ./...` | Passed |
+| `CGO_ENABLED=0 go build ./...` | Passed |
+| `CGO_ENABLED=0 go build -tags webembed -trimpath -ldflags "-X main.version=dev-phase7c-pr3" -o bin/insteadly ./cmd/insteadly` | Passed (web bundle built first) |
+| `go list -deps ./internal/core/...` adapter check | `OK: core imports no adapters` (equivalent of `make check-deps`; the host `make` shim invokes the broken Xcode toolchain, so the direct commands were used) |
+
+All Stripe tests use in-repo fake HTTP servers and synthetic signed webhooks. No real
+Stripe/Firebase/telephony/LLM/email/provider request, live key, live Price, tax call, live
+charge, live refund or production host change was made. No live browser journey is claimed.
+
+### PR3 test coverage map
+
+- **Adapter/execution:** stored-PaymentIntent target, per-attempt idempotency key (attempt
+  1 stable; new key only after a terminal failed/canceled result), `purchase_id`/
+  `withdrawal_request_id`/`withdrawal_refund_attempt_id` metadata, required matching parent
+  PaymentIntent in the response, captured `amount_received` cap, amount/currency/mode/
+  livemode/PI-state/response validation, no alternative destination, no card fields, signed
+  refund event normalization and wrong-livemode rejection, refund listing for reconciliation.
+- **Service/operator:** approval never calls the provider; execution requires `-confirm`;
+  exact provider input; durable attempt committed before the provider call and provider
+  call made while the user lock is held (concurrent reject waits; purchase-state change
+  cannot race past the pre-check); ambiguous API error/timeout keeps an `in_progress`
+  attempt and blocks reject; later signed success settles and cancels unused credits;
+  uncertain retry reuses the same attempt/key; provider-confirmed failed/canceled creates a
+  new attempt/key on explicit retry or permits reject/abandonment; success closes the
+  request and appends one refund ledger entry; open dispute/needs_review-style block;
+  cross-mode purchase/event refusal; missing stored PI block.
+- **Webhooks/order:** pending→succeeded, duplicate event id, different event id for the
+  same provider refund, late `charge.refunded` after provider success, wrong amount/
+  currency/no-request events and no credit mutation; `processed_stripe_events` fence.
+- **Reconciliation:** matching local/provider refunds reconcile clean; local refund missing
+  at provider, provider success without local settlement, status/amount/currency/refund-id
+  differences and missing credit cancellation are reported; read-only.
+- **CLI:** `withdrawal-refund` requires `-confirm`, prints purchase/request/amount/currency/
+  original-method target/provider status, uses the durable attempt key, replays without a
+  second provider call, failed result exits with hold retained, bounded provider timeout
+  leaves the attempt in progress and blocks reject; realistic fake-Stripe cache test proves
+  a reused failed key returns the cached failed refund while a new attempt key creates a
+  new refund; `reconcile` prints withdrawal/provider-refund/attempt detail and counts.
+- **HTTP/UI:** `provider_refund_status` in the owner withdrawal list changes pending→
+  succeeded, no provider refund id leak, deterministic multi-row selection (success beats
+  pending/failed; pending beats failed; latest terminal row as tie-break), account table
+  "Refund status" renders pending/confirmed/failed labels, gate-closed route/UI behavior
+  remains.
+
+### Review follow-up (2026-12-20)
+
+All five findings from the PR #54 review were fixed on the same branch with regression
+tests:
+
+1. **[blocker] Durable refund attempt/lease.** Migration
+   `0016_withdrawal_refund_attempts.sql` adds per-request attempts with number, provider
+   idempotency key, state, provider refund id and audit actor/reason. Phase 1 commits the
+   attempt under the user lock before any provider call; phase 2 rechecks the purchase
+   state, calls the provider while holding the lock and records the result in the same
+   transaction. `withdrawal-reject` (and every release path) refuses while an attempt is
+   `in_progress`/`submitted`/`succeeded` or a provider row is pending/succeeded. An
+   ambiguous API error/timeout leaves the attempt `in_progress` and the hold retained; a
+   later signed success still settles the request and cancels unused credits. Tests cover
+   concurrent reject, API-timeout-then-reject, purchase-state change during the call, and
+   later signed success settlement.
+2. **[major] Per-attempt provider idempotency key.** A terminal failed/canceled attempt
+   permits a new explicit attempt with a new key (`pack-refund:<request-id>:<attempt>`);
+   uncertain retries reuse the same attempt/key. The core retry test now uses distinct
+   provider refund ids and asserts distinct attempt keys. A realistic fake Stripe server
+   caches responses by idempotency key and proves a reused failed key would return the
+   cached failed Refund, while the new attempt key creates the successful refund.
+3. **[minor] Deterministic provider status.** `SelectProviderRefund`/`WithdrawalRefundStatus`
+   prefer confirmed success, then pending, then the latest failed/canceled row with provider
+   refund id tie-break; HTTP and CLI both use it. Tests cover success hiding a newer failed
+   row, pending beating failed, and terminal-only selection.
+4. **[minor] Refund response/PaymentIntent checks.** The adapter now requires the returned
+   parent PaymentIntent, verifies it matches the stored one, requires a positive captured
+   `amount_received` and caps the refund against captured funds rather than PI.Amount.
+   Tests cover missing/mismatched PaymentIntent and captured-amount mismatches.
+5. **[minor] Bounded CLI provider call.** `withdrawal-refund` uses a 30-second command
+   context timeout (test-overridable) for the provider call; the timeout leaves the attempt
+   in progress and blocks rejection. A fake hung-provider test verifies the deadline.
+
+Full Go race suite, Postgres-tagged storage tests (migration `0016`), backuprestore-tagged
+tests, web typecheck/tests (26 files, 156 tests)/build, `gofmt`, `go vet` and Go/webembed
+builds were rerun after these fixes and passed. No real provider call, live refund or
+legal/live gate was enabled.
+
+### Re-review follow-up (2026-12-20)
+
+All five findings from the second PR #54 review were fixed on the same branch with tests:
+
+1. **[major] Definitive pre-create failures no longer wedge the attempt.** The adapter wraps
+   local validation/PaymentIntent-read failures and provider 4xx create rejections with
+   `ports.ErrRefundNotSubmitted`; network/timeout/5xx/post-create failures remain
+   ambiguous. `ExecuteWithdrawalRefund` marks a `not submitted` attempt `failed` (audited
+   `refund_attempt_failed`) so a corrected new attempt or reject/abandonment is possible.
+   Real-adapter tests cover PaymentIntent-currency validation before any POST, retry after
+   correction, and reject after the definitive failure; adapter tests cover 4xx versus 5xx
+   classification.
+2. **[major] Terminal provider rows are sticky.** `providerRefundRowTransitionAllowed`
+   prevents a late unordered `pending` event from reopening a failed/canceled row (and
+   never downgrades success); only an unreported provider success may prevail over a
+   terminal failure. `retry_after_failed`-style coverage verifies a late
+   `refund.created`/pending event leaves the attempt and row failed, hold retained, and
+   rejection possible.
+3. **[minor] Bounded DB transaction documented and verified.** The intentional lock-held
+   30s provider call is documented in the runbooks/credits docs; a Postgres test reads
+   `statement_timeout` and `idle_in_transaction_session_timeout` and requires them disabled
+   (0) or above 30s. The local store's equivalent in-process lock is bounded by the same
+   command timeout.
+4. **[minor] Operator idempotency key persisted on attempts.** Migration 0016 now stores
+   `operator_idempotency_key` with a unique partial index; a new attempt records the key,
+   the same key replays a terminal failed/canceled attempt (or conflicts when reused on a
+   different request/actor), and a new explicit attempt requires a new operator key. Tests
+   cover same-key replay (no second provider call/attempt) and new-key retry.
+5. **[minor] Reconciliation reports unresolved attempts.** Attempts in `in_progress`
+   produce `withdrawal_refund_attempt_in_progress:<id>` mismatches and `submitted` attempts
+   without a pending/succeeded provider row produce
+   `withdrawal_refund_attempt_provider_missing:<id>`; tests cover the in-progress wedge.
+
+After these fixes the full Go race suite, Postgres-tagged tests (migration 0016),
+backuprestore-tagged tests, preflight tests, web typecheck/tests (26 files, 156 tests)/build,
+`gofmt`, `go vet` and Go/webembed builds all passed again. No live provider call, live
+refund or legal/live gate was enabled.
+
+### Third re-review follow-up (2026-12-20)
+
+- **[blocker] Reused ambiguous attempts keep their unresolved state.** Phase 1 carries the
+  `reusedAttempt` flag into Phase 2. A definitive pre-create failure (or pre-call
+  purchase-state block) on a reused `in_progress`/`submitted` attempt no longer marks it
+  failed, because the earlier same-key provider call may have succeeded; the attempt stays
+  blocking release until a provider result or signed success. Regression tests cover
+  ambiguous-error-then-definitive-failure with a later signed success, and a blocked retry
+  of a reused ambiguous attempt.
+- **[major] Operator key on uncertain retry.** Reusing an uncertain attempt requires the
+  same operator idempotency key; a differing key is a conflict and never reaches the
+  provider or gets left unrecorded. Tests cover the differing-key conflict and the
+  same-key reuse path.
+- **Submitted-attempt reconciliation test.** Core test inserts a submitted attempt with a
+  provider refund id but no provider row and asserts
+  `withdrawal_refund_attempt_provider_missing:<id>`.
+- **Migration 0016 in-place edits.** PR #54 has never been merged or deployed; no durable
+  store is known to have applied any prior 0016 revision. The production Postgres was last
+  checked at applied set 1–14 before PR2/PR3, and all 0016 test runs used ephemeral
+  testcontainers. If any durable store is found to have applied an earlier 0016 revision,
+  add a follow-up migration (0017) instead of editing 0016 again.
+
+Full Go race/Web/Postgres/backuprestore/preflight tests, `gofmt`, `go vet` and builds were
+rerun after these fixes and passed. No real provider call, live refund or legal/live gate
+was enabled.
+
+### Blocked inputs (not supplied, not invented, not simulated in production)
+
+| Missing input | Status and consequence in this PR |
+|---|---|
+| Owner/counsel withdrawal approval record and final policy/terms versions, digital-withdrawal function decision, wording/window/partial-use/rounding/immediate-performance rules | **BLOCKED** — the legal gate remains closed by default; no route/UI/operator command executes and no final copy/approval is invented. |
+| Stripe live account business verification, live key, live pack webhook endpoint/signing secret | **BLOCKED** — no live Checkout/live webhook/live refund acceptance. The restricted `rk_live_` app key path is code-tested only against fake Stripe. |
+| Three live Price IDs and production-usable live catalogue | **BLOCKED** — no live Product/Price created or rebound; live pricing still has no Buy action until 7D gates. |
+| Tax treatment, Stripe Tax decision/registrations/product tax code, accountant approval, receipt/invoice format/details | **BLOCKED** — no tax/invoice setting enabled, no tax claim or receipt invented. |
+| Owner approval for a controlled live purchase and subsequent live refund | **BLOCKED** — no live money movement or live acceptance evidence; reconcile/live-check were fake-tested only. |
+| Final 7A legal identity/documents and production legal gate | **BLOCKED** — production startup remains refused; live mode does not bypass it. |
+| Enabled 7D market with real directory/call/legal/tax gates | **BLOCKED** — no market enabled; live Checkout remains unavailable. |
+| Production notifications (7E), clean production store, backup/retention decisions (7E/7F) | **BLOCKED** — only the durable in-account receipt and audit rows exist; no email promise and no production store used. |
+
 ## PR2 — withdrawal request/credit lifecycle
 
 - **Branch:** `phase7/stripe-withdrawal`

@@ -22,6 +22,9 @@ const (
 	eventChargeDisputeCreated = "charge.dispute.created"
 	eventChargeDisputeClosed  = "charge.dispute.closed"
 	eventChargeSucceeded      = "charge.succeeded"
+	eventRefundCreated        = "refund.created"
+	eventRefundUpdated        = "refund.updated"
+	eventRefundFailed         = "refund.failed"
 )
 
 // HandleWebhook verifies the separate pack endpoint signature and applies zero or one
@@ -74,7 +77,7 @@ func (s *Service) ApplyPaymentEvent(ctx context.Context, ev domain.PackPaymentEv
 		} else if seen {
 			return nil
 		}
-		outcome, err := s.applyEventTx(tx, &current, ev, now)
+		outcome, err := s.applyEventTx(ctx, tx, &current, ev, now)
 		if err != nil {
 			return err
 		}
@@ -150,7 +153,7 @@ func copyAmount(dst **int64, src *int64) {
 	*dst = &v
 }
 
-func (s *Service) applyEventTx(tx ports.CreditTx, p *domain.Purchase, ev domain.PackPaymentEvent, now time.Time) (string, error) {
+func (s *Service) applyEventTx(ctx context.Context, tx ports.CreditTx, p *domain.Purchase, ev domain.PackPaymentEvent, now time.Time) (string, error) {
 	switch ev.Type {
 	case eventCheckoutCompleted, eventCheckoutAsyncPaid:
 		if ev.PaymentStatus != "paid" {
@@ -199,6 +202,8 @@ func (s *Service) applyEventTx(tx ports.CreditTx, p *domain.Purchase, ev domain.
 			p.Status = domain.PurchaseChargebackOpen
 			return "chargeback_open", nil
 		}
+	case eventRefundCreated, eventRefundUpdated, eventRefundFailed:
+		return s.applyProviderRefundEventTx(ctx, tx, p, ev, now)
 	case eventChargeSucceeded:
 		// Receipt/tax metadata only; never a second grant.
 		copyAmount(&p.AmountSubtotalMinor, ev.AmountSubtotalMinor)
@@ -341,6 +346,78 @@ func validatePaidEvent(p domain.Purchase, ev domain.PackPaymentEvent) string {
 	return ""
 }
 
+// applyProviderRefundEventTx applies a signed refund.created/updated/failed event to the
+// withdrawal request named by the refund metadata. Events without a withdrawal request are
+// acknowledged without mutation (an out-of-band dashboard refund is reconciled, not
+// silently turned into a withdrawal). The amount and currency must match the approved
+// request exactly; a mismatch/unknown request is audited or ignored without cancelling
+// credits. Duplicate events are already fenced by processed_stripe_events, and repeated
+// provider refund ids update one local financial row idempotently.
+func (s *Service) applyProviderRefundEventTx(ctx context.Context, tx ports.CreditTx, p *domain.Purchase, ev domain.PackPaymentEvent, now time.Time) (string, error) {
+	if strings.TrimSpace(ev.ProviderRefundID) == "" || ev.ProviderRefundAmountMinor == nil ||
+		*ev.ProviderRefundAmountMinor <= 0 || strings.TrimSpace(ev.Currency) == "" {
+		return "refund_ignored", nil
+	}
+	switch ev.ProviderRefundStatus {
+	case "pending", "succeeded", "failed", "canceled":
+	default:
+		return "refund_ignored", nil
+	}
+	if ev.WithdrawalRequestID == nil || *ev.WithdrawalRequestID == "" {
+		return "refund_no_request", nil
+	}
+	req, err := tx.GetWithdrawalRequest(*ev.WithdrawalRequestID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return "refund_unknown_request", nil
+		}
+		return "", err
+	}
+	if req.UserID != p.UserID || req.PurchaseID != p.ID {
+		return "refund_request_mismatch", nil
+	}
+	if req.RefundAmountMinor != *ev.ProviderRefundAmountMinor ||
+		strings.ToUpper(strings.TrimSpace(ev.Currency)) != req.Currency {
+		if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+			ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: p.UserID,
+			Actor: "stripe", ActorKind: "system", Action: "provider_refund_mismatch",
+			Reason: "provider refund amount/currency does not match the approved request", CreatedAt: now,
+		}); err != nil {
+			return "", err
+		}
+		return "refund_amount_currency_mismatch", nil
+	}
+	if req.Status != domain.WithdrawalApproved && req.Status != domain.WithdrawalRefunded {
+		return "refund_state", nil
+	}
+	var providerCreatedAt *time.Time
+	if !ev.OccurredAt.IsZero() {
+		v := ev.OccurredAt.UTC()
+		providerCreatedAt = &v
+	}
+	var attemptID domain.WithdrawalRefundAttemptID
+	if ev.WithdrawalRefundAttemptID != nil {
+		attemptID = *ev.WithdrawalRefundAttemptID
+	}
+	if _, err := s.recordProviderRefundTx(ctx, tx, ProviderRefundInput{
+		UserID: p.UserID, RequestID: req.ID, AttemptID: attemptID,
+		ProviderRefundID: ev.ProviderRefundID,
+		AmountMinor:      *ev.ProviderRefundAmountMinor, Currency: req.Currency,
+		Status: ev.ProviderRefundStatus, ProviderCreatedAt: providerCreatedAt,
+		Actor: "stripe", Reason: "provider refund event " + ev.Type,
+		IdempotencyKey: ev.EventID,
+	}, now); err != nil {
+		if errors.Is(err, ports.ErrConflict) {
+			return "refund_conflict", nil
+		}
+		if errors.Is(err, ports.ErrWithdrawalState) {
+			return "refund_state", nil
+		}
+		return "", err
+	}
+	return "provider_refund_" + ev.ProviderRefundStatus, nil
+}
+
 func (s *Service) applyRefundTx(tx ports.CreditTx, p *domain.Purchase, ev domain.PackPaymentEvent, now time.Time) (string, error) {
 	if ev.RefundedAmountMinor == nil {
 		return "noop", nil
@@ -411,7 +488,8 @@ func (s *Service) revokeAvailableTx(tx ports.CreditTx, p *domain.Purchase, now t
 	return tx.InsertLedger(entry)
 }
 
-// Reconcile compares local purchases with provider state. It never mutates credits.
+// Reconcile compares local purchases with provider state, including withdrawal requests,
+// individual provider refunds and their refund-ledger effects. It never mutates credits.
 func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]ReconcileItem, error) {
 	if s.Reconciler == nil {
 		return nil, ports.ErrPaymentsUnavailable
@@ -433,18 +511,168 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 		}
 		return purchases[i].ID > purchases[j].ID
 	})
+	allRequests, err := s.Store.ListAllWithdrawalRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allRefunds, err := s.Store.ListAllProviderRefundRecords(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allLedger, err := s.Store.ListAllLedger(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allAttempts, err := s.Store.ListAllWithdrawalRefundAttempts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	requestsByPurchase := make(map[domain.PurchaseID][]domain.WithdrawalRequest)
+	for _, request := range allRequests {
+		requestsByPurchase[request.PurchaseID] = append(requestsByPurchase[request.PurchaseID], request)
+	}
+	refundsByPurchase := make(map[domain.PurchaseID][]domain.ProviderRefundRecord)
+	for _, refund := range allRefunds {
+		refundsByPurchase[refund.PurchaseID] = append(refundsByPurchase[refund.PurchaseID], refund)
+	}
+	refundLedgerByPurchase := make(map[domain.PurchaseID][]domain.CreditLedgerEntry)
+	for _, entry := range allLedger {
+		if entry.Kind != domain.CreditRefund || entry.PurchaseID == nil {
+			continue
+		}
+		refundLedgerByPurchase[*entry.PurchaseID] = append(refundLedgerByPurchase[*entry.PurchaseID], entry)
+	}
+	attemptsByPurchase := make(map[domain.PurchaseID][]domain.WithdrawalRefundAttempt)
+	for _, attempt := range allAttempts {
+		attemptsByPurchase[attempt.PurchaseID] = append(attemptsByPurchase[attempt.PurchaseID], attempt)
+	}
 	items := make([]ReconcileItem, 0, len(purchases))
 	for _, p := range purchases {
 		inspection, err := s.Reconciler.InspectPackPayment(ctx, p)
 		if err != nil {
 			return nil, fmt.Errorf("reconcile purchase %s: %w", p.ID, err)
 		}
+		requests := requestsByPurchase[p.ID]
+		localRefunds := refundsByPurchase[p.ID]
+		refundLedger := refundLedgerByPurchase[p.ID]
+		attempts := attemptsByPurchase[p.ID]
+		mismatches := reconcileMismatches(p, inspection)
+		mismatches = append(mismatches, reconcileWithdrawalMismatches(p, inspection, requests, attempts, localRefunds, refundLedger)...)
 		items = append(items, ReconcileItem{
 			Purchase: p, Provider: inspection,
-			Mismatches: reconcileMismatches(p, inspection),
+			WithdrawalRequests: requests, RefundAttempts: attempts,
+			LocalRefunds: localRefunds, RefundLedger: refundLedger,
+			Mismatches: mismatches,
 		})
 	}
 	return items, nil
+}
+
+// reconcileWithdrawalMismatches reports provider-success/local-settlement gaps, local
+// refund/provider-missing gaps and amount/currency/status differences. It only reads the
+// records handed in and never changes the ledger or a request.
+func reconcileWithdrawalMismatches(p domain.Purchase, in domain.PackPaymentInspection, requests []domain.WithdrawalRequest, attempts []domain.WithdrawalRefundAttempt, localRefunds []domain.ProviderRefundRecord, refundLedger []domain.CreditLedgerEntry) []string {
+	var mismatches []string
+	for _, attempt := range attempts {
+		switch attempt.State {
+		case domain.RefundAttemptInProgress:
+			// An in-progress/ambiguous attempt with no provider result blocks release and
+			// must not disappear from reconciliation just because no provider row exists.
+			mismatches = append(mismatches, "withdrawal_refund_attempt_in_progress:"+string(attempt.ID))
+		case domain.RefundAttemptSubmitted:
+			found := false
+			for _, refund := range localRefunds {
+				if refund.ProviderRefundID == attempt.ProviderRefundID &&
+					(refund.Status == "pending" || refund.Status == "succeeded") {
+					found = true
+					break
+				}
+			}
+			if !found {
+				mismatches = append(mismatches, "withdrawal_refund_attempt_provider_missing:"+string(attempt.ID))
+			}
+		}
+	}
+	providerByID := make(map[string]domain.PackRefundInspection, len(in.Refunds))
+	for _, refund := range in.Refunds {
+		if refund.RefundID == "" {
+			continue
+		}
+		providerByID[refund.RefundID] = refund
+		if refund.Currency != "" && p.Currency != "" && !strings.EqualFold(refund.Currency, p.Currency) {
+			mismatches = append(mismatches, "provider_refund_currency:"+refund.RefundID)
+		}
+	}
+	localByID := make(map[string]domain.ProviderRefundRecord, len(localRefunds))
+	for _, refund := range localRefunds {
+		localByID[refund.ProviderRefundID] = refund
+		provider, ok := providerByID[refund.ProviderRefundID]
+		if !ok {
+			mismatches = append(mismatches, "refund_missing_provider:"+refund.ProviderRefundID)
+			continue
+		}
+		if provider.AmountMinor != refund.AmountMinor {
+			mismatches = append(mismatches, "refund_amount:"+refund.ProviderRefundID)
+		}
+		if provider.Currency != "" && refund.Currency != "" && !strings.EqualFold(provider.Currency, refund.Currency) {
+			mismatches = append(mismatches, "refund_currency:"+refund.ProviderRefundID)
+		}
+		if provider.Status != refund.Status {
+			mismatches = append(mismatches, "refund_status:"+refund.ProviderRefundID)
+		}
+	}
+	for id := range providerByID {
+		if _, ok := localByID[id]; !ok {
+			mismatches = append(mismatches, "provider_refund_missing_local:"+id)
+		}
+	}
+	for _, request := range requests {
+		providerSucceeded := false
+		localSucceeded := false
+		for _, provider := range in.Refunds {
+			if provider.WithdrawalRequestID != nil && *provider.WithdrawalRequestID == request.ID && provider.Status == "succeeded" {
+				providerSucceeded = true
+			}
+		}
+		for _, local := range localRefunds {
+			if local.RequestID != request.ID {
+				continue
+			}
+			if local.Status == "succeeded" {
+				localSucceeded = true
+			}
+			if provider, ok := providerByID[local.ProviderRefundID]; ok && provider.Status == "succeeded" {
+				providerSucceeded = true
+			}
+		}
+		if providerSucceeded || localSucceeded {
+			if request.Status != domain.WithdrawalRefunded {
+				mismatches = append(mismatches, "withdrawal_not_settled:"+string(request.ID))
+			}
+			if providerSucceeded && !localSucceeded {
+				mismatches = append(mismatches, "withdrawal_provider_success_local_missing:"+string(request.ID))
+			}
+		}
+		if request.Status == domain.WithdrawalRefunded {
+			if !providerSucceeded && !localSucceeded {
+				mismatches = append(mismatches, "withdrawal_refund_missing_provider:"+string(request.ID))
+			}
+			if request.UnusedCredits > 0 {
+				cancelled := false
+				for _, entry := range refundLedger {
+					if entry.IdempotencyKey == "withdrawal_refund:"+string(request.ID) ||
+						entry.IdempotencyKey == "refund:"+string(p.ID) {
+						cancelled = true
+						break
+					}
+				}
+				if !cancelled {
+					mismatches = append(mismatches, "withdrawal_refund_credits:"+string(request.ID))
+				}
+			}
+		}
+	}
+	return mismatches
 }
 
 func reconcileMismatches(p domain.Purchase, in domain.PackPaymentInspection) []string {

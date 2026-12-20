@@ -23,6 +23,9 @@ const withdrawalEventColumns = `id, request_id, user_id, actor, actor_kind, acti
 const providerRefundColumns = `id, withdrawal_request_id, purchase_id, user_id, provider,
 	provider_refund_id, amount_minor, currency, status, provider_created_at, created_at, updated_at`
 
+const refundAttemptColumns = `id, withdrawal_request_id, purchase_id, user_id, attempt_number,
+	provider_idempotency_key, operator_idempotency_key, state, provider_refund_id, actor, reason, created_at, updated_at`
+
 func scanWithdrawal(row creditRowScanner) (domain.WithdrawalRequest, error) {
 	var (
 		r                                    domain.WithdrawalRequest
@@ -108,6 +111,28 @@ func scanProviderRefund(row creditRowScanner) (domain.ProviderRefundRecord, erro
 	r.CreatedAt = r.CreatedAt.UTC()
 	r.UpdatedAt = r.UpdatedAt.UTC()
 	return r, nil
+}
+
+func scanRefundAttempt(row creditRowScanner) (domain.WithdrawalRefundAttempt, error) {
+	var (
+		a                            domain.WithdrawalRefundAttempt
+		id, requestID, purchase      string
+		uid, key, operatorKey, state string
+	)
+	if err := row.Scan(&id, &requestID, &purchase, &uid, &a.AttemptNumber, &key, &operatorKey,
+		&state, &a.ProviderRefundID, &a.Actor, &a.Reason, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		return domain.WithdrawalRefundAttempt{}, err
+	}
+	a.ID = domain.WithdrawalRefundAttemptID(id)
+	a.RequestID = domain.WithdrawalRequestID(requestID)
+	a.PurchaseID = domain.PurchaseID(purchase)
+	a.UserID = domain.UserID(uid)
+	a.ProviderIdempotencyKey = key
+	a.OperatorIdempotencyKey = operatorKey
+	a.State = domain.WithdrawalRefundAttemptState(state)
+	a.CreatedAt = a.CreatedAt.UTC()
+	a.UpdatedAt = a.UpdatedAt.UTC()
+	return a, nil
 }
 
 func (s *Store) GetWithdrawalRequest(ctx context.Context, userID domain.UserID, id domain.WithdrawalRequestID) (domain.WithdrawalRequest, error) {
@@ -212,6 +237,43 @@ func (s *Store) ListAllProviderRefundRecords(ctx context.Context) ([]domain.Prov
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListWithdrawalRefundAttempts(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+refundAttemptColumns+` FROM withdrawal_refund_attempts WHERE user_id = $1 ORDER BY created_at, withdrawal_request_id, attempt_number, id`,
+		string(userID))
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list refund attempts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]domain.WithdrawalRefundAttempt, 0)
+	for rows.Next() {
+		a, err := scanRefundAttempt(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListAllWithdrawalRefundAttempts(ctx context.Context) ([]domain.WithdrawalRefundAttempt, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+refundAttemptColumns+` FROM withdrawal_refund_attempts ORDER BY created_at, withdrawal_request_id, attempt_number, id`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list all refund attempts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]domain.WithdrawalRefundAttempt, 0)
+	for rows.Next() {
+		a, err := scanRefundAttempt(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
 	}
 	return out, rows.Err()
 }
@@ -399,6 +461,67 @@ func (t *postgresCreditTx) UpdateProviderRefundRecord(r domain.ProviderRefundRec
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("postgres: provider refund %s: %w", r.ID, ports.ErrNotFound)
+	}
+	return nil
+}
+
+func (t *postgresCreditTx) ListWithdrawalRefundAttempts(userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error) {
+	rows, err := t.tx.Query(t.ctx,
+		`SELECT `+refundAttemptColumns+` FROM withdrawal_refund_attempts WHERE user_id = $1 ORDER BY created_at, withdrawal_request_id, attempt_number, id`,
+		string(userID))
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list refund attempts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]domain.WithdrawalRefundAttempt, 0)
+	for rows.Next() {
+		a, err := scanRefundAttempt(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (t *postgresCreditTx) FindWithdrawalRefundAttemptByProviderKey(key string) (domain.WithdrawalRefundAttempt, bool, error) {
+	a, err := scanRefundAttempt(t.tx.QueryRow(t.ctx,
+		`SELECT `+refundAttemptColumns+` FROM withdrawal_refund_attempts WHERE provider_idempotency_key = $1`, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.WithdrawalRefundAttempt{}, false, nil
+	}
+	if err != nil {
+		return domain.WithdrawalRefundAttempt{}, false, fmt.Errorf("postgres: find refund attempt: %w", err)
+	}
+	return a, true, nil
+}
+
+func (t *postgresCreditTx) InsertWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error {
+	if a.UserID != t.userID {
+		return fmt.Errorf("postgres: refund attempt: %w", ports.ErrInvalidInput)
+	}
+	_, err := t.tx.Exec(t.ctx,
+		`INSERT INTO withdrawal_refund_attempts (`+refundAttemptColumns+`) VALUES
+		($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		string(a.ID), string(a.RequestID), string(a.PurchaseID), string(a.UserID),
+		a.AttemptNumber, a.ProviderIdempotencyKey, a.OperatorIdempotencyKey, string(a.State),
+		a.ProviderRefundID, a.Actor, a.Reason, a.CreatedAt, a.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("postgres: insert refund attempt: %w", mapCreditConflict(err))
+	}
+	return nil
+}
+
+func (t *postgresCreditTx) UpdateWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error {
+	tag, err := t.tx.Exec(t.ctx,
+		`UPDATE withdrawal_refund_attempts SET state=$3, provider_refund_id=$4, reason=$5,
+			updated_at=$6 WHERE id=$1 AND user_id=$2`,
+		string(a.ID), string(a.UserID), string(a.State), a.ProviderRefundID, a.Reason, a.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("postgres: update refund attempt: %w", mapCreditConflict(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("postgres: refund attempt %s: %w", a.ID, ports.ErrNotFound)
 	}
 	return nil
 }

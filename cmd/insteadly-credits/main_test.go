@@ -249,6 +249,8 @@ func newCLIReconcileStripe(t *testing.T, live bool, purchase domain.Purchase) *h
 				"id": chargeID, "object": "charge", "livemode": live,
 				"amount": purchase.PriceMinor, "amount_refunded": 0, "currency": "eur",
 			})
+		case "/v1/refunds":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "has_more": false, "data": []any{}})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
 		}

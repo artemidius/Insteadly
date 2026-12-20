@@ -196,6 +196,30 @@ type PackCheckoutSession struct {
 	SessionID string
 }
 
+// PackRefundInput is the server-derived request to refund an approved withdrawal against
+// the purchase's stored PaymentIntent. The amount and currency come from the approved
+// request, never from a client, and the adapter derives the provider idempotency key and
+// metadata from the withdrawal request id.
+type PackRefundInput struct {
+	Purchase               Purchase
+	WithdrawalRequestID    WithdrawalRequestID
+	AttemptID              WithdrawalRefundAttemptID
+	ProviderIdempotencyKey string
+	AmountMinor            int64
+	Currency               string
+}
+
+// PackRefundResult is the normalized provider refund result. Status is one of pending,
+// succeeded, failed or canceled; the adapter maps provider-specific intermediate states
+// that need no customer action to pending.
+type PackRefundResult struct {
+	RefundID    string
+	AmountMinor int64
+	Currency    string
+	Status      string
+	CreatedAt   *time.Time
+}
+
 // PackPaymentEvent is the normalized, non-card pack webhook event. It never carries card
 // numbers, CVC, billing details or raw provider payloads.
 type PackPaymentEvent struct {
@@ -216,7 +240,13 @@ type PackPaymentEvent struct {
 	ReceiptURL          string
 	InvoiceID           string
 	InvoiceURL          string
-	OccurredAt          time.Time
+	// Individual refund fields, populated by refund.created/updated/failed events.
+	ProviderRefundID          string
+	ProviderRefundStatus      string
+	ProviderRefundAmountMinor *int64
+	WithdrawalRequestID       *WithdrawalRequestID
+	WithdrawalRefundAttemptID *WithdrawalRefundAttemptID
+	OccurredAt                time.Time
 }
 
 // PackPaymentInspection is the normalized provider state used by the operator
@@ -233,4 +263,17 @@ type PackPaymentInspection struct {
 	InvoiceID           string
 	InvoiceURL          string
 	ReceiptURL          string
+	Refunds             []PackRefundInspection
+}
+
+// PackRefundInspection is one provider refund listed for a purchase. It is read-only
+// reconciliation data and contains no card or customer data.
+type PackRefundInspection struct {
+	RefundID                  string
+	WithdrawalRequestID       *WithdrawalRequestID
+	WithdrawalRefundAttemptID *WithdrawalRefundAttemptID
+	AmountMinor               int64
+	Currency                  string
+	Status                    string
+	CreatedAt                 *time.Time
 }

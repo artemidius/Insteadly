@@ -76,6 +76,19 @@ func TestStage7CLiveCatalogueCompositionUsesLiveBindingsWithoutEnablingMarkets(t
 	}
 }
 
+func TestStage7CRestrictedLiveKeyAcceptedByLiveCatalogueComposition(t *testing.T) {
+	cfg := liveCatalogueConfig()
+	cfg.Payments.Stripe.SecretKey = "rk_live_synthetic"
+	mode, err := validateCatalogueComposition(cfg)
+	if err != nil || mode != "live" {
+		t.Fatalf("restricted live key composition = %q, %v", mode, err)
+	}
+	cfg.Payments.Stripe.SecretKey = "sk_test_synthetic"
+	if _, err := validateCatalogueComposition(cfg); err == nil {
+		t.Fatal("test-scoped key accepted for live catalogue composition")
+	}
+}
+
 func TestStage7CWithdrawalGateStaysClosedOverProvisionalPolicy(t *testing.T) {
 	cfg := testConfig(t)
 	approval := filepath.Join(t.TempDir(), "withdrawal-approval.json")

@@ -1,10 +1,11 @@
-# Stage 7C PR2 — consumer withdrawal legal gate and operator workflow
+# Stage 7C — consumer withdrawal legal gate and operator workflow
 
-This runbook covers the engineering workflow added by 7C-PR2. It does **not** approve a
-withdrawal function, choose a 14-day/window or partial-use/rounding rule, supply final
-consumer wording, or enable live checkout. Those remain counsel/owner gates. The shipped
-refund/withdrawal policy is provisional and the approved withdrawal gate is absent, so
-the account route is not mounted and no UI button is rendered.
+This runbook covers the engineering workflow added by 7C-PR2 and the explicit provider
+refund execution/reconciliation added by 7C-PR3. It does **not** approve a withdrawal
+function, choose a 14-day/window or partial-use/rounding rule, supply final consumer
+wording, or enable live checkout. Those remain counsel/owner gates. The shipped
+refund/withdrawal policy is provisional and the approved withdrawal gate is absent, so the
+account route is not mounted and no UI button is rendered.
 
 ## Gate inputs (owner/counsel; none are invented by code)
 
@@ -30,8 +31,9 @@ JSON 404.
 
 All commands require the open gate, explicit actor/reason/idempotency key where they
 mutate, and use the same store records as the account route. Never pass a refund amount:
-the approval command computes and fixes it server-side. These commands make **no** Stripe
-refund call and cancel no credit on approval.
+the approval command computes and fixes it server-side. Approval makes **no** Stripe
+refund call and cancels no credit. Only the separate, explicitly confirmed
+`withdrawal-refund` command calls Stripe; no automatic refund path exists.
 
 ```sh
 go run ./cmd/insteadly-credits withdrawal-inspect -user <owner-user-id>
@@ -42,6 +44,8 @@ go run ./cmd/insteadly-credits withdrawal-approve -user <owner-user-id> -request
   -actor <operator> -reason '<reason>' -idempotency-key <key>
 go run ./cmd/insteadly-credits withdrawal-reject -user <owner-user-id> -request <request-id> \
   -actor <operator> -reason '<reason>' -idempotency-key <key>
+go run ./cmd/insteadly-credits withdrawal-refund -user <owner-user-id> -request <request-id> \
+  -actor <operator> -reason '<reason>' -idempotency-key <key> -confirm
 ```
 
 Email/post intake is the policy's alternative channel: verify ownership through the
@@ -68,8 +72,69 @@ evidence. It is not a substitute for the account function.
   request, shows "Pending approval" rather than €0.00 before approval, and uses a fresh
   idempotency key after a terminal rejection. Each action has a purchase-specific
   accessible name.
-- Provider refund **execution**, signed refund events and reconciliation remain 7C-PR3.
-  PR2 has no Refund API call, no CLI refund command and no real money movement.
+- **Execution (PR3).** `withdrawal-refund` (alias `withdrawal-execute`) requires `-confirm`,
+  the open gate, an `approved` request and a `test` or `live` pack mode matching the
+  purchase. It refunds only the stored PaymentIntent (original payment method) with
+  `purchase_id`/`withdrawal_request_id`/`withdrawal_refund_attempt_id` metadata; the
+  operator cannot supply an amount, currency or PaymentIntent. It prints the purchase,
+  request, approved amount/currency, target and provider status. Approval alone never
+  invokes it. The command bounds the provider call with a timeout.
+- **Durable attempt and retry (PR3).** Before the provider call a
+  `withdrawal_refund_attempts` row is committed under the user lock; the call runs while
+  that lock is held so a concurrent dispute/`needs_review` change cannot reach the
+  provider. Attempt 1 uses provider idempotency key `pack-refund:<request-id>`; a later
+  attempt after a provider-confirmed `failed`/`canceled` result uses a new
+  `pack-refund:<request-id>:<attempt-number>` key (Stripe would otherwise return the
+  stored failed Refund forever). A retry after an uncertain API error/timeout reuses the
+  same attempt and key. `withdrawal-reject` and every other release path are refused while
+  an attempt is `in_progress`, `submitted` or `succeeded`, or while a provider row is
+  pending/succeeded; only a terminal `failed`/`canceled` attempt may be abandoned. An
+  ambiguous API error keeps the attempt `in_progress` (hold retained, no provider row
+  yet); retry the same attempt or let a signed refund event resolve it. A provider success
+  event settles the request and cancels unused credits even after an ambiguous call.
+  Definitive pre-create failures (local validation, PaymentIntent read, or a provider 4xx
+  rejection before any refund is created) mark a FRESH attempt failed instead, so a
+  corrected new attempt or rejection/abandonment is possible. On a reused
+  `in_progress`/`submitted` attempt the same error is not proof that the earlier same-key
+  call failed; the attempt stays unresolved and blocks release until a provider result or
+  signed event resolves it. Provider refund rows are terminal-status sticky: a late
+  unordered `pending` event after a terminal failed/canceled row never reopens it. The
+  operator idempotency key is stored on each new attempt: repeating the same
+  `-idempotency-key` replays/conflicts rather than starting another provider attempt; a new
+  explicit attempt requires a new operator key. An uncertain retry of an in-progress or
+  submitted attempt must reuse the same operator key; a differing key conflicts.
+- **Provider result.** A provider-confirmed `succeeded` refund closes the request as
+  `refunded` and appends one idempotent `refund` ledger entry for the unused credits.
+  `pending`/`failed`/`canceled` keeps the hold and cancels no credits. A provider API error
+  is audited and returns an error without consuming the operator key. Failed/canceled
+  provider rows/attempts permit an explicit close; pending/succeeded rows/attempts still
+  block abandonment. Open disputes, `needs_review`/chargeback-lost/refunded purchases and a
+  missing stored PaymentIntent block execution before any provider call.
+- **Signed refund events (PR3).** The pack webhook handles `refund.created`,
+  `refund.updated` and `refund.failed` with the same live/test signature and mode
+  isolation. Events match the purchase and request through metadata, require the approved
+  amount/currency, and are idempotent by event id and provider refund id. A refund event
+  without withdrawal metadata is acknowledged without credit mutation (out-of-band
+  dashboard refunds are reconciled, not converted into withdrawals). Duplicate or
+  out-of-order events, and a full-refund `charge.refunded`, never create a second credit
+  cancellation. Conflicting amount/currency events are audited without mutation.
+- **Account UI/API.** The withdrawal list includes `provider_refund_status`
+  (`pending`/`succeeded`/`failed`/`canceled`) selected deterministically from all provider
+  rows: confirmed success first, then pending, then the latest failed/canceled row. The
+  account page shows a "Refund status" column. Provider refund ids/amounts stay internal.
+- **Reconciliation.** `insteadly-credits reconcile` remains read-only and mode-scoped. It
+  lists provider refunds by PaymentIntent and reports local-refund/provider-missing,
+  provider-success/local-settlement, missing credit cancellation,
+  amount/currency/status/refund-id mismatches and unresolved/in-progress or
+  submitted-without-provider attempts alongside the existing purchase checks. It never
+  auto-refunds. `withdrawal-inspect` shows the append-only events, durable refund attempts
+  and provider refund rows.
+- **DB timeout note.** The provider call deliberately runs inside the bounded per-user
+  transaction (the CLI timeout is 30 seconds). Before enabling live refunds, verify the
+  Postgres session/server settings: `statement_timeout` and
+  `idle_in_transaction_session_timeout` must be disabled (`0`) or above 30 seconds. The
+  local store's in-process lock is bounded by the same call. Do not lower a DB timeout
+  below the command timeout.
 - In-account confirmation is immediate; email confirmation is blocked on 7E production
   notifications and the legal gate and is not promised by this stage.
 - Records are financial/audit records: do not delete them on rollback. Disable the gate or
@@ -78,7 +143,9 @@ evidence. It is not a substitute for the account function.
 ## Blocked today
 
 No final legal policy/approval record, no counsel decision on the digital withdrawal
-function or calculation/rounding/window, no final wording, no Stripe refund execution, no
-production notification delivery, no clean production store, no enabled market and no
-owner-approved controlled live purchase/refund. Keep the function and live checkout
-disabled until the §1/§6 gates in `docs/plans/7c-stripe-live.md` are supplied.
+function or calculation/rounding/window, no final wording, no production notification
+delivery, no clean production store, no enabled market, no Stripe live account/key/tax/
+Price approval and no owner-approved controlled live purchase/refund. The refund
+execution and signed-event code is ready and fake-verified, but no live refund was made
+and live acceptance remains blocked. Keep the function and live checkout disabled until
+the §1/§6 gates in `docs/plans/7c-stripe-live.md` are supplied.

@@ -114,11 +114,16 @@ type ReleaseInput struct {
 	IdempotencyKey string
 }
 
-// ReconcileItem is one local purchase compared with the provider state.
+// ReconcileItem is one local purchase compared with the provider state, including its
+// withdrawal requests, local provider-refund rows and credit-refund ledger entries.
 type ReconcileItem struct {
-	Purchase   domain.Purchase
-	Provider   domain.PackPaymentInspection
-	Mismatches []string
+	Purchase           domain.Purchase
+	Provider           domain.PackPaymentInspection
+	WithdrawalRequests []domain.WithdrawalRequest
+	RefundAttempts     []domain.WithdrawalRefundAttempt
+	LocalRefunds       []domain.ProviderRefundRecord
+	RefundLedger       []domain.CreditLedgerEntry
+	Mismatches         []string
 }
 
 // Service is the Stage 3B credit use-case layer.
@@ -135,7 +140,10 @@ type Service struct {
 	Mode        domain.PaymentMode
 	TaxDisplay  string
 	Withdrawals *WithdrawalGate
-	Now         func() time.Time
+	// Refunder is the explicit provider refund port. It is only used by the operator
+	// withdrawal-refund action; approval never calls it and no automatic refund exists.
+	Refunder ports.CallPackRefunds
+	Now      func() time.Time
 }
 
 func (s *Service) now() time.Time {

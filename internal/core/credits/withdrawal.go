@@ -2,6 +2,8 @@ package credits
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"time"
@@ -45,6 +47,7 @@ type WithdrawalDecisionInput struct {
 type ProviderRefundInput struct {
 	UserID            domain.UserID
 	RequestID         domain.WithdrawalRequestID
+	AttemptID         domain.WithdrawalRefundAttemptID
 	ProviderRefundID  string
 	AmountMinor       int64
 	Currency          string
@@ -53,6 +56,19 @@ type ProviderRefundInput struct {
 	Actor             string
 	Reason            string
 	IdempotencyKey    string
+}
+
+// WithdrawalRefundInput is the explicit operator execution action. It is separate from
+// approval and requires Confirm so a mistaken or scripted invocation cannot move money.
+// The amount and currency are never input: the approved request supplies them and the
+// provider idempotency key is derived from the request id by the adapter.
+type WithdrawalRefundInput struct {
+	UserID         domain.UserID
+	RequestID      domain.WithdrawalRequestID
+	Actor          string
+	Reason         string
+	IdempotencyKey string
+	Confirm        bool
 }
 
 type withdrawalCreateInput struct {
@@ -319,6 +335,32 @@ func (s *Service) visibleWithdrawalIDs(tx ports.CreditTx, userID domain.UserID) 
 	return visible, nil
 }
 
+// WithdrawalRefundAttempts returns the owner-scoped durable provider refund attempts for
+// operator inspection. It is read-only and never calls the provider.
+func (s *Service) WithdrawalRefundAttempts(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error) {
+	if err := s.requireWithdrawalGate(); err != nil {
+		return nil, err
+	}
+	var out []domain.WithdrawalRefundAttempt
+	err := s.Store.WithUserLock(ctx, userID, func(tx ports.CreditTx) error {
+		attempts, err := tx.ListWithdrawalRefundAttempts(userID)
+		if err != nil {
+			return err
+		}
+		visible, err := s.visibleWithdrawalIDs(tx, userID)
+		if err != nil {
+			return err
+		}
+		for _, attempt := range attempts {
+			if visible[attempt.RequestID] {
+				out = append(out, attempt)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // WithdrawalRefunds returns the local provider refund records for the owner.
 func (s *Service) WithdrawalRefunds(ctx context.Context, userID domain.UserID) ([]domain.ProviderRefundRecord, error) {
 	if err := s.requireWithdrawalGate(); err != nil {
@@ -573,8 +615,18 @@ func (s *Service) RejectWithdrawal(ctx context.Context, in WithdrawalDecisionInp
 		if req.Status == domain.WithdrawalRefunded || req.Status == domain.WithdrawalClosedNoRefund {
 			return ports.ErrWithdrawalState
 		}
-		// An approved request may not be abandoned while a provider refund is pending or
-		// confirmed: a later provider success must still be able to cancel unused credits.
+		// An approved request may not be abandoned while a provider refund is in flight,
+		// ambiguous (API timeout), pending, or confirmed: a later provider success must still
+		// be able to settle the request and cancel unused credits.
+		attempts, err := tx.ListWithdrawalRefundAttempts(in.UserID)
+		if err != nil {
+			return err
+		}
+		for _, attempt := range attempts {
+			if attempt.RequestID == req.ID && attempt.State.BlocksRelease() {
+				return ports.ErrWithdrawalBlocked
+			}
+		}
 		records, err := tx.ListProviderRefundRecords(in.UserID)
 		if err != nil {
 			return err
@@ -607,7 +659,8 @@ func (s *Service) RejectWithdrawal(ctx context.Context, in WithdrawalDecisionInp
 
 // RecordProviderRefund records a provider refund result. A succeeded result cancels the
 // request's unused credits through one idempotent append-only refund entry; a failed or
-// pending result keeps the hold. No provider call is made by this method.
+// pending result keeps the hold. No provider call is made by this method; ExecuteWithdrawalRefund
+// and signed provider events feed it.
 func (s *Service) RecordProviderRefund(ctx context.Context, in ProviderRefundInput) (domain.WithdrawalRequest, error) {
 	if err := s.requireWithdrawalGate(); err != nil {
 		return domain.WithdrawalRequest{}, err
@@ -629,121 +682,657 @@ func (s *Service) RecordProviderRefund(ctx context.Context, in ProviderRefundInp
 	now := s.now()
 	var out domain.WithdrawalRequest
 	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
-		req, err := tx.GetWithdrawalRequest(in.RequestID)
+		req, err := s.recordProviderRefundTx(ctx, tx, in, now)
 		if err != nil {
 			return err
-		}
-		purchase, err := tx.GetPurchase(req.PurchaseID)
-		if err != nil {
-			return err
-		}
-		if !s.modeVisible(purchase) {
-			return ports.ErrNotFound
-		}
-		if req.Status != domain.WithdrawalApproved && req.Status != domain.WithdrawalRefunded {
-			return ports.ErrWithdrawalState
-		}
-		if in.AmountMinor != req.RefundAmountMinor || strings.ToUpper(strings.TrimSpace(in.Currency)) != req.Currency {
-			return ports.ErrConflict
-		}
-		existing, found, err := tx.FindProviderRefundByProviderID(strings.TrimSpace(in.ProviderRefundID))
-		if err != nil {
-			return err
-		}
-		if found {
-			if existing.RequestID != req.ID || existing.AmountMinor != in.AmountMinor ||
-				existing.Currency != req.Currency || existing.UserID != in.UserID {
-				return ports.ErrConflict
-			}
-			if existing.Status == in.Status || (existing.Status == "succeeded" && req.Status == domain.WithdrawalRefunded) {
-				out = req
-				return nil
-			}
-			existing.Status = in.Status
-			existing.UpdatedAt = now
-			if in.ProviderCreatedAt != nil {
-				existing.ProviderCreatedAt = in.ProviderCreatedAt
-			}
-			if err := tx.UpdateProviderRefundRecord(existing); err != nil {
-				return err
-			}
-		} else {
-			record := domain.ProviderRefundRecord{
-				ID: domain.NewProviderRefundRecordID(), RequestID: req.ID, PurchaseID: req.PurchaseID,
-				UserID: in.UserID, Provider: "stripe", ProviderRefundID: strings.TrimSpace(in.ProviderRefundID),
-				AmountMinor: in.AmountMinor, Currency: req.Currency, Status: in.Status,
-				ProviderCreatedAt: in.ProviderCreatedAt, CreatedAt: now, UpdatedAt: now,
-			}
-			if err := tx.InsertProviderRefundRecord(record); err != nil {
-				return err
-			}
-		}
-		if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
-			ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
-			Actor: strings.TrimSpace(in.Actor), ActorKind: actorKindFor(in.Actor), Action: "provider_refund_recorded",
-			Reason: "provider status " + in.Status + ": " + strings.TrimSpace(in.Reason), CreatedAt: now,
-		}); err != nil {
-			return err
-		}
-		if in.Status == "succeeded" && req.Status == domain.WithdrawalApproved {
-			lot, ok, err := tx.FindLotByPurchaseID(req.PurchaseID)
-			if err != nil {
-				return err
-			}
-			if ok {
-				if err := s.expireDueTx(ctx, tx, in.UserID, now, "system", "lot expired"); err != nil {
-					return err
-				}
-				entries, err := tx.ListLedger(in.UserID)
-				if err != nil {
-					return err
-				}
-				available := rawAvailable(entriesByLot(entries)[lot.ID])
-				if available < 0 {
-					available = 0
-				}
-				cancel := req.UnusedCredits
-				if cancel > available {
-					cancel = available
-				}
-				key := "withdrawal_refund:" + string(req.ID)
-				if cancel > 0 {
-					if _, exists, err := tx.FindLedgerByIdempotencyKey(key); err != nil {
-						return err
-					} else if !exists {
-						entry := domain.CreditLedgerEntry{
-							ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: lot.ID,
-							PurchaseID: &req.PurchaseID, Kind: domain.CreditRefund, Credits: cancel,
-							Actor:          strings.TrimSpace(in.Actor),
-							Reason:         "withdrawal refund confirmed: " + strings.TrimSpace(in.Reason),
-							IdempotencyKey: key, CreatedAt: now,
-						}
-						if err := tx.InsertLedger(entry); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			req.Status = domain.WithdrawalRefunded
-			req.ClosedAt = &now
-			req.LastActor = strings.TrimSpace(in.Actor)
-			req.LastReason = strings.TrimSpace(in.Reason)
-			req.UpdatedAt = now
-			if err := tx.UpdateWithdrawalRequest(req); err != nil {
-				return err
-			}
-			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
-				ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
-				Actor: strings.TrimSpace(in.Actor), ActorKind: actorKindFor(in.Actor), Action: "refunded",
-				Reason: strings.TrimSpace(in.Reason), CreatedAt: now,
-			}); err != nil {
-				return err
-			}
 		}
 		out = req
 		return nil
 	})
 	return out, err
+}
+
+func refundAttemptStateForStatus(status string) domain.WithdrawalRefundAttemptState {
+	switch status {
+	case "pending":
+		return domain.RefundAttemptSubmitted
+	case "succeeded":
+		return domain.RefundAttemptSucceeded
+	case "failed":
+		return domain.RefundAttemptFailed
+	case "canceled":
+		return domain.RefundAttemptCanceled
+	}
+	return ""
+}
+
+// updateRefundAttemptTx applies a provider refund status to the durable attempt named by
+// ProviderRefundInput.AttemptID. The attempt is optional for the legacy/manual recording
+// seam, but explicit execution and signed refund events pass it. A provider success always
+// marks the attempt succeeded (it is the money fact); once a provider-confirmed
+// failed/canceled attempt is terminal, a later pending/failed event cannot resurrect it.
+func (s *Service) updateRefundAttemptTx(tx ports.CreditTx, in ProviderRefundInput, now time.Time) error {
+	if in.AttemptID == "" {
+		return nil
+	}
+	attempts, err := tx.ListWithdrawalRefundAttempts(in.UserID)
+	if err != nil {
+		return err
+	}
+	next := refundAttemptStateForStatus(in.Status)
+	if next == "" {
+		return nil
+	}
+	for i := range attempts {
+		attempt := &attempts[i]
+		if attempt.ID != in.AttemptID {
+			continue
+		}
+		if attempt.UserID != in.UserID || attempt.RequestID != in.RequestID {
+			return ports.ErrConflict
+		}
+		switch {
+		case next == domain.RefundAttemptSucceeded:
+			attempt.State = domain.RefundAttemptSucceeded
+		case attempt.State == domain.RefundAttemptInProgress || attempt.State == domain.RefundAttemptSubmitted:
+			attempt.State = next
+		case attempt.State == domain.RefundAttemptSucceeded:
+			// Already terminal success; never downgrade.
+		default:
+			// A provider-confirmed failed/canceled attempt is terminal. A late pending
+			// event for the same attempt does not reopen it.
+		}
+		if strings.TrimSpace(in.ProviderRefundID) != "" {
+			attempt.ProviderRefundID = strings.TrimSpace(in.ProviderRefundID)
+		}
+		attempt.UpdatedAt = now
+		return tx.UpdateWithdrawalRefundAttempt(*attempt)
+	}
+	return nil
+}
+
+// recordProviderRefundTx is the transaction-scoped provider-result recorder shared by the
+// explicit execution action, the public recording seam and signed refund events. It
+// enforces the active mode, the approved amount/currency and idempotent provider ids.
+func (s *Service) recordProviderRefundTx(ctx context.Context, tx ports.CreditTx, in ProviderRefundInput, now time.Time) (domain.WithdrawalRequest, error) {
+	req, err := tx.GetWithdrawalRequest(in.RequestID)
+	if err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	purchase, err := tx.GetPurchase(req.PurchaseID)
+	if err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if !s.modeVisible(purchase) {
+		return domain.WithdrawalRequest{}, ports.ErrNotFound
+	}
+	if req.Status != domain.WithdrawalApproved && req.Status != domain.WithdrawalRefunded {
+		return domain.WithdrawalRequest{}, ports.ErrWithdrawalState
+	}
+	if in.AmountMinor != req.RefundAmountMinor || strings.ToUpper(strings.TrimSpace(in.Currency)) != req.Currency {
+		return domain.WithdrawalRequest{}, ports.ErrConflict
+	}
+	if err := s.updateRefundAttemptTx(tx, in, now); err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	existing, found, err := tx.FindProviderRefundByProviderID(strings.TrimSpace(in.ProviderRefundID))
+	if err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if found {
+		if existing.RequestID != req.ID || existing.AmountMinor != in.AmountMinor ||
+			existing.Currency != req.Currency || existing.UserID != in.UserID {
+			return domain.WithdrawalRequest{}, ports.ErrConflict
+		}
+		if existing.Status == in.Status || (existing.Status == "succeeded" && req.Status == domain.WithdrawalRefunded) {
+			return req, nil
+		}
+		if !providerRefundRowTransitionAllowed(existing.Status, in.Status) {
+			// Terminal provider rows are sticky: a late out-of-order pending event for a
+			// failed/canceled refund must not reopen the row or block release, and a
+			// succeeded row is never downgraded. Only an unreported success may correct a
+			// terminal failure; all other status changes stay on the terminal result.
+			return req, nil
+		}
+		existing.Status = in.Status
+		existing.UpdatedAt = now
+		if in.ProviderCreatedAt != nil {
+			existing.ProviderCreatedAt = in.ProviderCreatedAt
+		}
+		if err := tx.UpdateProviderRefundRecord(existing); err != nil {
+			return domain.WithdrawalRequest{}, err
+		}
+	} else {
+		record := domain.ProviderRefundRecord{
+			ID: domain.NewProviderRefundRecordID(), RequestID: req.ID, PurchaseID: req.PurchaseID,
+			UserID: in.UserID, Provider: "stripe", ProviderRefundID: strings.TrimSpace(in.ProviderRefundID),
+			AmountMinor: in.AmountMinor, Currency: req.Currency, Status: in.Status,
+			ProviderCreatedAt: in.ProviderCreatedAt, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := tx.InsertProviderRefundRecord(record); err != nil {
+			return domain.WithdrawalRequest{}, err
+		}
+	}
+	if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+		ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
+		Actor: strings.TrimSpace(in.Actor), ActorKind: actorKindFor(in.Actor), Action: "provider_refund_recorded",
+		Reason: "provider status " + in.Status + ": " + strings.TrimSpace(in.Reason), CreatedAt: now,
+	}); err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if in.Status == "succeeded" && req.Status == domain.WithdrawalApproved {
+		lot, ok, err := tx.FindLotByPurchaseID(req.PurchaseID)
+		if err != nil {
+			return domain.WithdrawalRequest{}, err
+		}
+		if ok {
+			if err := s.expireDueTx(ctx, tx, in.UserID, now, "system", "lot expired"); err != nil {
+				return domain.WithdrawalRequest{}, err
+			}
+			entries, err := tx.ListLedger(in.UserID)
+			if err != nil {
+				return domain.WithdrawalRequest{}, err
+			}
+			available := rawAvailable(entriesByLot(entries)[lot.ID])
+			if available < 0 {
+				available = 0
+			}
+			cancel := req.UnusedCredits
+			if cancel > available {
+				cancel = available
+			}
+			key := "withdrawal_refund:" + string(req.ID)
+			if cancel > 0 {
+				if _, exists, err := tx.FindLedgerByIdempotencyKey(key); err != nil {
+					return domain.WithdrawalRequest{}, err
+				} else if !exists {
+					entry := domain.CreditLedgerEntry{
+						ID: domain.NewCreditLedgerEntryID(), UserID: in.UserID, LotID: lot.ID,
+						PurchaseID: &req.PurchaseID, Kind: domain.CreditRefund, Credits: cancel,
+						Actor:          strings.TrimSpace(in.Actor),
+						Reason:         "withdrawal refund confirmed: " + strings.TrimSpace(in.Reason),
+						IdempotencyKey: key, CreatedAt: now,
+					}
+					if err := tx.InsertLedger(entry); err != nil {
+						return domain.WithdrawalRequest{}, err
+					}
+				}
+			}
+		}
+		req.Status = domain.WithdrawalRefunded
+		req.ClosedAt = &now
+		req.LastActor = strings.TrimSpace(in.Actor)
+		req.LastReason = strings.TrimSpace(in.Reason)
+		req.UpdatedAt = now
+		if err := tx.UpdateWithdrawalRequest(req); err != nil {
+			return domain.WithdrawalRequest{}, err
+		}
+		if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+			ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
+			Actor: strings.TrimSpace(in.Actor), ActorKind: actorKindFor(in.Actor), Action: "refunded",
+			Reason: strings.TrimSpace(in.Reason), CreatedAt: now,
+		}); err != nil {
+			return domain.WithdrawalRequest{}, err
+		}
+	}
+	return req, nil
+}
+
+func withdrawalPurchaseBlocksRefund(p domain.Purchase) bool {
+	switch p.Status {
+	case domain.PurchaseNeedsReview, domain.PurchaseChargebackOpen,
+		domain.PurchaseChargebackLost, domain.PurchaseRefunded:
+		return true
+	}
+	return false
+}
+
+func providerRefundIdempotencyKey(requestID domain.WithdrawalRequestID, attemptNumber int) string {
+	if attemptNumber <= 1 {
+		return "pack-refund:" + string(requestID)
+	}
+	return fmt.Sprintf("pack-refund:%s:%d", requestID, attemptNumber)
+}
+
+func latestRefundAttempt(attempts []domain.WithdrawalRefundAttempt, requestID domain.WithdrawalRequestID) (domain.WithdrawalRefundAttempt, bool) {
+	var latest domain.WithdrawalRefundAttempt
+	found := false
+	for _, attempt := range attempts {
+		if attempt.RequestID != requestID {
+			continue
+		}
+		if !found || attempt.AttemptNumber > latest.AttemptNumber {
+			latest, found = attempt, true
+		}
+	}
+	return latest, found
+}
+
+func findRefundAttempt(attempts []domain.WithdrawalRefundAttempt, id domain.WithdrawalRefundAttemptID) (domain.WithdrawalRefundAttempt, bool) {
+	for _, attempt := range attempts {
+		if attempt.ID == id {
+			return attempt, true
+		}
+	}
+	return domain.WithdrawalRefundAttempt{}, false
+}
+
+func refundAttemptByOperatorKey(attempts []domain.WithdrawalRefundAttempt, key string) (domain.WithdrawalRefundAttempt, bool) {
+	if strings.TrimSpace(key) == "" {
+		return domain.WithdrawalRefundAttempt{}, false
+	}
+	for _, attempt := range attempts {
+		if attempt.OperatorIdempotencyKey == key {
+			return attempt, true
+		}
+	}
+	return domain.WithdrawalRefundAttempt{}, false
+}
+
+// ExecuteWithdrawalRefund is the explicit, separate operator action that creates the
+// provider refund for an APPROVED request. Approval fixed the amount and hold; this method
+// rechecks the request, purchase and mode, calls the stored PaymentIntent through the
+// refunder port, and records the provider result. Only a provider-confirmed succeeded
+// result cancels unused credits (through the same idempotent ledger path as a recorded
+// provider result). No automatic refund path exists.
+//
+// The durable attempt row is committed under the user lock before the provider call. The
+// provider call itself runs while the same user lock is held, so a concurrent dispute or
+// needs_review change cannot slip in after the pre-check, and an in-flight/ambiguous call
+// blocks rejection/abandonment until a provider result (or a signed event) resolves it.
+// This is intentionally a bounded transaction (the CLI enforces the 30s command timeout):
+// the runbook requires Postgres statement_timeout and idle_in_transaction_session_timeout
+// to be disabled or above that timeout; the local store's in-process lock is bounded by
+// the same call. A retry of an uncertain attempt reuses its attempt and provider
+// idempotency key; only a terminal failed/canceled attempt permits a new attempt with a
+// new key, and each new attempt requires a new operator idempotency key.
+func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefundInput) (domain.WithdrawalRequest, error) {
+	if err := s.requireWithdrawalGate(); err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if in.UserID == "" || in.RequestID == "" {
+		return domain.WithdrawalRequest{}, ports.ErrInvalidInput
+	}
+	if err := withdrawalRequestAudit(in.Actor, in.Reason, in.IdempotencyKey); err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if !in.Confirm {
+		return domain.WithdrawalRequest{}, ports.ErrWithdrawalConfirm
+	}
+	if s.Refunder == nil {
+		return domain.WithdrawalRequest{}, ports.ErrPaymentsUnavailable
+	}
+	var (
+		attempt       domain.WithdrawalRefundAttempt
+		out           domain.WithdrawalRequest
+		replay        bool
+		reusedAttempt bool
+	)
+	// Phase 1: validate and durably reserve/reuse the attempt before any provider call.
+	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
+		current, err := tx.GetWithdrawalRequest(in.RequestID)
+		if err != nil {
+			return err
+		}
+		p, err := tx.GetPurchase(current.PurchaseID)
+		if err != nil {
+			return err
+		}
+		if !s.modeVisible(p) {
+			return ports.ErrNotFound
+		}
+		if foundReplay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, current, in.Actor, "refund_executed"); err != nil {
+			return err
+		} else if foundReplay {
+			out, replay = current, true
+			return nil
+		}
+		if current.Status != domain.WithdrawalApproved {
+			return ports.ErrWithdrawalState
+		}
+		if withdrawalPurchaseBlocksRefund(p) {
+			return ports.ErrWithdrawalBlocked
+		}
+		if strings.TrimSpace(p.StripePaymentIntentID) == "" {
+			return ports.ErrWithdrawalBlocked
+		}
+		if current.RefundAmountMinor <= 0 || strings.TrimSpace(current.Currency) == "" {
+			return ports.ErrWithdrawalState
+		}
+		records, err := tx.ListProviderRefundRecords(in.UserID)
+		if err != nil {
+			return err
+		}
+		attempts, err := tx.ListWithdrawalRefundAttempts(in.UserID)
+		if err != nil {
+			return err
+		}
+		latest, hasLatest := latestRefundAttempt(attempts, current.ID)
+		reuseAttempt := false
+		if keyed, foundKey := refundAttemptByOperatorKey(attempts, in.IdempotencyKey); foundKey {
+			if keyed.RequestID != current.ID || keyed.UserID != in.UserID || keyed.Actor != strings.TrimSpace(in.Actor) {
+				return ports.ErrConflict
+			}
+			if !hasLatest || latest.ID != keyed.ID {
+				// The key belongs to an earlier attempt that has since been superseded; it is
+				// not a valid retry key for the newer attempt.
+				return ports.ErrConflict
+			}
+			switch keyed.State {
+			case domain.RefundAttemptInProgress, domain.RefundAttemptSubmitted:
+				attempt, reuseAttempt, reusedAttempt = keyed, true, true
+			case domain.RefundAttemptFailed, domain.RefundAttemptCanceled:
+				// Repeating the same operator key replays the terminal attempt outcome; it
+				// never starts a second provider attempt. A new explicit attempt requires a
+				// new operator idempotency key.
+				out, replay = current, true
+				return nil
+			case domain.RefundAttemptSucceeded:
+				if current.Status != domain.WithdrawalRefunded {
+					return ports.ErrWithdrawalState
+				}
+				out, replay = current, true
+				return nil
+			}
+		}
+		if hasLatest {
+			switch latest.State {
+			case domain.RefundAttemptSucceeded:
+				return ports.ErrWithdrawalState
+			case domain.RefundAttemptInProgress, domain.RefundAttemptSubmitted:
+				if latest.OperatorIdempotencyKey != "" && latest.OperatorIdempotencyKey != strings.TrimSpace(in.IdempotencyKey) {
+					// Uncertain retries reuse the same attempt and provider key; a new
+					// operator key would otherwise be unrecorded if this retry later failed.
+					return ports.ErrConflict
+				}
+				attempt, reuseAttempt, reusedAttempt = latest, true, true
+			}
+		}
+		for _, record := range records {
+			if record.RequestID != current.ID {
+				continue
+			}
+			if record.Status == "succeeded" {
+				return ports.ErrWithdrawalState
+			}
+			if record.Status == "pending" && !reuseAttempt {
+				// A provider-pending refund without an active local attempt cannot be
+				// safely retried with a fresh key.
+				return ports.ErrWithdrawalState
+			}
+		}
+		if reuseAttempt {
+			return nil
+		}
+		attemptNumber := 1
+		if hasLatest {
+			attemptNumber = latest.AttemptNumber + 1
+		}
+		now := s.now()
+		attempt = domain.WithdrawalRefundAttempt{
+			ID: domain.NewWithdrawalRefundAttemptID(), RequestID: current.ID, PurchaseID: p.ID,
+			UserID: in.UserID, AttemptNumber: attemptNumber,
+			ProviderIdempotencyKey: providerRefundIdempotencyKey(current.ID, attemptNumber),
+			OperatorIdempotencyKey: strings.TrimSpace(in.IdempotencyKey),
+			State:                  domain.RefundAttemptInProgress,
+			Actor:                  strings.TrimSpace(in.Actor), Reason: strings.TrimSpace(in.Reason),
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := tx.InsertWithdrawalRefundAttempt(attempt); err != nil {
+			return err
+		}
+		if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+			ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+			Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_attempt_started",
+			Reason: fmt.Sprintf("provider refund attempt %d started", attemptNumber), CreatedAt: now,
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if replay {
+		return out, nil
+	}
+
+	// Phase 2: recheck under the same user lock, call the provider while holding it, and
+	// record the result in the same transaction. Provider/API errors are committed as an
+	// unresolved in-progress attempt so the hold cannot be released while money may move.
+	var postErr error
+	err = s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
+		current, err := tx.GetWithdrawalRequest(in.RequestID)
+		if err != nil {
+			return err
+		}
+		p, err := tx.GetPurchase(current.PurchaseID)
+		if err != nil {
+			return err
+		}
+		if !s.modeVisible(p) {
+			return ports.ErrNotFound
+		}
+		if foundReplay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, current, in.Actor, "refund_executed"); err != nil {
+			return err
+		} else if foundReplay {
+			out, replay = current, true
+			return nil
+		}
+		if current.Status != domain.WithdrawalApproved {
+			return ports.ErrWithdrawalState
+		}
+		attempts, err := tx.ListWithdrawalRefundAttempts(in.UserID)
+		if err != nil {
+			return err
+		}
+		attempt, found := findRefundAttempt(attempts, attempt.ID)
+		if !found {
+			return ports.ErrWithdrawalState
+		}
+		if attempt.State != domain.RefundAttemptInProgress && attempt.State != domain.RefundAttemptSubmitted {
+			return ports.ErrWithdrawalState
+		}
+		now := s.now()
+		failBeforeCall := func(reason string, cause error) error {
+			attempt.State = domain.RefundAttemptFailed
+			attempt.Reason = reason
+			attempt.UpdatedAt = now
+			if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+				return err
+			}
+			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+				ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+				Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_attempt_failed",
+				Reason: reason, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+			postErr = cause
+			return nil
+		}
+		if withdrawalPurchaseBlocksRefund(p) || strings.TrimSpace(p.StripePaymentIntentID) == "" {
+			if reusedAttempt {
+				// This attempt may already have had a provider call (in flight or an earlier
+				// ambiguous timeout). A pre-call block on a retry cannot prove no refund exists
+				// on that earlier call, so retain the in-progress/submitted attempt.
+				attempt.Reason = "purchase state blocked a retry of an unresolved provider attempt; attempt retained"
+				attempt.UpdatedAt = now
+				if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+					return err
+				}
+				if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+					ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+					Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_attempt_blocked",
+					Reason: attempt.Reason, CreatedAt: now,
+				}); err != nil {
+					return err
+				}
+				postErr = ports.ErrWithdrawalBlocked
+				return nil
+			}
+			return failBeforeCall("purchase state blocked the provider refund before the call", ports.ErrWithdrawalBlocked)
+		}
+		result, callErr := s.Refunder.CreatePackRefund(ctx, domain.PackRefundInput{
+			Purchase: p, WithdrawalRequestID: current.ID, AttemptID: attempt.ID,
+			ProviderIdempotencyKey: attempt.ProviderIdempotencyKey,
+			AmountMinor:            current.RefundAmountMinor, Currency: current.Currency,
+		})
+		if callErr != nil {
+			if errors.Is(callErr, ports.ErrRefundNotSubmitted) {
+				if reusedAttempt {
+					// This retry did not send a create call, but the reused attempt may have
+					// had an earlier timed-out/5xx call for the same provider key. A 4xx on a
+					// same-key retry can also mean the original is still processing. Keep the
+					// attempt unresolved; only a later provider result may settle or fail it.
+					attempt.Reason = "provider refund retry not submitted; prior provider attempt retained: " + callErr.Error()
+					attempt.UpdatedAt = now
+					if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+						return err
+					}
+					if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+						ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+						Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_execution_failed",
+						Reason: attempt.Reason, CreatedAt: now,
+					}); err != nil {
+						return err
+					}
+					postErr = callErr
+					return nil
+				}
+				// Definitive pre-create validation/permission failure on a fresh attempt: no
+				// provider refund create call was sent. Mark the attempt terminal failed so a
+				// corrected explicit attempt or rejection/abandonment is possible.
+				attempt.State = domain.RefundAttemptFailed
+				attempt.Reason = "provider refund not submitted: " + callErr.Error()
+				attempt.UpdatedAt = now
+				if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+					return err
+				}
+				if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+					ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+					Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_attempt_failed",
+					Reason: attempt.Reason, CreatedAt: now,
+				}); err != nil {
+					return err
+				}
+				postErr = callErr
+				return nil
+			}
+			// The provider call may have succeeded even though the response was lost.
+			// Keep the durable attempt in progress (or submitted) so RejectWithdrawal
+			// blocks and a later signed success can still settle the request.
+			attempt.Reason = "provider call uncertain (attempt retained): " + callErr.Error()
+			attempt.UpdatedAt = s.now()
+			if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+				return err
+			}
+			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+				ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+				Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_execution_failed",
+				Reason: "provider refund request failed: " + callErr.Error(), CreatedAt: s.now(),
+			}); err != nil {
+				return err
+			}
+			postErr = callErr
+			return nil
+		}
+		updated, err := s.recordProviderRefundTx(ctx, tx, ProviderRefundInput{
+			UserID: in.UserID, RequestID: current.ID, AttemptID: attempt.ID,
+			ProviderRefundID: result.RefundID, AmountMinor: result.AmountMinor, Currency: result.Currency,
+			Status: result.Status, ProviderCreatedAt: result.CreatedAt, Actor: strings.TrimSpace(in.Actor),
+			Reason:         "explicit operator refund execution: " + strings.TrimSpace(in.Reason),
+			IdempotencyKey: in.IdempotencyKey,
+		}, now)
+		if err != nil {
+			return err
+		}
+		if result.Status == "succeeded" {
+			// A success consumes the operator key durably. Pending/failed results keep the
+			// request approved; a failed/canceled attempt is terminal and an explicit retry
+			// starts a new attempt/provider key, while uncertain retries reuse this attempt.
+			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+				ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+				Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_executed",
+				Reason:         "provider refund succeeded: " + strings.TrimSpace(in.Reason),
+				IdempotencyKey: in.IdempotencyKey, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		out = updated
+		return nil
+	})
+	if err != nil {
+		return domain.WithdrawalRequest{}, err
+	}
+	if replay {
+		return out, nil
+	}
+	if postErr != nil {
+		return domain.WithdrawalRequest{}, fmt.Errorf("withdrawals: execute provider refund: %w", postErr)
+	}
+	return out, nil
+}
+
+// providerRefundRowTransitionAllowed encodes the provider refund row's terminal status
+// rules. pending may move to any provider result. succeeded is final. failed/canceled are
+// final against a late pending/canceled/failed event (Stripe webhooks are not ordered);
+// only a provider-confirmed success may prevail over a terminal failure.
+func providerRefundRowTransitionAllowed(existing, next string) bool {
+	if existing == next {
+		return false
+	}
+	switch existing {
+	case "succeeded":
+		return false
+	case "failed", "canceled":
+		return next == "succeeded"
+	default:
+		return true
+	}
+}
+
+// SelectProviderRefund chooses one deterministic provider refund row for a request. A
+// confirmed success always wins (a later/earlier row update cannot hide it); a pending
+// row wins over a terminal failure because an attempt is still in flight; otherwise the
+// most recently updated failed/canceled row wins, with provider refund id as tie-breaker.
+// The same rule drives the owner provider_refund_status and the operator CLI output.
+func SelectProviderRefund(refunds []domain.ProviderRefundRecord, requestID domain.WithdrawalRequestID) (domain.ProviderRefundRecord, bool) {
+	rank := func(status string) int {
+		switch status {
+		case "succeeded":
+			return 3
+		case "pending":
+			return 2
+		case "failed", "canceled":
+			return 1
+		}
+		return 0
+	}
+	var best domain.ProviderRefundRecord
+	found := false
+	for _, refund := range refunds {
+		if refund.RequestID != requestID {
+			continue
+		}
+		if !found || rank(refund.Status) > rank(best.Status) ||
+			(rank(refund.Status) == rank(best.Status) &&
+				(refund.UpdatedAt.After(best.UpdatedAt) ||
+					(refund.UpdatedAt.Equal(best.UpdatedAt) && refund.ProviderRefundID > best.ProviderRefundID))) {
+			best, found = refund, true
+		}
+	}
+	return best, found
+}
+
+// WithdrawalRefundStatus returns the deterministic owner-visible provider refund status
+// for a request, or "" when no provider refund row exists.
+func WithdrawalRefundStatus(refunds []domain.ProviderRefundRecord, requestID domain.WithdrawalRequestID) string {
+	if refund, ok := SelectProviderRefund(refunds, requestID); ok {
+		return refund.Status
+	}
+	return ""
 }
 
 func actorKindFor(actor string) string {

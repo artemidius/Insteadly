@@ -10,10 +10,12 @@ Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
 **Delivery status (2026-12-20):** PR1 merged (live pack core/mode isolation). PR2
 (withdrawal request/credit lifecycle) implemented behind the closed legal gate: migration
 `0015`, service/ports, account API/UI, operator CLI, tests and docs (PR
-[#53](https://github.com/artemidius/Insteadly/pull/53)); it calls no Stripe
-refund/refund execution and exposes no route/UI while approval is missing. PR3 (refund
-execution/reconciliation/live acceptance) is not started. All §1/§6 inputs remain **BLOCKED**
-and production/live checkout remains disabled. See
+[#53](https://github.com/artemidius/Insteadly/pull/53)). PR3 (refund execution/signed
+refund events/reconciliation/status UI) is implemented in
+[PR #54](https://github.com/artemidius/Insteadly/pull/54) against fake Stripe only, with
+no live refund; a least-privilege restricted live key (`rk_live_…`) is now accepted for
+the live app. All §1/§6 inputs remain **BLOCKED** and production/live checkout remains
+disabled; live acceptance is not performed. See
 [evidence](../evidence/phase7c/README.md).
 **Inputs:** [Phase 7 plan](mvp-phase7-production.md) §5.2 and the 7C exit gate;
 [refund and withdrawal policy](../legal/refund-and-withdrawal-policy.md);
@@ -49,10 +51,12 @@ condition and the exact owner/counsel actions.
   `payment_test`. The shipping seed carries **test** Price IDs and
   `tax_treatment=pending_review`; the test catalogue overlay enables a test market. There
   is no production-usable pack path.
-- `stripe.PackAdapter` rejects live and restricted-live keys, uses the separate pack
-  webhook secret, and creates one-time Checkout Sessions. It hard-disables Managed
-  Payments as a test-account workaround. It does not check Stripe object/event
-  `livemode`, and does not retrieve/validate a Price before charging.
+- `stripe.PackAdapter` is mode-aware: it rejects wrong-mode keys (and still rejects
+  restricted test keys), accepts a least-privilege restricted live key (`rk_live_…`) for
+  live, uses the separate pack webhook secret, and creates one-time Checkout Sessions. It
+  hard-disables Managed Payments as a test-account workaround. It checks Stripe
+  object/event `livemode` and retrieves/validates a live Price before charging. (This
+  bullet describes the pre-PR1 code; PR1+PR3 implement the corrected behavior.)
 - Webhooks normalize checkout, charge, refund and dispute events. The pack endpoint is
   mounted only for `call_packs.mode=test`; there is no live mode and no individual refund
   record.
@@ -175,10 +179,12 @@ Refactor `internal/adapters/payments/stripe/pack.go` (and its tests; the legacy
 `stripe.go` order adapter stays separate) to be mode-aware:
 
 - `PackConfig` carries the explicit mode and tax/invoice choices. A live adapter rejects
-  `sk_test_`/restricted keys; a test adapter rejects `sk_live_`. Every Checkout Session,
-  Charge, Refund, Dispute and Event object is checked for `livemode` matching the mode;
-  `event.Livemode` is mandatory for live webhooks. The webhook secret alone is not proof of
-  mode.
+  test-scoped keys and accepts `sk_live_` or a least-privilege restricted `rk_live_` key; a
+  test adapter still rejects live-scoped and restricted-test keys. Every Checkout Session,
+  Charge, Dispute, PaymentIntent and Event object is checked for `livemode` matching the
+  mode; `event.Livemode` is mandatory for live webhooks. Stripe's Refund object has no
+  `livemode` field, so its signed event livemode, parent PaymentIntent and mode-stamped
+  purchase are checked instead. The webhook secret alone is not proof of mode.
 - Before a live Checkout is created, retrieve the configured Price and verify its
   amount/currency/type/tax behaviour and approved tax code against the server catalogue
   snapshot. Fail the checkout on mismatch rather than charging a wrong amount. Keep test

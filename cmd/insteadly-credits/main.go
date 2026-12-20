@@ -37,7 +37,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report|live-check|withdrawal-inspect|withdrawal-intake|withdrawal-approve|withdrawal-reject> [flags]")
+		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report|live-check|withdrawal-inspect|withdrawal-intake|withdrawal-approve|withdrawal-reject|withdrawal-refund|withdrawal-execute> [flags]")
 	}
 	switch args[0] {
 	case "grant":
@@ -68,6 +68,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runWithdrawalApprove(args[1:], stdout, stderr)
 	case "withdrawal-reject":
 		return runWithdrawalReject(args[1:], stdout, stderr)
+	case "withdrawal-refund", "withdrawal-execute":
+		return runWithdrawalRefund(args[1:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -489,11 +491,51 @@ func runReconcileWithDependencies(args []string, stdout, stderr io.Writer, deps 
 	if err != nil {
 		return err
 	}
+	requestCount := 0
+	refundCount := 0
+	mismatchedRequests := 0
+	providerRefundByID := func(item credits.ReconcileItem, id string) domain.PackRefundInspection {
+		for _, refund := range item.Provider.Refunds {
+			if refund.RefundID == id {
+				return refund
+			}
+		}
+		return domain.PackRefundInspection{}
+	}
 	for _, item := range items {
 		fmt.Fprintf(stdout, "purchase %s status=%s provider_payment_status=%s mismatches=%s\n",
 			item.Purchase.ID, item.Purchase.Status, item.Provider.PaymentStatus, strings.Join(item.Mismatches, ","))
+		for _, request := range item.WithdrawalRequests {
+			requestCount++
+			unsettled := false
+			for _, mismatch := range item.Mismatches {
+				if strings.Contains(mismatch, ":"+string(request.ID)) {
+					unsettled = true
+					break
+				}
+			}
+			if unsettled {
+				mismatchedRequests++
+			}
+			fmt.Fprintf(stdout, "withdrawal request=%s purchase=%s status=%s amount=%d %s unused=%d provider_refunds=%d mismatched=%t\n",
+				request.ID, request.PurchaseID, request.Status, request.RefundAmountMinor, request.Currency,
+				request.UnusedCredits, len(item.LocalRefunds), unsettled)
+		}
+		for _, refund := range item.LocalRefunds {
+			refundCount++
+			provider := providerRefundByID(item, refund.ProviderRefundID)
+			fmt.Fprintf(stdout, "provider_refund id=%s request=%s purchase=%s status=%s provider_status=%s amount=%d %s provider_currency=%s provider_amount=%d\n",
+				refund.ProviderRefundID, refund.RequestID, refund.PurchaseID, refund.Status,
+				provider.Status, refund.AmountMinor, refund.Currency, provider.Currency, provider.AmountMinor)
+		}
+		for _, attempt := range item.RefundAttempts {
+			fmt.Fprintf(stdout, "refund_attempt id=%s request=%s purchase=%s number=%d state=%s provider_refund_id=%s\n",
+				attempt.ID, attempt.RequestID, attempt.PurchaseID, attempt.AttemptNumber, attempt.State, attempt.ProviderRefundID)
+		}
 	}
 	fmt.Fprintf(stdout, "reconciled %d purchases\n", len(items))
+	fmt.Fprintf(stdout, "withdrawal_requests=%d provider_refunds=%d mismatched_requests=%d\n",
+		requestCount, refundCount, mismatchedRequests)
 	return nil
 }
 
@@ -726,9 +768,10 @@ func sortedKeys(in map[string]int) []string {
 }
 
 type withdrawalInspectReport struct {
-	Requests []domain.WithdrawalRequest      `json:"requests"`
-	Events   []domain.WithdrawalRequestEvent `json:"events"`
-	Refunds  []domain.ProviderRefundRecord   `json:"provider_refunds"`
+	Requests []domain.WithdrawalRequest       `json:"requests"`
+	Events   []domain.WithdrawalRequestEvent  `json:"events"`
+	Refunds  []domain.ProviderRefundRecord    `json:"provider_refunds"`
+	Attempts []domain.WithdrawalRefundAttempt `json:"refund_attempts"`
 }
 
 func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
@@ -763,6 +806,10 @@ func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	attempts, err := svc.WithdrawalRefundAttempts(ctx, userID)
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(*requestID) != "" {
 		id := domain.WithdrawalRequestID(strings.TrimSpace(*requestID))
 		filtered := requests[:0]
@@ -786,8 +833,15 @@ func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 		refunds = filteredRefunds
+		filteredAttempts := attempts[:0]
+		for _, attempt := range attempts {
+			if attempt.RequestID == id {
+				filteredAttempts = append(filteredAttempts, attempt)
+			}
+		}
+		attempts = filteredAttempts
 	}
-	report := withdrawalInspectReport{Requests: requests, Events: events, Refunds: refunds}
+	report := withdrawalInspectReport{Requests: requests, Events: events, Refunds: refunds, Attempts: attempts}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
@@ -854,6 +908,95 @@ func runWithdrawalApprove(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	printWithdrawal(stdout, "approved", request, false)
+	return nil
+}
+
+// withdrawalRefundCommandTimeout bounds the explicit provider refund execution command.
+// It is a variable so tests can exercise the deadline without sleeping for the default.
+var withdrawalRefundCommandTimeout = 30 * time.Second
+
+type withdrawalRefundDependencies struct {
+	loadConfig   func() (config.Config, error)
+	openService  func(config.Config) (*credits.Service, error)
+	buildAdapter func(config.Config) (*paymentsstripe.PackAdapter, error)
+}
+
+func defaultWithdrawalRefundDependencies() withdrawalRefundDependencies {
+	return withdrawalRefundDependencies{loadConfig: loadConfig, openService: openService, buildAdapter: buildPackAdapter}
+}
+
+func runWithdrawalRefund(args []string, stdout, stderr io.Writer) error {
+	return runWithdrawalRefundWithDependencies(args, stdout, stderr, defaultWithdrawalRefundDependencies())
+}
+
+// runWithdrawalRefund is the explicit provider refund execution command. Approval
+// (withdrawal-approve) is a separate action and never calls the provider. This command
+// requires -confirm and a test/live pack mode; it prints the purchase, request, approved
+// amount/currency, original-method target (the stored PaymentIntent) and provider status.
+func runWithdrawalRefundWithDependencies(args []string, stdout, stderr io.Writer, deps withdrawalRefundDependencies) error {
+	fs := newFlagSet("withdrawal-refund", stderr)
+	user := fs.String("user", "", "owner user id (required)")
+	requestID := fs.String("request", "", "withdrawal request id (required)")
+	actor := fs.String("actor", "", "operator actor (required)")
+	reason := fs.String("reason", "", "audit reason (required)")
+	idem := fs.String("idempotency-key", "", "unique operator action key (required)")
+	confirm := fs.Bool("confirm", false, "explicitly confirm creating the provider refund (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !*confirm {
+		return errors.New("withdrawal-refund requires -confirm; no provider refund was executed")
+	}
+	cfg, err := deps.loadConfig()
+	if err != nil {
+		return err
+	}
+	if !packMode(cfg).CheckoutEnabled() {
+		return errors.New("withdrawal-refund requires test or live pack mode (INSTEADLY_CALL_PACKS_MODE=test|live)")
+	}
+	svc, err := deps.openService(cfg)
+	if err != nil {
+		return err
+	}
+	if svc.Mode == domain.PaymentModeLive {
+		if err := svc.ValidateLiveStore(context.Background()); err != nil {
+			return err
+		}
+	}
+	adapter, err := deps.buildAdapter(cfg)
+	if err != nil {
+		return err
+	}
+	svc.Refunder = adapter
+	ctx, cancel := context.WithTimeout(context.Background(), withdrawalRefundCommandTimeout)
+	defer cancel()
+	request, err := svc.ExecuteWithdrawalRefund(ctx, credits.WithdrawalRefundInput{
+		UserID: domain.UserID(strings.TrimSpace(*user)), RequestID: domain.WithdrawalRequestID(strings.TrimSpace(*requestID)),
+		Actor: *actor, Reason: *reason, IdempotencyKey: *idem, Confirm: true,
+	})
+	if err != nil {
+		return err
+	}
+	userID := request.UserID
+	purchase, err := svc.Purchase(ctx, userID, request.PurchaseID)
+	if err != nil {
+		return err
+	}
+	refunds, err := svc.WithdrawalRefunds(ctx, userID)
+	if err != nil {
+		return err
+	}
+	latest, found := credits.SelectProviderRefund(refunds, request.ID)
+	providerStatus := "unknown"
+	if found {
+		providerStatus = latest.Status
+	}
+	fmt.Fprintf(stdout, "withdrawal refund request=%s purchase=%s status=%s amount=%d %s target=original_payment_method payment_intent=%s provider_status=%s provider_refund_id=%s\n",
+		request.ID, purchase.ID, request.Status, request.RefundAmountMinor, request.Currency,
+		purchase.StripePaymentIntentID, providerStatus, latest.ProviderRefundID)
+	if found && (latest.Status == "failed" || latest.Status == "canceled") {
+		return fmt.Errorf("provider refund %s status is %s; the hold is retained for explicit retry or abandonment", latest.ProviderRefundID, latest.Status)
+	}
 	return nil
 }
 

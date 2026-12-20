@@ -57,4 +57,11 @@ var (
 	ErrWithdrawalBlocked   = errors.New("withdrawal blocked by an open reservation or purchase state")
 	ErrWithdrawalState     = errors.New("withdrawal state conflict")
 	ErrWithdrawalsClosed   = errors.New("withdrawals are not approved")
+	ErrWithdrawalConfirm   = errors.New("withdrawal refund requires explicit confirmation")
+	// ErrRefundNotSubmitted marks a definitive refund-create failure that happened before
+	// any provider refund-create request was sent (local validation, PaymentIntent read or a
+	// provider 4xx rejection). The durable attempt may be marked failed so the operator can
+	// retry or abandon. Network/timeout and post-create failures are ambiguous and keep the
+	// attempt in progress.
+	ErrRefundNotSubmitted = errors.New("refund request was not submitted to the provider")
 )

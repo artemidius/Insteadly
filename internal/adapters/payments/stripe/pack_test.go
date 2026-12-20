@@ -58,6 +58,8 @@ func newFakePackStripe(t *testing.T, sessionID string) (*httptest.Server, func()
 				"id": "ch_test_1", "object": "charge", "amount": 399,
 				"amount_refunded": 0, "receipt_url": "https://receipt.stripe.test/ch_test_1",
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/refunds":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "has_more": false, "data": []any{}})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
 		}
@@ -87,8 +89,8 @@ func TestPackAdapterRejectsLiveAndMissingConfig(t *testing.T) {
 	if _, err := NewPackAdapter(PackConfig{SecretKey: "sk_live_123", PublicURL: "https://example.test"}); err == nil {
 		t.Error("live key accepted")
 	}
-	if _, err := NewPackAdapter(PackConfig{SecretKey: "rk_live_123", PublicURL: "https://example.test"}); err == nil {
-		t.Error("restricted live key accepted")
+	if _, err := NewPackAdapter(PackConfig{Mode: domain.PaymentModeTest, SecretKey: "rk_test_123", WebhookSecret: "whsec", PublicURL: "https://example.test"}); err == nil {
+		t.Error("restricted test key accepted for test mode")
 	}
 	if _, err := NewPackAdapter(PackConfig{SecretKey: "sk_test_123"}); err == nil {
 		t.Error("missing public url accepted")
@@ -339,6 +341,8 @@ func TestInspectPackPaymentReconcilesNonExpandedRefundReceiptAndDispute(t *testi
 				"id": "in_test_reconcile", "object": "invoice", "livemode": false,
 				"hosted_invoice_url": "https://invoice.stripe.test/in_test_reconcile",
 			})
+		case "/v1/refunds":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "has_more": false, "data": []any{}})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
 		}
@@ -394,6 +398,8 @@ func TestInspectPackPaymentDetectsProviderDisputeWithoutLocalID(t *testing.T) {
 					"currency": "eur", "status": "needs_response", "created": 1700000000,
 				}},
 			})
+		case "/v1/refunds":
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "has_more": false, "data": []any{}})
 		default:
 			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
 		}

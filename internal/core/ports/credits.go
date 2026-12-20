@@ -23,6 +23,13 @@ type PackPaymentReconciler interface {
 	InspectPackPayment(ctx context.Context, purchase domain.Purchase) (domain.PackPaymentInspection, error)
 }
 
+// CallPackRefunds is the separate provider refund execution port. It is only called by the
+// explicit operator withdrawal-refund action for an approved request; approval alone never
+// calls it and no automatic refund path exists.
+type CallPackRefunds interface {
+	CreatePackRefund(ctx context.Context, in domain.PackRefundInput) (domain.PackRefundResult, error)
+}
+
 // CreditStore persists purchases, credit lots, the append-only ledger, reservations and
 // processed Stripe events. WithUserLock serializes all credit writes for one user and
 // hands the callback a transaction-scoped view so the core service can enforce the exact
@@ -47,6 +54,8 @@ type CreditStore interface {
 	ListWithdrawalEvents(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRequestEvent, error)
 	ListProviderRefundRecords(ctx context.Context, userID domain.UserID) ([]domain.ProviderRefundRecord, error)
 	ListAllProviderRefundRecords(ctx context.Context) ([]domain.ProviderRefundRecord, error)
+	ListWithdrawalRefundAttempts(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error)
+	ListAllWithdrawalRefundAttempts(ctx context.Context) ([]domain.WithdrawalRefundAttempt, error)
 
 	WithUserLock(ctx context.Context, userID domain.UserID, fn func(CreditTx) error) error
 }
@@ -93,4 +102,9 @@ type CreditTx interface {
 	FindProviderRefundByProviderID(providerRefundID string) (domain.ProviderRefundRecord, bool, error)
 	InsertProviderRefundRecord(r domain.ProviderRefundRecord) error
 	UpdateProviderRefundRecord(r domain.ProviderRefundRecord) error
+
+	ListWithdrawalRefundAttempts(userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error)
+	FindWithdrawalRefundAttemptByProviderKey(key string) (domain.WithdrawalRefundAttempt, bool, error)
+	InsertWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error
+	UpdateWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error
 }
