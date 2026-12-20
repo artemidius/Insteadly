@@ -960,7 +960,7 @@ func TestReconcileWithdrawalRefundMismatches(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var providerRequestID domain.WithdrawalRequestID = req.ID
+		providerRequestID := req.ID
 		f.svc.Reconciler = &fakeReconciler{inspection: domain.PackPaymentInspection{
 			PaymentStatus: "paid", Currency: "EUR", AmountTotalMinor: purchase.PriceMinor,
 			Refunds: []domain.PackRefundInspection{{
@@ -1009,7 +1009,7 @@ func TestReconcileWithdrawalRefundMismatches(t *testing.T) {
 		openWithdrawalGate(f)
 		purchase := f.paidPurchase(t, "reconcile-provider-success")
 		req := submitApprovedWithdrawal(t, f, purchase.ID, "reconcile-provider-success")
-		var providerRequestID domain.WithdrawalRequestID = req.ID
+		providerRequestID := req.ID
 		f.svc.Reconciler = &fakeReconciler{inspection: domain.PackPaymentInspection{
 			PaymentStatus: "paid", Currency: "EUR", AmountTotalMinor: purchase.PriceMinor,
 			Refunds: []domain.PackRefundInspection{{
@@ -1044,7 +1044,7 @@ func TestReconcileWithdrawalRefundMismatches(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		var providerRequestID domain.WithdrawalRequestID = req.ID
+		providerRequestID := req.ID
 		f.svc.Reconciler = &fakeReconciler{inspection: domain.PackPaymentInspection{
 			PaymentStatus: "paid", Currency: "EUR", AmountTotalMinor: purchase.PriceMinor,
 			Refunds: []domain.PackRefundInspection{{
