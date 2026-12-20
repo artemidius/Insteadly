@@ -44,7 +44,10 @@ emulator and an unreadable configured Admin credentials file. In the normal suit
 production legal gate is exercised directly because a production composition now also
 requires Postgres; the shipped provisional legal content still refuses production.
 
-Observed focused test output (synthetic values only):
+Observed focused test output (synthetic values only). The registration-field names in
+this captured output predate the owner decision of 2026-12-20, which removed those fields
+from the public site and production gate; the legal pages still refuse production. See
+[docs/evidence/phase7a/README.md](../phase7a/README.md).
 
 ```text
 === RUN   TestProductionAppFailsClosedOnProvisionalLegalContent

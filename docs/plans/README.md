@@ -104,9 +104,12 @@ delete branch after merge). Worktree/branch: `phase7/production`.
 
 Owner-confirmed inputs: operator **Insteadly S.r.l.**, Via Campania 38A,
 80017 Melito di Napoli (NA), Italy; Firebase for phone verification; Stripe must move to
-live production mode. The legal pack is final-form but still needs the company registration
-fields and Italian/EU counsel review. No registration data, legal approval, directory
-record or provider agreement may be invented.
+live production mode. The legal pack is final-form but still needs Italian/EU counsel
+review. **Owner decision (2026-12-20):** the public site must not display VAT, tax code, REA
+number/court, share capital, PEC, legal representative or DPO, and the production legal
+gate requires only the operator name, registered address and contact email. This is not
+counsel approval; counsel should confirm the legal effect. No registration data, legal
+approval, directory record or provider agreement may be invented.
 
 **Boundaries:** one-time call packs only (5/€3.99/1 month, 10/€6.99/3 months,
 20/€12.99/6 months) with expiring credits; no subscriptions, clinic B2B plans, coupons,
@@ -117,9 +120,9 @@ and legal gates are recorded.
 
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
-| 1 | 7A — final legal identity/pages, consent/version design, withdrawal review, DPIA/ROPA/DPA/TIA and owner decisions | `phase7/legal-decisions` | `docs/plans/7a-legal-decisions.md` | ✅ merged [PR #48](https://github.com/artemidius/Insteadly/pull/48) (`fdc4fc6`); **engineering complete, publication blocked** on registration fields + counsel/DPIA/DPA/TIA and withdrawal advice |
+| 1 | 7A — final legal identity/pages, consent/version design, withdrawal review, DPIA/ROPA/DPA/TIA and owner decisions | `phase7/legal-decisions` | `docs/plans/7a-legal-decisions.md` | ✅ merged [PR #48](https://github.com/artemidius/Insteadly/pull/48) (`fdc4fc6`); **engineering complete, publication blocked** on counsel/DPIA/DPA/TIA and withdrawal advice; owner decision 2026-12-20 removed registration/legal fields from the public site and production gate |
 | 2 | 7B — Firebase production auth, real phone/SMS, Apple, production Admin/OAuth, Postgres sessions, remove test phone and demo accounts | `phase7/firebase-auth` | `docs/plans/7b-firebase-auth.md` | ✅ PR1 merged [PR #49](https://github.com/artemidius/Insteadly/pull/49) (`d8b96a2`); PR2 merged [PR #50](https://github.com/artemidius/Insteadly/pull/50) (`2a6af35`); **engineering complete, production blocked** on Blaze/SMS, Apple, Postgres DSN/backup, authorized domains and demo/test-account cleanup |
-| 3 | 7C — Stripe live mode, live Prices/tax, Checkout/webhook/receipts, refunds/withdrawal, reconciliation | `phase7/stripe-live` | `docs/plans/7c-stripe-live.md` | 🔄 PR1 open [PR #51](https://github.com/artemidius/Insteadly/pull/51) (live pack core and mode isolation); **live mode disabled**, no live key/Price/tax/receipt/charge/refund; PR2 withdrawal and PR3 refund execution/reconciliation not started; all owner/counsel and 7D/7E/7F gates blocked |
+| 3 | 7C — Stripe live mode, live Prices/tax, Checkout/webhook/receipts, refunds/withdrawal, reconciliation | `phase7/stripe-live` | `docs/plans/7c-stripe-live.md` | ✅ PR1 merged [PR #51](https://github.com/artemidius/Insteadly/pull/51) (`b74ef36`) (live pack core and mode isolation); **live mode still disabled**, no live key/Price/tax/receipt/charge/refund; PR2 withdrawal and PR3 refund execution/reconciliation not started; all owner/counsel and 7D/7E/7F gates blocked |
 | 4 | 7D — real sourced directory, market gates, production telephony/calls, clinic consent/AI disclosure, live transcript/outcome/appointment | `phase7/directory-calls` | `docs/plans/7d-directory-calls.md` | ⏳ planned |
 | 5 | 7E — production notifications, support, retention/export/deletion, Postgres/secrets/backups/monitoring/rate limits | `phase7/account-ops` | `docs/plans/7e-account-ops.md` | ⏳ planned |
 | 6 | 7F — remove demo mode/labels/seeds/test data, production environment, SEO/analytics, launch locales, full journey and owner sign-off | `phase7/launch` | `docs/plans/7f-launch.md` | ⏳ planned |

@@ -112,7 +112,8 @@ func (s *Site) LegalReady() bool {
 }
 
 // ValidateProductionLegal is the strict, read-only production startup gate. It requires
-// the complete legal identity and every legal page in every reviewed locale to be final:
+// the complete legal identity (name, address and contact per the owner's 2026-12-20
+// decision) and every legal page in every reviewed locale to be final:
 // reviewed, versioned, effective-dated, not provisional and free of unresolved tokens.
 // The account-creation and call-consent required sets must contain only such pages.
 // Development and demo content may remain provisional; this method is not called there.

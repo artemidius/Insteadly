@@ -5,6 +5,8 @@ final/provisional status. Work in `/Users/q/Insteadly-phase7` only.
 **Inputs:** `docs/plans/mvp-phase7-production.md`, `docs/legal/README.md` and the pack.
 **Owner-confirmed operator:** Insteadly S.r.l., Via Campania 38A, 80017 Melito di Napoli
 (NA), Italy. Use `contact@insteadly.org`; do not publish the earlier job-adapter address.
+**Update 2026-12-20:** the owner decision in the final section supersedes the seven-field
+identity requirements in §1 and §4. The text below remains as the original plan history.
 
 ## 1. Operator identity and legal identity model
 
@@ -148,3 +150,29 @@ stay internal.
 - **7A engineering exit:** all content, identity, consent and gate changes are implemented
   and tested; every legal page stays provisional/noindex; production startup remains
   intentionally refused until inputs arrive. Do not disable the gate to demonstrate a launch.
+
+## Owner decision update (2026-12-20)
+
+The owner decided that the public site must not display VAT number, tax code, REA
+number/court, share capital, PEC, legal representative or DPO, and that the production
+legal gate must stop requiring those registration fields. This supersedes the seven-field
+requirements in §1 and §4. It is an owner publication instruction, not counsel approval;
+counsel should confirm the legal effect. The remaining plan text is kept as history.
+
+- `LegalIdentity`, `content/legal-identity.json` and the `{{legal.*}}` token table contain
+  only `entity_name`, `registered_address` and `contact_email`. `IdentityComplete` and
+  `ValidateProductionLegal` require those three fields and reject placeholder markers.
+- The imprint page no longer has the seven headings/blocks or "To be supplied by the
+  owner" placeholders for them. The About page no longer carries the pending-registration
+  notice. The shared provisional notice keeps the provisional/no-final-approval warning
+  and no longer says registration details are pending.
+- DPO was not in the identity model; the owner decision is recorded in
+  `docs/legal/README.md` and `docs/legal/compliance-checklist.md`. The public privacy
+  page's DPO-appointment sentence and redundant "Data protection contact" line were also
+  removed; the drafting-pack privacy policy retains that wording as history.
+- No legal page was made final or reviewed; the provisional banners, noindex status and
+  production startup refusal remain because the legal pages are still provisional and
+  counsel-unapproved. Production was not enabled or deployed, and 7B/7C were not touched.
+- Tests now prove that the three known identity fields render, that no removed
+  registration field/token/placeholder appears publicly, and that provisional/noindex
+  pages still fail the production legal gate.

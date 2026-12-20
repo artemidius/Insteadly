@@ -75,11 +75,6 @@
       "text": "Insteadly is operated by {{legal.entity_name}}. Registered address: {{legal.registered_address}}. Contact: {{legal.contact_email}}."
     },
     {
-      "type": "notice",
-      "variant": "info",
-      "text": "The operator identity above is owner-confirmed. Registration details and counsel review are still pending."
-    },
-    {
       "type": "cta",
       "title": "See how a call works",
       "text": "Follow the consent-first process from call card to confirmed outcome.",
