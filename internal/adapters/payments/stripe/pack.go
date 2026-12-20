@@ -335,6 +335,7 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 		amount := result.AmountMinor
 		ev.PurchaseID = purchaseIDFromMetadata(refund.Metadata)
 		ev.WithdrawalRequestID = result.WithdrawalRequestID
+		ev.WithdrawalRefundAttemptID = result.WithdrawalRefundAttemptID
 		ev.ProviderRefundID = result.RefundID
 		ev.ProviderRefundStatus = status
 		ev.ProviderRefundAmountMinor = &amount

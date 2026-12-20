@@ -18,14 +18,15 @@ import (
 // store is not a production system of record; it keeps the same uniqueness/idempotency
 // and owner rules for tests and single-process development.
 type creditState struct {
-	Purchases       map[domain.PurchaseID]domain.Purchase                             `json:"purchases"`
-	Lots            map[domain.CreditLotID]domain.CreditLot                           `json:"lots"`
-	Ledger          map[domain.CreditLedgerEntryID]domain.CreditLedgerEntry           `json:"ledger"`
-	Reservations    map[domain.CreditReservationID]domain.CreditReservation           `json:"reservations"`
-	Events          map[string]domain.ProcessedStripeEvent                            `json:"events"`
-	Withdrawals     map[domain.WithdrawalRequestID]domain.WithdrawalRequest           `json:"withdrawal_requests"`
-	WithdrawEvents  map[domain.WithdrawalRequestEventID]domain.WithdrawalRequestEvent `json:"withdrawal_events"`
-	ProviderRefunds map[domain.ProviderRefundRecordID]domain.ProviderRefundRecord     `json:"provider_refunds"`
+	Purchases       map[domain.PurchaseID]domain.Purchase                               `json:"purchases"`
+	Lots            map[domain.CreditLotID]domain.CreditLot                             `json:"lots"`
+	Ledger          map[domain.CreditLedgerEntryID]domain.CreditLedgerEntry             `json:"ledger"`
+	Reservations    map[domain.CreditReservationID]domain.CreditReservation             `json:"reservations"`
+	Events          map[string]domain.ProcessedStripeEvent                              `json:"events"`
+	Withdrawals     map[domain.WithdrawalRequestID]domain.WithdrawalRequest             `json:"withdrawal_requests"`
+	WithdrawEvents  map[domain.WithdrawalRequestEventID]domain.WithdrawalRequestEvent   `json:"withdrawal_events"`
+	ProviderRefunds map[domain.ProviderRefundRecordID]domain.ProviderRefundRecord       `json:"provider_refunds"`
+	RefundAttempts  map[domain.WithdrawalRefundAttemptID]domain.WithdrawalRefundAttempt `json:"withdrawal_refund_attempts"`
 }
 
 func emptyCreditState() *creditState {
@@ -38,6 +39,7 @@ func emptyCreditState() *creditState {
 		Withdrawals:     map[domain.WithdrawalRequestID]domain.WithdrawalRequest{},
 		WithdrawEvents:  map[domain.WithdrawalRequestEventID]domain.WithdrawalRequestEvent{},
 		ProviderRefunds: map[domain.ProviderRefundRecordID]domain.ProviderRefundRecord{},
+		RefundAttempts:  map[domain.WithdrawalRefundAttemptID]domain.WithdrawalRefundAttempt{},
 	}
 }
 
@@ -80,6 +82,9 @@ func (s *Store) loadCreditState() (*creditState, error) {
 	}
 	if state.ProviderRefunds == nil {
 		state.ProviderRefunds = map[domain.ProviderRefundRecordID]domain.ProviderRefundRecord{}
+	}
+	if state.RefundAttempts == nil {
+		state.RefundAttempts = map[domain.WithdrawalRefundAttemptID]domain.WithdrawalRefundAttempt{}
 	}
 	for id, purchase := range state.Purchases {
 		if purchase.Mode == "" {
@@ -490,6 +495,59 @@ func (s *Store) ListAllProviderRefundRecords(ctx context.Context) ([]domain.Prov
 	return out, nil
 }
 
+func sortRefundAttemptsOldest(attempts []domain.WithdrawalRefundAttempt) {
+	sort.SliceStable(attempts, func(i, j int) bool {
+		if !attempts[i].CreatedAt.Equal(attempts[j].CreatedAt) {
+			return attempts[i].CreatedAt.Before(attempts[j].CreatedAt)
+		}
+		if attempts[i].RequestID != attempts[j].RequestID {
+			return attempts[i].RequestID < attempts[j].RequestID
+		}
+		if attempts[i].AttemptNumber != attempts[j].AttemptNumber {
+			return attempts[i].AttemptNumber < attempts[j].AttemptNumber
+		}
+		return attempts[i].ID < attempts[j].ID
+	})
+}
+
+func (s *Store) ListWithdrawalRefundAttempts(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.creditsMu.Lock()
+	defer s.creditsMu.Unlock()
+	state, err := s.loadCreditState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.WithdrawalRefundAttempt, 0)
+	for _, attempt := range state.RefundAttempts {
+		if attempt.UserID == userID {
+			out = append(out, attempt)
+		}
+	}
+	sortRefundAttemptsOldest(out)
+	return out, nil
+}
+
+func (s *Store) ListAllWithdrawalRefundAttempts(ctx context.Context) ([]domain.WithdrawalRefundAttempt, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.creditsMu.Lock()
+	defer s.creditsMu.Unlock()
+	state, err := s.loadCreditState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.WithdrawalRefundAttempt, 0, len(state.RefundAttempts))
+	for _, attempt := range state.RefundAttempts {
+		out = append(out, attempt)
+	}
+	sortRefundAttemptsOldest(out)
+	return out, nil
+}
+
 type localCreditTx struct {
 	state  *creditState
 	userID domain.UserID
@@ -858,6 +916,54 @@ func (t *localCreditTx) UpdateProviderRefundRecord(r domain.ProviderRefundRecord
 		return fmt.Errorf("local credits: provider refund %s: %w", r.ID, ports.ErrNotFound)
 	}
 	t.state.ProviderRefunds[r.ID] = r
+	return nil
+}
+
+func (t *localCreditTx) ListWithdrawalRefundAttempts(userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error) {
+	out := make([]domain.WithdrawalRefundAttempt, 0)
+	for _, attempt := range t.state.RefundAttempts {
+		if attempt.UserID == userID {
+			out = append(out, attempt)
+		}
+	}
+	sortRefundAttemptsOldest(out)
+	return out, nil
+}
+
+func (t *localCreditTx) FindWithdrawalRefundAttemptByProviderKey(key string) (domain.WithdrawalRefundAttempt, bool, error) {
+	for _, attempt := range t.state.RefundAttempts {
+		if attempt.ProviderIdempotencyKey == key {
+			return attempt, true, nil
+		}
+	}
+	return domain.WithdrawalRefundAttempt{}, false, nil
+}
+
+func (t *localCreditTx) InsertWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error {
+	if a.UserID != t.userID {
+		return fmt.Errorf("local credits: refund attempt: %w", ports.ErrInvalidInput)
+	}
+	if _, ok := t.state.RefundAttempts[a.ID]; ok {
+		return fmt.Errorf("local credits: refund attempt %s: %w", a.ID, ports.ErrConflict)
+	}
+	for _, existing := range t.state.RefundAttempts {
+		if existing.ProviderIdempotencyKey == a.ProviderIdempotencyKey {
+			return fmt.Errorf("local credits: refund attempt provider key: %w", ports.ErrConflict)
+		}
+		if existing.RequestID == a.RequestID && existing.AttemptNumber == a.AttemptNumber {
+			return fmt.Errorf("local credits: refund attempt number: %w", ports.ErrConflict)
+		}
+	}
+	t.state.RefundAttempts[a.ID] = a
+	return nil
+}
+
+func (t *localCreditTx) UpdateWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error {
+	existing, ok := t.state.RefundAttempts[a.ID]
+	if !ok || existing.UserID != t.userID {
+		return fmt.Errorf("local credits: refund attempt %s: %w", a.ID, ports.ErrNotFound)
+	}
+	t.state.RefundAttempts[a.ID] = a
 	return nil
 }
 

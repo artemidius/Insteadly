@@ -140,12 +140,16 @@ audited support access design, approval workflow and admin console remain Phase 
 Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
 and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A added
 `0007_call_requests_scheduling.sql`; Stage 4B adds `0008_transcript_segments.sql` for the
-set at that point `{1,2,4,5,6,7,8}`; version 3 stays absent. Later stages add `0009`–`0015`
+set at that point `{1,2,4,5,6,7,8}`; version 3 stays absent. Later stages add `0009`–`0016`
 (see [architecture.md](architecture.md)). Stage 7C PR1's
 `0014_purchase_mode.sql` stamps every existing purchase as `test`, requires an explicit
 `test`/`live` mode on new inserts and adds the provider-hosted invoice URL column. PR2's
 `0015_withdrawals.sql` adds the withdrawal requests, append-only request events and
-individual provider refund records without changing existing tables. Rolling back code
+individual provider refund records without changing existing tables. PR3's
+`0016_withdrawal_refund_attempts.sql` adds durable per-attempt provider refund execution
+rows (attempt number, stable provider idempotency key, state, provider refund id) so an
+in-flight or ambiguous provider call can be tracked across retries and cannot be abandoned
+while money may still move. Rolling back code
 disables pack mode/withdrawals and keeps purchased/lot/ledger/withdrawal rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
 
@@ -321,12 +325,17 @@ customer route can execute a refund, and live mode never auto-refunds.
 
 - **Stripe Refunds adapter.** `PackAdapter.CreatePackRefund` refunds only the purchase's
   stored PaymentIntent (original method; no alternative destination, transfer or card
-  data), with the request-derived provider idempotency key `pack-refund:<request-id>` and
-  `purchase_id`/`withdrawal_request_id` metadata. It verifies the purchase/adapter mode,
-  PaymentIntent `livemode`, currency, refundable state, amount cap, and the returned
-  refund id/amount/currency/status/PaymentIntent. Retries use the same key. Stripe's Refund
-  object has no `livemode` field; the signed event `livemode`, the parent PaymentIntent and
-  the purchase mode are checked instead.
+  data). It verifies the purchase/adapter mode, PaymentIntent `livemode`, currency,
+  refundable state, a positive captured `amount_received`, the amount cap against captured
+  funds, and requires the returned refund id/amount/currency/status and matching parent
+  PaymentIntent (a response without one is rejected). Stripe's Refund object has no
+  `livemode` field; the signed event `livemode`, the parent PaymentIntent and the purchase
+  mode are checked instead. Metadata carries `purchase_id`, `withdrawal_request_id` and
+  `withdrawal_refund_attempt_id`. The provider idempotency key comes from the durable
+  attempt: attempt 1 uses `pack-refund:<request-id>`, a new attempt after a terminal
+  failed/canceled result uses `pack-refund:<request-id>:<attempt-number>`, and a retry of
+  an uncertain (API timeout) attempt reuses that same attempt/key. A reused Stripe key
+  returns the stored result, so a failed refund is never retried with the old key.
 - **Signed refund events.** The pack webhook normalizes `refund.created`, `refund.updated`
   and `refund.failed` (provider refund id, amount, currency, status, PaymentIntent and
   purchase/request metadata). Live mode requires the live secret and a live event; a
@@ -336,34 +345,50 @@ customer route can execute a refund, and live mode never auto-refunds.
   an unknown/mismatched request, wrong amount/currency or non-approved state do not cancel
   credits. Duplicate event ids are fenced by `processed_stripe_events`; duplicate refund
   ids/status updates are idempotent.
+- **Durable attempt, release safety and retries.** Each explicit execution commits a
+  durable `withdrawal_refund_attempts` row under the user lock before the provider call.
+  `withdrawal-approve` and `withdrawal-refund` remain separate, but the provider call now
+  runs while that user lock is held: a concurrent dispute/`needs_review` change cannot race
+  past the pre-check to reach the provider. The attempt is `in_progress` during the call
+  and after an ambiguous provider API error/timeout; `withdrawal-reject` and every other
+  release path refuse while an attempt is `in_progress`, `submitted` (provider pending) or
+  `succeeded`, or while a provider refund row is pending/succeeded. A later signed provider
+  success still settles the request and cancels unused credits; an uncertain retry reuses
+  the same attempt and provider idempotency key. Only a provider-confirmed
+  `failed`/`canceled` result is terminal and permits an explicit new attempt (new provider
+  key) or abandonment. The CLI bounds the execution call with a timeout; a timeout is an
+  ambiguous result, not a failure that releases the hold. An open dispute,
+  `needs_review`/chargeback-lost/refunded purchase or missing stored PaymentIntent blocks
+  execution before any provider call.
 - **Provider result and credits.** A provider-confirmed `succeeded` refund closes the
   request as `refunded` and appends one idempotent `refund` ledger entry keyed by the
   request for the unused credits (capped by still-available credits). Pending/failed/
   canceled results keep the `approved` hold and append no credit cancellation. A failed
   provider call returns an error and is audited without consuming the operator key; a
   provider-returned failed/canceled result consumes no successful-execution key and can be
-  retried with a new explicit action (the provider key remains request-derived) or
-  abandoned with `withdrawal-reject`, which releases the hold. An open dispute,
-  `needs_review`/chargeback-lost/refunded purchase or missing stored PaymentIntent blocks
-  execution before any provider call. A provider API error or pending/failed result is
-  never treated as a successful refund, and no credit is restored because none was
-  cancelled before provider success.
+  retried with a new explicit action/new provider attempt key or abandoned with
+  `withdrawal-reject`, which releases the hold. A provider API error or pending/failed
+  result is never treated as a successful refund, and no credit is restored because none
+  was cancelled before provider success.
 - **Financial rows.** `provider_refund_records` stores the provider refund id, amount,
   currency, status, timestamps and request/purchase/user links; `Purchase.RefundedAmountMinor`
   remains the cumulative charge-level amount. The operator `withdrawal-inspect` output and
   owner withdrawal receipt remain read-only.
 - **Reconciliation.** `reconcile` (mode-scoped, read-only) lists refunds by the stored
-  PaymentIntent through the adapter and now reports each withdrawal request, local provider
-  refund row and provider refund match/mismatch, including local-refund/provider-missing,
-  provider-success/local-settlement gaps, missing credit cancellation and
-  amount/currency/status/refund-id differences. It never auto-refunds or mutates credits.
+  PaymentIntent through the adapter and now reports each withdrawal request, durable refund
+  attempt, local provider refund row and provider refund match/mismatch, including
+  local-refund/provider-missing, provider-success/local-settlement gaps, missing credit
+  cancellation and amount/currency/status/refund-id differences. It never auto-refunds or
+  mutates credits.
   The existing session/charge/dispute/receipt checks remain. `live-check` also requires
   the `refund.created`, `refund.updated` and `refund.failed` webhook subscriptions.
 - **UI/API.** The owner withdrawal list adds `provider_refund_status`
-  (`pending`/`succeeded`/`failed`/`canceled`) from the server rows and the account page
-  shows a "Refund status" column; provider refund ids and amounts stay internal. The
-  customer still sees the request status (received/under review/approved/refunded/etc.).
-  Email confirmation remains blocked on 7E and the legal gate.
+  (`pending`/`succeeded`/`failed`/`canceled`) derived deterministically from all server
+  rows: a confirmed success always wins, a pending row wins over a terminal failure, then
+  the most recently updated failed/canceled row with provider refund id as tie-breaker.
+  The account page shows a "Refund status" column; provider refund ids and amounts stay
+  internal. The customer still sees the request status (received/under review/approved/
+  refunded/etc.). Email confirmation remains blocked on 7E and the legal gate.
 
 Tests use only the in-repo fake Stripe server and signed synthetic events: execution
 idempotency, confirmation, failure/retry/abandonment, event ordering and duplicates,

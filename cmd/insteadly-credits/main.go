@@ -528,6 +528,10 @@ func runReconcileWithDependencies(args []string, stdout, stderr io.Writer, deps 
 				refund.ProviderRefundID, refund.RequestID, refund.PurchaseID, refund.Status,
 				provider.Status, refund.AmountMinor, refund.Currency, provider.Currency, provider.AmountMinor)
 		}
+		for _, attempt := range item.RefundAttempts {
+			fmt.Fprintf(stdout, "refund_attempt id=%s request=%s purchase=%s number=%d state=%s provider_refund_id=%s\n",
+				attempt.ID, attempt.RequestID, attempt.PurchaseID, attempt.AttemptNumber, attempt.State, attempt.ProviderRefundID)
+		}
 	}
 	fmt.Fprintf(stdout, "reconciled %d purchases\n", len(items))
 	fmt.Fprintf(stdout, "withdrawal_requests=%d provider_refunds=%d mismatched_requests=%d\n",
@@ -764,9 +768,10 @@ func sortedKeys(in map[string]int) []string {
 }
 
 type withdrawalInspectReport struct {
-	Requests []domain.WithdrawalRequest      `json:"requests"`
-	Events   []domain.WithdrawalRequestEvent `json:"events"`
-	Refunds  []domain.ProviderRefundRecord   `json:"provider_refunds"`
+	Requests []domain.WithdrawalRequest       `json:"requests"`
+	Events   []domain.WithdrawalRequestEvent  `json:"events"`
+	Refunds  []domain.ProviderRefundRecord    `json:"provider_refunds"`
+	Attempts []domain.WithdrawalRefundAttempt `json:"refund_attempts"`
 }
 
 func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
@@ -801,6 +806,10 @@ func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	attempts, err := svc.WithdrawalRefundAttempts(ctx, userID)
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(*requestID) != "" {
 		id := domain.WithdrawalRequestID(strings.TrimSpace(*requestID))
 		filtered := requests[:0]
@@ -824,8 +833,15 @@ func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 		refunds = filteredRefunds
+		filteredAttempts := attempts[:0]
+		for _, attempt := range attempts {
+			if attempt.RequestID == id {
+				filteredAttempts = append(filteredAttempts, attempt)
+			}
+		}
+		attempts = filteredAttempts
 	}
-	report := withdrawalInspectReport{Requests: requests, Events: events, Refunds: refunds}
+	report := withdrawalInspectReport{Requests: requests, Events: events, Refunds: refunds, Attempts: attempts}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
@@ -895,6 +911,10 @@ func runWithdrawalApprove(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// withdrawalRefundCommandTimeout bounds the explicit provider refund execution command.
+// It is a variable so tests can exercise the deadline without sleeping for the default.
+var withdrawalRefundCommandTimeout = 30 * time.Second
+
 type withdrawalRefundDependencies struct {
 	loadConfig   func() (config.Config, error)
 	openService  func(config.Config) (*credits.Service, error)
@@ -938,9 +958,8 @@ func runWithdrawalRefundWithDependencies(args []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
 	if svc.Mode == domain.PaymentModeLive {
-		if err := svc.ValidateLiveStore(ctx); err != nil {
+		if err := svc.ValidateLiveStore(context.Background()); err != nil {
 			return err
 		}
 	}
@@ -949,6 +968,8 @@ func runWithdrawalRefundWithDependencies(args []string, stdout, stderr io.Writer
 		return err
 	}
 	svc.Refunder = adapter
+	ctx, cancel := context.WithTimeout(context.Background(), withdrawalRefundCommandTimeout)
+	defer cancel()
 	request, err := svc.ExecuteWithdrawalRefund(ctx, credits.WithdrawalRefundInput{
 		UserID: domain.UserID(strings.TrimSpace(*user)), RequestID: domain.WithdrawalRequestID(strings.TrimSpace(*requestID)),
 		Actor: *actor, Reason: *reason, IdempotencyKey: *idem, Confirm: true,
@@ -965,16 +986,7 @@ func runWithdrawalRefundWithDependencies(args []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	var latest domain.ProviderRefundRecord
-	found := false
-	for _, refund := range refunds {
-		if refund.RequestID != request.ID {
-			continue
-		}
-		if !found || refund.UpdatedAt.After(latest.UpdatedAt) {
-			latest, found = refund, true
-		}
-	}
+	latest, found := credits.SelectProviderRefund(refunds, request.ID)
 	providerStatus := "unknown"
 	if found {
 		providerStatus = latest.Status

@@ -115,12 +115,14 @@ With the gate open and the owner-approved inputs above:
 
    (`withdrawal-execute` is an alias.) The command prints the purchase, request, approved
    amount/currency, stored PaymentIntent target and provider status. It refunds only the
-   original PaymentIntent with the request-derived provider idempotency key and metadata;
-   it never accepts an amount/currency/PaymentIntent from the operator. A failed or
-   canceled provider result keeps the hold for an explicit retry (new operator key, same
-   request-derived provider key) or `withdrawal-reject` abandonment; a pending result keeps
-   the hold until a signed refund event settles it. `-confirm` is required and the command
-   refuses a test/live mode mismatch.
+   original PaymentIntent with purchase/request/attempt metadata; it never accepts an
+   amount/currency/PaymentIntent from the operator. A durable attempt is committed before
+   the provider call (and the call is bounded by a timeout). A failed/canceled provider
+   result keeps the hold for an explicit new attempt with a new provider idempotency key
+   or `withdrawal-reject` abandonment; pending keeps the hold until a signed refund event
+   settles it. An ambiguous API error/timeout keeps the attempt in progress and blocks
+   abandonment; retry the same attempt/key or let a signed success settle it. `-confirm` is
+   required and the command refuses a test/live mode mismatch.
 4. **Confirm** from signed refund events and `insteadly-credits withdrawal-inspect`; the
    account page shows request status and `provider_refund_status`. A provider-confirmed
    success cancels only the unused credits through one idempotent ledger entry. Email
@@ -129,7 +131,8 @@ With the gate open and the owner-approved inputs above:
    lists provider refunds by PaymentIntent and reports local-refund/provider-missing,
    provider-success/local-settlement and credit-cancellation gaps (plus the existing
    session/charge/dispute/receipt checks). It never auto-refunds. `withdrawal-inspect`
-   shows the request events and provider refund rows without mutating them.
+   shows the request events, durable refund attempts and provider refund rows without
+   mutating them.
 
 The account route/UI, operator approval/execution and provider events all require the
 same mode-stamped purchase. A live event never mutates a test purchase and vice versa.

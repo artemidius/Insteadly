@@ -38,6 +38,14 @@ func withdrawalRequestIDFromMetadata(metadata map[string]string) *domain.Withdra
 	return nil
 }
 
+func withdrawalRefundAttemptIDFromMetadata(metadata map[string]string) *domain.WithdrawalRefundAttemptID {
+	if id := strings.TrimSpace(metadata["withdrawal_refund_attempt_id"]); id != "" {
+		v := domain.WithdrawalRefundAttemptID(id)
+		return &v
+	}
+	return nil
+}
+
 // CreatePackRefund creates the explicit operator refund for an approved withdrawal. It
 // targets only the purchase's stored PaymentIntent (refunds return to the original payment
 // method; no alternative transfer or raw card data exists here). The provider idempotency
@@ -78,19 +86,31 @@ func (a *PackAdapter) CreatePackRefund(ctx context.Context, in domain.PackRefund
 	if paymentIntent.Status != "" && paymentIntent.Status != stripe.PaymentIntentStatusSucceeded {
 		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: payment intent is not in a refundable state")
 	}
-	if paymentIntent.Amount > 0 && in.AmountMinor > paymentIntent.Amount {
+	if paymentIntent.AmountReceived <= 0 {
+		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: payment intent has no captured amount")
+	}
+	if in.AmountMinor > paymentIntent.AmountReceived {
 		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund amount exceeds the captured payment intent amount")
 	}
 	metadata := map[string]string{
 		"purchase_id":           string(in.Purchase.ID),
 		"withdrawal_request_id": string(in.WithdrawalRequestID),
 	}
+	if attemptID := strings.TrimSpace(string(in.AttemptID)); attemptID != "" {
+		metadata["withdrawal_refund_attempt_id"] = attemptID
+	}
 	params := &stripe.RefundCreateParams{
 		PaymentIntent: stripe.String(paymentIntentID),
 		Amount:        stripe.Int64(in.AmountMinor),
 		Metadata:      metadata,
 	}
-	params.SetIdempotencyKey("pack-refund:" + string(in.WithdrawalRequestID))
+	idempotencyKey := strings.TrimSpace(in.ProviderIdempotencyKey)
+	if idempotencyKey == "" {
+		// Compatibility fallback for a direct adapter call that does not carry an explicit
+		// attempt: attempt 1 keeps the original request-derived key.
+		idempotencyKey = "pack-refund:" + string(in.WithdrawalRequestID)
+	}
+	params.SetIdempotencyKey(idempotencyKey)
 	refund, err := a.client.V1Refunds.Create(ctx, params)
 	if err != nil {
 		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: create refund: %w", err)
@@ -106,8 +126,10 @@ func (a *PackAdapter) CreatePackRefund(ctx context.Context, in domain.PackRefund
 	if !strings.EqualFold(string(refund.Currency), currency) {
 		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund currency does not match the approved currency")
 	}
-	if refund.PaymentIntent != nil && strings.TrimSpace(refund.PaymentIntent.ID) != "" &&
-		refund.PaymentIntent.ID != paymentIntentID {
+	if refund.PaymentIntent == nil || strings.TrimSpace(refund.PaymentIntent.ID) == "" {
+		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund response has no payment intent")
+	}
+	if refund.PaymentIntent.ID != paymentIntentID {
 		return domain.PackRefundResult{}, fmt.Errorf("stripe pack: refund payment intent does not match the purchase")
 	}
 	status, ok := normalizeRefundStatus(refund.Status)
@@ -131,12 +153,13 @@ func refundInspectionFromStripe(refund *stripe.Refund) domain.PackRefundInspecti
 		status = string(refund.Status)
 	}
 	return domain.PackRefundInspection{
-		RefundID:            refund.ID,
-		WithdrawalRequestID: withdrawalRequestIDFromMetadata(refund.Metadata),
-		AmountMinor:         refund.Amount,
-		Currency:            strings.ToUpper(string(refund.Currency)),
-		Status:              status,
-		CreatedAt:           refundCreatedAt(refund.Created),
+		RefundID:                  refund.ID,
+		WithdrawalRequestID:       withdrawalRequestIDFromMetadata(refund.Metadata),
+		WithdrawalRefundAttemptID: withdrawalRefundAttemptIDFromMetadata(refund.Metadata),
+		AmountMinor:               refund.Amount,
+		Currency:                  strings.ToUpper(string(refund.Currency)),
+		Status:                    status,
+		CreatedAt:                 refundCreatedAt(refund.Created),
 	}
 }
 

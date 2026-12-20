@@ -286,8 +286,8 @@ func withdrawalView(req domain.WithdrawalRequest, providerRefundStatus string) c
 	}
 }
 
-// withdrawalRefundStatuses returns the latest provider refund status per request. It is
-// owner-scoped and read-only; provider refund ids and amounts stay internal.
+// withdrawalRefundStatuses returns the deterministic provider refund status per request.
+// It is owner-scoped and read-only; provider refund ids and amounts stay internal.
 func (a *API) withdrawalRefundStatuses(r *http.Request, userID domain.UserID) (map[domain.WithdrawalRequestID]string, error) {
 	refunds, err := a.app.Credits.WithdrawalRefunds(r.Context(), userID)
 	if err != nil {
@@ -295,7 +295,10 @@ func (a *API) withdrawalRefundStatuses(r *http.Request, userID domain.UserID) (m
 	}
 	statuses := make(map[domain.WithdrawalRequestID]string, len(refunds))
 	for _, refund := range refunds {
-		statuses[refund.RequestID] = refund.Status
+		if _, ok := statuses[refund.RequestID]; ok {
+			continue
+		}
+		statuses[refund.RequestID] = corecredits.WithdrawalRefundStatus(refunds, refund.RequestID)
 	}
 	return statuses, nil
 }

@@ -120,6 +120,7 @@ type ReconcileItem struct {
 	Purchase           domain.Purchase
 	Provider           domain.PackPaymentInspection
 	WithdrawalRequests []domain.WithdrawalRequest
+	RefundAttempts     []domain.WithdrawalRefundAttempt
 	LocalRefunds       []domain.ProviderRefundRecord
 	RefundLedger       []domain.CreditLedgerEntry
 	Mismatches         []string

@@ -30,8 +30,8 @@ No full-access key is required or recommended. All §1/§6 gates remain blocked.
 | Command | Result |
 |---|---|
 | `go test -race -count=1 ./...` | Passed (all Go packages; includes new fake-Stripe refund execution/events/reconciliation, core execution/retry/abandonment/ordering/mismatch/cross-mode, CLI and HTTP tests) |
-| `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed (ephemeral Postgres testcontainer; existing migration/withdrawal/provider-refund parity remains green; no new migration) |
-| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with the unchanged expected migration set |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed (ephemeral Postgres testcontainer; migration `0016_withdrawal_refund_attempts.sql` expected-set and durable attempt lifecycle coverage; existing withdrawal/provider-refund parity remains green) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with the expected migration set including `0016` |
 | `go test ./internal/adapters/payments/stripe ./internal/core/credits ./cmd/insteadly-credits ./internal/httpapi ./internal/core/config -count=1` | Passed (focused PR3 suites) |
 | `cd web && npm run typecheck` | Passed |
 | `cd web && npm test -- --reporter=dot` | Passed: 26 files, 156 tests (adds provider refund status UI test) |
@@ -48,16 +48,21 @@ charge, live refund or production host change was made. No live browser journey 
 
 ### PR3 test coverage map
 
-- **Adapter/execution:** stored-PaymentIntent target, request-derived idempotency key reused
-  on retry, `purchase_id`/`withdrawal_request_id` metadata, amount/currency/mode/livemode/
-  PI-state/response validation, no alternative destination, no card fields, signed refund
-  event normalization and wrong-livemode rejection, refund listing for reconciliation.
+- **Adapter/execution:** stored-PaymentIntent target, per-attempt idempotency key (attempt
+  1 stable; new key only after a terminal failed/canceled result), `purchase_id`/
+  `withdrawal_request_id`/`withdrawal_refund_attempt_id` metadata, required matching parent
+  PaymentIntent in the response, captured `amount_received` cap, amount/currency/mode/
+  livemode/PI-state/response validation, no alternative destination, no card fields, signed
+  refund event normalization and wrong-livemode rejection, refund listing for reconciliation.
 - **Service/operator:** approval never calls the provider; execution requires `-confirm`;
-  exact provider input; success closes the request and appends one refund ledger entry;
-  failed/pending keeps the hold; provider API error is audited and retryable with the same
-  operator key; failed result retry with a new operator key or explicit reject/abandonment;
-  open dispute/needs_review-style block; cross-mode purchase/event refusal; missing stored
-  PI block.
+  exact provider input; durable attempt committed before the provider call and provider
+  call made while the user lock is held (concurrent reject waits; purchase-state change
+  cannot race past the pre-check); ambiguous API error/timeout keeps an `in_progress`
+  attempt and blocks reject; later signed success settles and cancels unused credits;
+  uncertain retry reuses the same attempt/key; provider-confirmed failed/canceled creates a
+  new attempt/key on explicit retry or permits reject/abandonment; success closes the
+  request and appends one refund ledger entry; open dispute/needs_review-style block;
+  cross-mode purchase/event refusal; missing stored PI block.
 - **Webhooks/order:** pending→succeeded, duplicate event id, different event id for the
   same provider refund, late `charge.refunded` after provider success, wrong amount/
   currency/no-request events and no credit mutation; `processed_stripe_events` fence.
@@ -65,12 +70,55 @@ charge, live refund or production host change was made. No live browser journey 
   at provider, provider success without local settlement, status/amount/currency/refund-id
   differences and missing credit cancellation are reported; read-only.
 - **CLI:** `withdrawal-refund` requires `-confirm`, prints purchase/request/amount/currency/
-  original-method target/provider status, sends the stable provider key, replays without a
-  second provider call, failed result exits with hold retained; `reconcile` prints
-  withdrawal/provider-refund detail and counts.
+  original-method target/provider status, uses the durable attempt key, replays without a
+  second provider call, failed result exits with hold retained, bounded provider timeout
+  leaves the attempt in progress and blocks reject; realistic fake-Stripe cache test proves
+  a reused failed key returns the cached failed refund while a new attempt key creates a
+  new refund; `reconcile` prints withdrawal/provider-refund/attempt detail and counts.
 - **HTTP/UI:** `provider_refund_status` in the owner withdrawal list changes pending→
-  succeeded, no provider refund id leak, account table "Refund status" renders
-  pending/confirmed/failed labels, gate-closed route/UI behavior remains.
+  succeeded, no provider refund id leak, deterministic multi-row selection (success beats
+  pending/failed; pending beats failed; latest terminal row as tie-break), account table
+  "Refund status" renders pending/confirmed/failed labels, gate-closed route/UI behavior
+  remains.
+
+### Review follow-up (2026-12-20)
+
+All five findings from the PR #54 review were fixed on the same branch with regression
+tests:
+
+1. **[blocker] Durable refund attempt/lease.** Migration
+   `0016_withdrawal_refund_attempts.sql` adds per-request attempts with number, provider
+   idempotency key, state, provider refund id and audit actor/reason. Phase 1 commits the
+   attempt under the user lock before any provider call; phase 2 rechecks the purchase
+   state, calls the provider while holding the lock and records the result in the same
+   transaction. `withdrawal-reject` (and every release path) refuses while an attempt is
+   `in_progress`/`submitted`/`succeeded` or a provider row is pending/succeeded. An
+   ambiguous API error/timeout leaves the attempt `in_progress` and the hold retained; a
+   later signed success still settles the request and cancels unused credits. Tests cover
+   concurrent reject, API-timeout-then-reject, purchase-state change during the call, and
+   later signed success settlement.
+2. **[major] Per-attempt provider idempotency key.** A terminal failed/canceled attempt
+   permits a new explicit attempt with a new key (`pack-refund:<request-id>:<attempt>`);
+   uncertain retries reuse the same attempt/key. The core retry test now uses distinct
+   provider refund ids and asserts distinct attempt keys. A realistic fake Stripe server
+   caches responses by idempotency key and proves a reused failed key would return the
+   cached failed Refund, while the new attempt key creates the successful refund.
+3. **[minor] Deterministic provider status.** `SelectProviderRefund`/`WithdrawalRefundStatus`
+   prefer confirmed success, then pending, then the latest failed/canceled row with provider
+   refund id tie-break; HTTP and CLI both use it. Tests cover success hiding a newer failed
+   row, pending beating failed, and terminal-only selection.
+4. **[minor] Refund response/PaymentIntent checks.** The adapter now requires the returned
+   parent PaymentIntent, verifies it matches the stored one, requires a positive captured
+   `amount_received` and caps the refund against captured funds rather than PI.Amount.
+   Tests cover missing/mismatched PaymentIntent and captured-amount mismatches.
+5. **[minor] Bounded CLI provider call.** `withdrawal-refund` uses a 30-second command
+   context timeout (test-overridable) for the provider call; the timeout leaves the attempt
+   in progress and blocks rejection. A fake hung-provider test verifies the deadline.
+
+Full Go race suite, Postgres-tagged storage tests (migration `0016`), backuprestore-tagged
+tests, web typecheck/tests (26 files, 156 tests)/build, `gofmt`, `go vet` and Go/webembed
+builds were rerun after these fixes and passed. No real provider call, live refund or
+legal/live gate was enabled.
 
 ### Blocked inputs (not supplied, not invented, not simulated in production)
 

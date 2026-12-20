@@ -395,9 +395,14 @@ func (s *Service) applyProviderRefundEventTx(ctx context.Context, tx ports.Credi
 		v := ev.OccurredAt.UTC()
 		providerCreatedAt = &v
 	}
+	var attemptID domain.WithdrawalRefundAttemptID
+	if ev.WithdrawalRefundAttemptID != nil {
+		attemptID = *ev.WithdrawalRefundAttemptID
+	}
 	if _, err := s.recordProviderRefundTx(ctx, tx, ProviderRefundInput{
-		UserID: p.UserID, RequestID: req.ID, ProviderRefundID: ev.ProviderRefundID,
-		AmountMinor: *ev.ProviderRefundAmountMinor, Currency: req.Currency,
+		UserID: p.UserID, RequestID: req.ID, AttemptID: attemptID,
+		ProviderRefundID: ev.ProviderRefundID,
+		AmountMinor:      *ev.ProviderRefundAmountMinor, Currency: req.Currency,
 		Status: ev.ProviderRefundStatus, ProviderCreatedAt: providerCreatedAt,
 		Actor: "stripe", Reason: "provider refund event " + ev.Type,
 		IdempotencyKey: ev.EventID,
@@ -518,6 +523,10 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 	if err != nil {
 		return nil, err
 	}
+	allAttempts, err := s.Store.ListAllWithdrawalRefundAttempts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	requestsByPurchase := make(map[domain.PurchaseID][]domain.WithdrawalRequest)
 	for _, request := range allRequests {
 		requestsByPurchase[request.PurchaseID] = append(requestsByPurchase[request.PurchaseID], request)
@@ -533,6 +542,10 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 		}
 		refundLedgerByPurchase[*entry.PurchaseID] = append(refundLedgerByPurchase[*entry.PurchaseID], entry)
 	}
+	attemptsByPurchase := make(map[domain.PurchaseID][]domain.WithdrawalRefundAttempt)
+	for _, attempt := range allAttempts {
+		attemptsByPurchase[attempt.PurchaseID] = append(attemptsByPurchase[attempt.PurchaseID], attempt)
+	}
 	items := make([]ReconcileItem, 0, len(purchases))
 	for _, p := range purchases {
 		inspection, err := s.Reconciler.InspectPackPayment(ctx, p)
@@ -542,11 +555,13 @@ func (s *Service) Reconcile(ctx context.Context, userID *domain.UserID) ([]Recon
 		requests := requestsByPurchase[p.ID]
 		localRefunds := refundsByPurchase[p.ID]
 		refundLedger := refundLedgerByPurchase[p.ID]
+		attempts := attemptsByPurchase[p.ID]
 		mismatches := reconcileMismatches(p, inspection)
 		mismatches = append(mismatches, reconcileWithdrawalMismatches(p, inspection, requests, localRefunds, refundLedger)...)
 		items = append(items, ReconcileItem{
 			Purchase: p, Provider: inspection,
-			WithdrawalRequests: requests, LocalRefunds: localRefunds, RefundLedger: refundLedger,
+			WithdrawalRequests: requests, RefundAttempts: attempts,
+			LocalRefunds: localRefunds, RefundLedger: refundLedger,
 			Mismatches: mismatches,
 		})
 	}

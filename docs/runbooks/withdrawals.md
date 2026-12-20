@@ -74,20 +74,31 @@ evidence. It is not a substitute for the account function.
   accessible name.
 - **Execution (PR3).** `withdrawal-refund` (alias `withdrawal-execute`) requires `-confirm`,
   the open gate, an `approved` request and a `test` or `live` pack mode matching the
-  purchase. It refunds only the stored PaymentIntent (original payment method) with the
-  request-derived provider idempotency key `pack-refund:<request-id>` and
-  `purchase_id`/`withdrawal_request_id` metadata; the operator cannot supply an amount,
-  currency or PaymentIntent. It prints the purchase, request, approved amount/currency,
-  target and provider status. Approval alone never invokes it.
+  purchase. It refunds only the stored PaymentIntent (original payment method) with
+  `purchase_id`/`withdrawal_request_id`/`withdrawal_refund_attempt_id` metadata; the
+  operator cannot supply an amount, currency or PaymentIntent. It prints the purchase,
+  request, approved amount/currency, target and provider status. Approval alone never
+  invokes it. The command bounds the provider call with a timeout.
+- **Durable attempt and retry (PR3).** Before the provider call a
+  `withdrawal_refund_attempts` row is committed under the user lock; the call runs while
+  that lock is held so a concurrent dispute/`needs_review` change cannot reach the
+  provider. Attempt 1 uses provider idempotency key `pack-refund:<request-id>`; a later
+  attempt after a provider-confirmed `failed`/`canceled` result uses a new
+  `pack-refund:<request-id>:<attempt-number>` key (Stripe would otherwise return the
+  stored failed Refund forever). A retry after an uncertain API error/timeout reuses the
+  same attempt and key. `withdrawal-reject` and every other release path are refused while
+  an attempt is `in_progress`, `submitted` or `succeeded`, or while a provider row is
+  pending/succeeded; only a terminal `failed`/`canceled` attempt may be abandoned. An
+  ambiguous API error keeps the attempt `in_progress` (hold retained, no provider row
+  yet); retry the same attempt or let a signed refund event resolve it. A provider success
+  event settles the request and cancels unused credits even after an ambiguous call.
 - **Provider result.** A provider-confirmed `succeeded` refund closes the request as
   `refunded` and appends one idempotent `refund` ledger entry for the unused credits.
-  `pending`/`failed`/`canceled` keeps the hold and cancels no credits: retry with a new
-  explicit operator action (the provider key stays request-derived), or abandon with
-  `withdrawal-reject` to release the hold. A provider API error is audited and returns an
-  error without consuming the operator key. Failed/canceled provider rows permit an
-  explicit close; pending/succeeded rows still block abandonment. Open disputes,
-  `needs_review`/chargeback-lost/refunded purchases and a missing stored PaymentIntent
-  block execution before any provider call.
+  `pending`/`failed`/`canceled` keeps the hold and cancels no credits. A provider API error
+  is audited and returns an error without consuming the operator key. Failed/canceled
+  provider rows/attempts permit an explicit close; pending/succeeded rows/attempts still
+  block abandonment. Open disputes, `needs_review`/chargeback-lost/refunded purchases and a
+  missing stored PaymentIntent block execution before any provider call.
 - **Signed refund events (PR3).** The pack webhook handles `refund.created`,
   `refund.updated` and `refund.failed` with the same live/test signature and mode
   isolation. Events match the purchase and request through metadata, require the approved
@@ -97,14 +108,15 @@ evidence. It is not a substitute for the account function.
   out-of-order events, and a full-refund `charge.refunded`, never create a second credit
   cancellation. Conflicting amount/currency events are audited without mutation.
 - **Account UI/API.** The withdrawal list includes `provider_refund_status`
-  (`pending`/`succeeded`/`failed`/`canceled`) from the provider refund rows; the account
-  page shows a "Refund status" column. Provider refund ids/amounts stay internal.
+  (`pending`/`succeeded`/`failed`/`canceled`) selected deterministically from all provider
+  rows: confirmed success first, then pending, then the latest failed/canceled row. The
+  account page shows a "Refund status" column. Provider refund ids/amounts stay internal.
 - **Reconciliation.** `insteadly-credits reconcile` remains read-only and mode-scoped. It
   lists provider refunds by PaymentIntent and reports local-refund/provider-missing,
   provider-success/local-settlement, missing credit cancellation and
   amount/currency/status/refund-id mismatches alongside the existing purchase checks. It
-  never auto-refunds. `withdrawal-inspect` shows the append-only events and provider
-  refund rows.
+  never auto-refunds. `withdrawal-inspect` shows the append-only events, durable refund
+  attempts and provider refund rows.
 - In-account confirmation is immediate; email confirmation is blocked on 7E production
   notifications and the legal gate and is not promised by this stage.
 - Records are financial/audit records: do not delete them on rollback. Disable the gate or

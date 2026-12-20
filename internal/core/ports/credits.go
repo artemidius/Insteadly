@@ -54,6 +54,8 @@ type CreditStore interface {
 	ListWithdrawalEvents(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRequestEvent, error)
 	ListProviderRefundRecords(ctx context.Context, userID domain.UserID) ([]domain.ProviderRefundRecord, error)
 	ListAllProviderRefundRecords(ctx context.Context) ([]domain.ProviderRefundRecord, error)
+	ListWithdrawalRefundAttempts(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error)
+	ListAllWithdrawalRefundAttempts(ctx context.Context) ([]domain.WithdrawalRefundAttempt, error)
 
 	WithUserLock(ctx context.Context, userID domain.UserID, fn func(CreditTx) error) error
 }
@@ -100,4 +102,9 @@ type CreditTx interface {
 	FindProviderRefundByProviderID(providerRefundID string) (domain.ProviderRefundRecord, bool, error)
 	InsertProviderRefundRecord(r domain.ProviderRefundRecord) error
 	UpdateProviderRefundRecord(r domain.ProviderRefundRecord) error
+
+	ListWithdrawalRefundAttempts(userID domain.UserID) ([]domain.WithdrawalRefundAttempt, error)
+	FindWithdrawalRefundAttemptByProviderKey(key string) (domain.WithdrawalRefundAttempt, bool, error)
+	InsertWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error
+	UpdateWithdrawalRefundAttempt(a domain.WithdrawalRefundAttempt) error
 }

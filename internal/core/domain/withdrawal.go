@@ -86,6 +86,53 @@ type WithdrawalRequestEvent struct {
 	CreatedAt      time.Time
 }
 
+// WithdrawalRefundAttemptState is the durable lifecycle marker of one explicit provider
+// refund attempt. The attempt row is created under the user lock before the provider call
+// so an in-flight call or an ambiguous API error can never be treated as abandoned. A new
+// attempt (and new provider idempotency key) is created only after a prior attempt reached
+// a terminal failed/canceled result; a retry of an uncertain call reuses the same attempt
+// and key.
+type WithdrawalRefundAttemptState string
+
+const (
+	RefundAttemptInProgress WithdrawalRefundAttemptState = "in_progress"
+	RefundAttemptSubmitted  WithdrawalRefundAttemptState = "submitted"
+	RefundAttemptFailed     WithdrawalRefundAttemptState = "failed"
+	RefundAttemptCanceled   WithdrawalRefundAttemptState = "canceled"
+	RefundAttemptSucceeded  WithdrawalRefundAttemptState = "succeeded"
+)
+
+// BlocksRelease reports whether an attempt still blocks releasing the withdrawal hold.
+// in_progress covers a call in flight or an ambiguous provider API error; submitted is a
+// provider pending refund; succeeded must never be released even if the request row has
+// not caught up yet. Only provider-confirmed failed/canceled attempts are terminal for
+// this purpose.
+func (s WithdrawalRefundAttemptState) BlocksRelease() bool {
+	switch s {
+	case RefundAttemptInProgress, RefundAttemptSubmitted, RefundAttemptSucceeded:
+		return true
+	}
+	return false
+}
+
+// WithdrawalRefundAttempt is one durable provider execution attempt. It is separate from
+// the provider refund row (which exists only after the provider returned a refund id) and
+// from the operator audit event trail. No card or health data is stored here.
+type WithdrawalRefundAttempt struct {
+	ID                     WithdrawalRefundAttemptID
+	RequestID              WithdrawalRequestID
+	PurchaseID             PurchaseID
+	UserID                 UserID
+	AttemptNumber          int
+	ProviderIdempotencyKey string
+	State                  WithdrawalRefundAttemptState
+	ProviderRefundID       string
+	Actor                  string
+	Reason                 string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
 // ProviderRefundRecord is one individual provider refund, separate from the cumulative
 // purchases.refunded_amount_minor. PR2 stores it only; PR3 records provider-confirmed
 // results through the withdrawal service.

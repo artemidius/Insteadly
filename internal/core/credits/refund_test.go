@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -17,19 +18,30 @@ type fakeRefunder struct {
 	calls   []domain.PackRefundInput
 	results []domain.PackRefundResult
 	errs    []error
+	before  func(context.Context, domain.PackRefundInput) error
 }
 
-func (f *fakeRefunder) CreatePackRefund(_ context.Context, in domain.PackRefundInput) (domain.PackRefundResult, error) {
+func (f *fakeRefunder) CreatePackRefund(ctx context.Context, in domain.PackRefundInput) (domain.PackRefundResult, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	index := len(f.calls)
 	f.calls = append(f.calls, in)
-	if index < len(f.errs) && f.errs[index] != nil {
-		return domain.PackRefundResult{}, f.errs[index]
-	}
 	var result domain.PackRefundResult
+	var callErr error
+	if index < len(f.errs) {
+		callErr = f.errs[index]
+	}
 	if index < len(f.results) {
 		result = f.results[index]
+	}
+	before := f.before
+	f.mu.Unlock()
+	if before != nil {
+		if err := before(ctx, in); err != nil {
+			return domain.PackRefundResult{}, err
+		}
+	}
+	if callErr != nil {
+		return domain.PackRefundResult{}, callErr
 	}
 	if result.RefundID == "" {
 		result.RefundID = fmt.Sprintf("re_fake_%d", index+1)
@@ -50,6 +62,12 @@ func (f *fakeRefunder) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.calls)
+}
+
+func (f *fakeRefunder) callsSnapshot() []domain.PackRefundInput {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]domain.PackRefundInput(nil), f.calls...)
 }
 
 func (f *fakeRefunder) lastCall(t *testing.T) domain.PackRefundInput {
@@ -168,14 +186,213 @@ func TestWithdrawalRefundExecutionRequiresConfirmAndIsSeparateFromApproval(t *te
 	}
 }
 
+func TestWithdrawalRefundConcurrentRejectCannotAbandonInFlightCall(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-concurrent-reject")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-concurrent-reject")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	refunder := &fakeRefunder{before: func(context.Context, domain.PackRefundInput) error {
+		close(started)
+		<-release
+		return nil
+	}}
+	f.svc.Refunder = refunder
+	execDone := make(chan error, 1)
+	go func() {
+		_, err := executeRefund(t, f, req.ID, "inflight-execute")
+		execDone <- err
+	}()
+	<-started
+	rejectDone := make(chan error, 1)
+	go func() {
+		_, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+			UserID: f.user, RequestID: req.ID, Actor: "operator-2", Reason: "abandon in flight",
+			IdempotencyKey: "reject-in-flight",
+		})
+		rejectDone <- err
+	}()
+	select {
+	case err := <-rejectDone:
+		t.Fatalf("reject completed while the provider call was in flight: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-execDone; err != nil {
+		t.Fatalf("in-flight execution: %v", err)
+	}
+	if err := <-rejectDone; !errors.Is(err, ports.ErrWithdrawalState) {
+		t.Fatalf("concurrent reject err = %v, want state conflict", err)
+	}
+	current, err := f.svc.WithdrawalRequest(ctx, f.user, req.ID)
+	if err != nil || current.Status != domain.WithdrawalRefunded {
+		t.Fatalf("request after concurrent reject = %+v err=%v", current, err)
+	}
+	if entries := ledgerRefundsForPurchase(t, f, purchase.ID); len(entries) != 1 || entries[0].Credits != 5 {
+		t.Fatalf("refund ledger = %+v", entries)
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptSucceeded {
+		t.Fatalf("attempt after success = %+v err=%v", attempts, err)
+	}
+}
+
+func TestWithdrawalRefundAmbiguousProviderErrorBlocksRejectAndLaterSuccessSettles(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-ambiguous")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-ambiguous")
+	refunder := &fakeRefunder{errs: []error{errors.New("provider timeout")}}
+	f.svc.Refunder = refunder
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-attempt"); err == nil || !strings.Contains(err.Error(), "provider timeout") {
+		t.Fatalf("ambiguous provider error = %v", err)
+	}
+	current, err := f.svc.WithdrawalRequest(ctx, f.user, req.ID)
+	if err != nil || current.Status != domain.WithdrawalApproved {
+		t.Fatalf("request after ambiguous error = %+v err=%v", current, err)
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptInProgress {
+		t.Fatalf("ambiguous attempt = %+v err=%v", attempts, err)
+	}
+	if refunds := refundsForRequest(t, f, req.ID); len(refunds) != 0 {
+		t.Fatalf("ambiguous error created provider rows: %+v", refunds)
+	}
+	// An ambiguous call (money may have moved) blocks abandonment.
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-2", Reason: "abandon timeout",
+		IdempotencyKey: "reject-after-timeout",
+	}); !errors.Is(err, ports.ErrWithdrawalBlocked) {
+		t.Fatalf("reject after ambiguous error err = %v", err)
+	}
+	if got := balanceFor(t, f.svc, f.user); got.Held != 5 || got.Available != 0 {
+		t.Fatalf("ambiguous error released hold: %+v", got)
+	}
+	attempt := attempts[0]
+	// A retry of the uncertain attempt reuses the same attempt/key instead of minting a
+	// second provider refund identity.
+	refunder.mu.Lock()
+	refunder.errs = nil
+	refunder.mu.Unlock()
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-retry"); err != nil {
+		t.Fatalf("retry uncertain attempt: %v", err)
+	}
+	calls := refunder.callsSnapshot()
+	if len(calls) != 2 || calls[0].AttemptID != calls[1].AttemptID || calls[0].ProviderIdempotencyKey != calls[1].ProviderIdempotencyKey {
+		t.Fatalf("uncertain retry changed attempt/key: %+v", calls)
+	}
+	// The retry succeeded provider-side; verify a later signed success is idempotent too.
+	event := providerRefundEvent(purchase, req.ID, "evt_ambiguous_success", "re_ambiguous", "succeeded", req.RefundAmountMinor, "EUR")
+	event.WithdrawalRefundAttemptID = &attempt.ID
+	if err := f.svc.ApplyPaymentEvent(ctx, event); err != nil {
+		t.Fatalf("signed success after retry: %v", err)
+	}
+	if entries := ledgerRefundsForPurchase(t, f, purchase.ID); len(entries) != 1 {
+		t.Fatalf("refund ledger = %+v", entries)
+	}
+}
+
+func TestWithdrawalRefundAmbiguousErrorLaterSignedSuccessSettles(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-ambiguous-event")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-ambiguous-event")
+	refunder := &fakeRefunder{errs: []error{errors.New("network timeout")}}
+	f.svc.Refunder = refunder
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-event"); err == nil {
+		t.Fatal("ambiguous provider error was reported as success")
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("attempt = %+v err=%v", attempts, err)
+	}
+	attempt := attempts[0]
+	event := providerRefundEvent(purchase, req.ID, "evt_late_success", "re_late_success", "succeeded", req.RefundAmountMinor, "EUR")
+	event.WithdrawalRefundAttemptID = &attempt.ID
+	if err := f.svc.ApplyPaymentEvent(ctx, event); err != nil {
+		t.Fatalf("signed success event: %v", err)
+	}
+	current, err := f.svc.WithdrawalRequest(ctx, f.user, req.ID)
+	if err != nil || current.Status != domain.WithdrawalRefunded {
+		t.Fatalf("request after late success = %+v err=%v", current, err)
+	}
+	if entries := ledgerRefundsForPurchase(t, f, purchase.ID); len(entries) != 1 || entries[0].Credits != 5 {
+		t.Fatalf("late success refund ledger = %+v", entries)
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptSucceeded ||
+		attempts[0].ProviderRefundID != "re_late_success" {
+		t.Fatalf("attempt after late success = %+v err=%v", attempts, err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-2", Reason: "late reject",
+		IdempotencyKey: "reject-after-late-success",
+	}); !errors.Is(err, ports.ErrWithdrawalState) {
+		t.Fatalf("reject after late success err = %v", err)
+	}
+}
+
+func TestWithdrawalRefundPurchaseStateChangeCannotRacePastPrecheck(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-state-race")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-state-race")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	refunder := &fakeRefunder{before: func(_ context.Context, in domain.PackRefundInput) error {
+		if in.Purchase.Status != domain.PurchasePaid {
+			return fmt.Errorf("provider reached with changed purchase state %s", in.Purchase.Status)
+		}
+		close(started)
+		<-release
+		return nil
+	}}
+	f.svc.Refunder = refunder
+	execDone := make(chan error, 1)
+	go func() {
+		_, err := executeRefund(t, f, req.ID, "state-race")
+		execDone <- err
+	}()
+	<-started
+	disputeDone := make(chan error, 1)
+	go func() {
+		disputeDone <- f.svc.ApplyPaymentEvent(ctx, domain.PackPaymentEvent{
+			EventID: "evt_state_race_dispute", Type: eventChargeDisputeCreated, PurchaseID: &purchase.ID,
+			PaymentIntentID: purchase.StripePaymentIntentID, DisputeID: "dp_state_race",
+			DisputeStatus: "needs_response", Currency: "EUR", OccurredAt: *f.now,
+		})
+	}()
+	select {
+	case err := <-disputeDone:
+		t.Fatalf("purchase state changed while the provider call held the lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-execDone; err != nil {
+		t.Fatalf("execution: %v", err)
+	}
+	if err := <-disputeDone; err != nil {
+		t.Fatalf("dispute event after provider call: %v", err)
+	}
+	if calls := refunder.callsSnapshot(); len(calls) != 1 || calls[0].Purchase.Status != domain.PurchasePaid {
+		t.Fatalf("provider was reached with a changed purchase state: %+v", calls)
+	}
+}
+
 func TestWithdrawalRefundFailureKeepsHoldAndAllowsExplicitRetry(t *testing.T) {
 	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
 	openWithdrawalGate(f)
 	purchase := f.paidPurchase(t, "refund-failure")
 	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-failure")
 	refunder := &fakeRefunder{results: []domain.PackRefundResult{
-		{RefundID: "re_attempt", Status: "failed"},
-		{RefundID: "re_attempt", Status: "succeeded"},
+		{RefundID: "re_attempt_1", Status: "failed"},
+		{RefundID: "re_attempt_2", Status: "succeeded"},
 	}}
 	f.svc.Refunder = refunder
 
@@ -195,8 +412,13 @@ func TestWithdrawalRefundFailureKeepsHoldAndAllowsExplicitRetry(t *testing.T) {
 	if refunds := refundsForRequest(t, f, req.ID); len(refunds) != 1 || refunds[0].Status != "failed" {
 		t.Fatalf("failed provider row = %+v", refunds)
 	}
-	// An explicit retry (new operator key), again confirmed, may still succeed. The
-	// adapter reuses the request-derived provider idempotency key for both attempts.
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("failed attempt = %+v err=%v", attempts, err)
+	}
+	// An explicit retry after a terminal failed/canceled result is a NEW provider attempt:
+	// it gets a new provider idempotency key (a reused key would only return the stored
+	// failed Stripe refund). The uncertain-call retry path below reuses one key instead.
 	settled, err := executeRefund(t, f, req.ID, "retry-succeeded")
 	if err != nil || settled.Status != domain.WithdrawalRefunded {
 		t.Fatalf("retry = %+v err=%v", settled, err)
@@ -204,7 +426,27 @@ func TestWithdrawalRefundFailureKeepsHoldAndAllowsExplicitRetry(t *testing.T) {
 	if refunder.callCount() != 2 {
 		t.Fatalf("provider calls = %d, want 2", refunder.callCount())
 	}
-	if refunds := refundsForRequest(t, f, req.ID); len(refunds) != 1 || refunds[0].ProviderRefundID != "re_attempt" || refunds[0].Status != "succeeded" {
+	calls := refunder.callsSnapshot()
+	if calls[0].ProviderIdempotencyKey == calls[1].ProviderIdempotencyKey ||
+		calls[0].AttemptID == calls[1].AttemptID {
+		t.Fatalf("retry reused attempt/key: %+v", calls)
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 2 {
+		t.Fatalf("retry attempts = %+v err=%v", attempts, err)
+	}
+	if attempts[0].State != domain.RefundAttemptFailed || attempts[1].State != domain.RefundAttemptSucceeded || attempts[1].AttemptNumber != 2 {
+		t.Fatalf("attempt states = %+v", attempts)
+	}
+	refunds := refundsForRequest(t, f, req.ID)
+	if len(refunds) != 2 {
+		t.Fatalf("retry provider rows = %+v", refunds)
+	}
+	refundStatuses := map[string]string{}
+	for _, refund := range refunds {
+		refundStatuses[refund.ProviderRefundID] = refund.Status
+	}
+	if refundStatuses["re_attempt_1"] != "failed" || refundStatuses["re_attempt_2"] != "succeeded" {
 		t.Fatalf("retry provider rows = %+v", refunds)
 	}
 	if entries := ledgerRefundsForPurchase(t, f, purchase.ID); len(entries) != 1 || entries[0].Credits != 5 {
@@ -317,6 +559,40 @@ func providerRefundEvent(purchase domain.Purchase, requestID domain.WithdrawalRe
 		WithdrawalRequestID: &requestID, OccurredAt: purchase.CreatedAt.Add(10 * 60 * 1000000000),
 	}
 	return ev
+}
+
+func TestProviderRefundStatusSelectionIsDeterministicAndPrefersSettlement(t *testing.T) {
+	requestID := domain.WithdrawalRequestID("wr-status")
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	refunds := []domain.ProviderRefundRecord{
+		{ProviderRefundID: "re_failed_old", RequestID: requestID, Status: "failed", UpdatedAt: base.Add(3 * time.Minute)},
+		{ProviderRefundID: "re_canceled", RequestID: requestID, Status: "canceled", UpdatedAt: base.Add(4 * time.Minute)},
+		{ProviderRefundID: "re_pending", RequestID: requestID, Status: "pending", UpdatedAt: base.Add(time.Minute)},
+	}
+	if got := WithdrawalRefundStatus(refunds, requestID); got != "pending" {
+		t.Fatalf("pending status selection = %q", got)
+	}
+	refunds = append(refunds, domain.ProviderRefundRecord{
+		ProviderRefundID: "re_succeeded_old", RequestID: requestID, Status: "succeeded", UpdatedAt: base,
+	})
+	if got := WithdrawalRefundStatus(refunds, requestID); got != "succeeded" {
+		t.Fatalf("succeeded status selection = %q", got)
+	}
+	selected, ok := SelectProviderRefund(refunds, requestID)
+	if !ok || selected.ProviderRefundID != "re_succeeded_old" {
+		t.Fatalf("selected refund = %+v ok=%v", selected, ok)
+	}
+	// Without success/pending, the most recently updated failed/canceled row wins.
+	terminalOnly := []domain.ProviderRefundRecord{
+		{ProviderRefundID: "re_failed_old", RequestID: requestID, Status: "failed", UpdatedAt: base.Add(3 * time.Minute)},
+		{ProviderRefundID: "re_canceled", RequestID: requestID, Status: "canceled", UpdatedAt: base.Add(4 * time.Minute)},
+	}
+	if got := WithdrawalRefundStatus(terminalOnly, requestID); got != "canceled" {
+		t.Fatalf("terminal status selection = %q", got)
+	}
+	if got := WithdrawalRefundStatus(terminalOnly, "other"); got != "" {
+		t.Fatalf("other request status = %q", got)
+	}
 }
 
 func TestWithdrawalRefundWebhookEventsAreIdempotentAndOrdered(t *testing.T) {

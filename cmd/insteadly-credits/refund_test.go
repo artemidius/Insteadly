@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -209,7 +210,8 @@ func TestCLIWithdrawalRefundRequiresConfirmAndExecutesExplicitly(t *testing.T) {
 	}
 	if form.Get("payment_intent") != purchase.StripePaymentIntentID ||
 		form.Get("metadata[withdrawal_request_id]") != string(request.ID) ||
-		form.Get("metadata[purchase_id]") != string(purchase.ID) {
+		form.Get("metadata[purchase_id]") != string(purchase.ID) ||
+		form.Get("metadata[withdrawal_refund_attempt_id]") == "" {
 		t.Errorf("refund form = %v", form)
 	}
 	// Same operator key replays without another provider call.
@@ -227,6 +229,119 @@ func TestCLIWithdrawalRefundRequiresConfirmAndExecutesExplicitly(t *testing.T) {
 	current, err := svc.WithdrawalRequest(context.Background(), purchase.UserID, request.ID)
 	if err != nil || current.Status != domain.WithdrawalRefunded {
 		t.Fatalf("request after CLI refund = %+v err=%v", current, err)
+	}
+}
+
+type cliRefundRetryCapture struct {
+	mu        sync.Mutex
+	keys      []string
+	calls     int
+	responses map[string]map[string]any
+	next      int
+}
+
+// newCLIWithdrawalRefundStripeIdempotent behaves like Stripe: a reused provider
+// idempotency key returns the stored response (for example the failed Refund), while a new
+// key creates the next refund attempt.
+func newCLIWithdrawalRefundStripeIdempotent(t *testing.T, purchase domain.Purchase, statuses []string) (*httptest.Server, *cliRefundRetryCapture) {
+	t.Helper()
+	capture := &cliRefundRetryCapture{responses: map[string]map[string]any{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/payment_intents/"+purchase.StripePaymentIntentID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": purchase.StripePaymentIntentID, "object": "payment_intent", "livemode": false,
+				"currency": "eur", "amount": purchase.PriceMinor, "amount_received": purchase.PriceMinor,
+				"status": "succeeded",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/refunds":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, `{"error":{"message":"bad form"}}`, http.StatusBadRequest)
+				return
+			}
+			key := r.Header.Get("Idempotency-Key")
+			capture.mu.Lock()
+			capture.calls++
+			capture.keys = append(capture.keys, key)
+			if response, ok := capture.responses[key]; ok {
+				capture.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(response)
+				return
+			}
+			status := "succeeded"
+			if capture.next < len(statuses) {
+				status = statuses[capture.next]
+				capture.next++
+			}
+			var amount int64
+			for _, value := range r.PostForm["amount"] {
+				for _, ch := range value {
+					amount = amount*10 + int64(ch-'0')
+				}
+			}
+			refundID := fmt.Sprintf("re_cli_attempt_%d", capture.next)
+			response := map[string]any{
+				"id": refundID, "object": "refund", "amount": amount, "currency": "eur",
+				"status": status, "payment_intent": purchase.StripePaymentIntentID,
+				"created": 1760000600,
+			}
+			capture.responses[key] = response
+			capture.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(response)
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, capture
+}
+
+func TestCLIWithdrawalRefundRetryAfterFailedUsesNewProviderKey(t *testing.T) {
+	dir := t.TempDir()
+	svc, purchase, request := seedCLIApprovedWithdrawal(t, dir, "cli-refund-retry")
+	server, capture := newCLIWithdrawalRefundStripeIdempotent(t, purchase, []string{"failed", "succeeded"})
+	_, deps := refundCLIDeps(t, svc, dir, server.URL)
+	args := []string{
+		"-user", string(purchase.UserID), "-request", string(request.ID),
+		"-actor", "operator-1", "-reason", "retry after provider failure",
+		"-idempotency-key", "cli-refund-retry-1", "-confirm",
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runWithdrawalRefundWithDependencies(args, &stdout, &stderr, deps); err == nil ||
+		!strings.Contains(err.Error(), "hold is retained") {
+		t.Fatalf("first failed refund err = %v", err)
+	}
+	attempts, err := svc.WithdrawalRefundAttempts(context.Background(), purchase.UserID)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptFailed {
+		t.Fatalf("first attempt = %+v err=%v", attempts, err)
+	}
+	firstKey := attempts[0].ProviderIdempotencyKey
+	// New explicit operator action after the terminal failed attempt must mint a new
+	// provider attempt/key; reusing the cached failed key would not create a new refund.
+	args[9] = "cli-refund-retry-2"
+	stdout.Reset()
+	stderr.Reset()
+	retryErr := runWithdrawalRefundWithDependencies(args, &stdout, &stderr, deps)
+	capture.mu.Lock()
+	keys := append([]string(nil), capture.keys...)
+	calls := capture.calls
+	capture.mu.Unlock()
+	retryAttempts, _ := svc.WithdrawalRefundAttempts(context.Background(), purchase.UserID)
+	if retryErr != nil {
+		t.Fatalf("retry withdrawal-refund: %v (stderr %s) keys=%v attempted=%+v", retryErr, stderr.String(), keys, retryAttempts)
+	}
+	if calls != 2 || len(keys) != 2 || keys[0] != firstKey || keys[1] == keys[0] {
+		t.Fatalf("provider attempt keys = %v calls=%d", keys, calls)
+	}
+	attempts, err = svc.WithdrawalRefundAttempts(context.Background(), purchase.UserID)
+	if err != nil || len(attempts) != 2 ||
+		attempts[0].State != domain.RefundAttemptFailed || attempts[1].State != domain.RefundAttemptSucceeded {
+		t.Fatalf("attempts after retry = %+v err=%v", attempts, err)
+	}
+	current, err := svc.WithdrawalRequest(context.Background(), purchase.UserID, request.ID)
+	if err != nil || current.Status != domain.WithdrawalRefunded {
+		t.Fatalf("request after retry = %+v err=%v", current, err)
 	}
 }
 
@@ -338,4 +453,59 @@ func newCLIReconcileStripeWithRefund(t *testing.T, purchase domain.Purchase, ref
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func TestCLIWithdrawalRefundCommandHasBoundedProviderTimeout(t *testing.T) {
+	dir := t.TempDir()
+	svc, purchase, request := seedCLIApprovedWithdrawal(t, dir, "cli-refund-timeout")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/payment_intents/"+purchase.StripePaymentIntentID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": purchase.StripePaymentIntentID, "object": "payment_intent", "livemode": false,
+				"currency": "eur", "amount": purchase.PriceMinor, "amount_received": purchase.PriceMinor,
+				"status": "succeeded",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/refunds":
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+			}
+		default:
+			http.Error(w, `{"error":{"message":"unexpected path"}}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	_, deps := refundCLIDeps(t, svc, dir, srv.URL)
+	previous := withdrawalRefundCommandTimeout
+	withdrawalRefundCommandTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { withdrawalRefundCommandTimeout = previous })
+	var stdout, stderr bytes.Buffer
+	started := time.Now()
+	err := runWithdrawalRefundWithDependencies([]string{
+		"-user", string(purchase.UserID), "-request", string(request.ID),
+		"-actor", "operator-1", "-reason", "timeout test",
+		"-idempotency-key", "cli-refund-timeout", "-confirm",
+	}, &stdout, &stderr, deps)
+	if err == nil {
+		t.Fatal("hung provider call returned success")
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("provider timeout was not bounded: %s", elapsed)
+	}
+	current, _ := svc.WithdrawalRequest(context.Background(), purchase.UserID, request.ID)
+	if current.Status != domain.WithdrawalApproved {
+		t.Fatalf("timeout changed request = %+v", current)
+	}
+	attempts, err := svc.WithdrawalRefundAttempts(context.Background(), purchase.UserID)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptInProgress {
+		t.Fatalf("timeout attempt = %+v err=%v", attempts, err)
+	}
+	if _, err := svc.RejectWithdrawal(context.Background(), credits.WithdrawalDecisionInput{
+		UserID: purchase.UserID, RequestID: request.ID, Actor: "operator-2", Reason: "abandon timeout",
+		IdempotencyKey: "cli-refund-timeout-reject",
+	}); err == nil || !strings.Contains(err.Error(), "withdrawal blocked") {
+		t.Fatalf("reject after timeout err = %v", err)
+	}
 }

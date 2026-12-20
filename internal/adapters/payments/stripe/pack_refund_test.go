@@ -150,6 +150,31 @@ func TestLivePackRefundTargetsStoredPaymentIntentWithStableIdempotencyAndMetadat
 	}
 }
 
+func TestLivePackRefundUsesExplicitAttemptKeyAndAttemptMetadata(t *testing.T) {
+	f := newRefundStripeFixture(t, nil)
+	adapter := newLiveAdapter(t, f.server.URL, false, false, "")
+	purchase := liveRefundPurchase()
+	attemptID := domain.WithdrawalRefundAttemptID("attempt-2")
+	result, err := adapter.CreatePackRefund(context.Background(), domain.PackRefundInput{
+		Purchase: purchase, WithdrawalRequestID: "wr-refund-attempt", AttemptID: attemptID,
+		ProviderIdempotencyKey: "pack-refund:wr-refund-attempt:2",
+		AmountMinor:            239, Currency: "EUR",
+	})
+	if err != nil {
+		t.Fatalf("CreatePackRefund: %v", err)
+	}
+	if result.RefundID != "re_live_1" {
+		t.Fatalf("result = %+v", result)
+	}
+	form, header := f.call(t)
+	if got := header.Get("Idempotency-Key"); got != "pack-refund:wr-refund-attempt:2" {
+		t.Errorf("Idempotency-Key = %q", got)
+	}
+	if got := form.Get("metadata[withdrawal_refund_attempt_id]"); got != string(attemptID) {
+		t.Errorf("refund attempt metadata = %q", got)
+	}
+}
+
 func TestLivePackRefundValidatesModePaymentIntentAmountCurrencyAndResponse(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -159,9 +184,11 @@ func TestLivePackRefundValidatesModePaymentIntentAmountCurrencyAndResponse(t *te
 		{"payment intent not live", func(f *refundStripeFixture) { f.paymentIntent["livemode"] = false }, 0},
 		{"payment intent wrong currency", func(f *refundStripeFixture) { f.paymentIntent["currency"] = "usd" }, 0},
 		{"payment intent not succeeded", func(f *refundStripeFixture) { f.paymentIntent["status"] = "requires_payment_method" }, 0},
-		{"refund amount exceeds intent", func(f *refundStripeFixture) { f.paymentIntent["amount"] = 100 }, 0},
+		{"payment intent no captured amount", func(f *refundStripeFixture) { f.paymentIntent["amount_received"] = 0 }, 0},
+		{"refund amount exceeds captured amount", func(f *refundStripeFixture) { f.paymentIntent["amount_received"] = 100 }, 0},
 		{"refund response wrong amount", func(f *refundStripeFixture) { f.refund["amount"] = 1 }, 1},
 		{"refund response wrong currency", func(f *refundStripeFixture) { f.refund["currency"] = "usd" }, 1},
+		{"refund response missing intent", func(f *refundStripeFixture) { delete(f.refund, "payment_intent") }, 1},
 		{"refund response wrong intent", func(f *refundStripeFixture) { f.refund["payment_intent"] = "pi_other" }, 1},
 		{"refund response unsupported status", func(f *refundStripeFixture) { f.refund["status"] = "weird" }, 1},
 	}
