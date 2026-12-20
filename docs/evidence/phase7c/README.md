@@ -5,7 +5,7 @@
 - **Branch:** `phase7/stripe-withdrawal`
 - **Base:** `origin/main` `fb5c3d4` (includes merged 7C-PR1 `b74ef36`)
 - **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4.5, §4.4/§4.6 withdrawal parts and §7 PR2
-- **PR:** opened against `main` from this branch; the URL is recorded in the PR record and updated here after opening.
+- **PR:** [#53 — Stage 7C PR2: withdrawal request and credit lifecycle](https://github.com/artemidius/Insteadly/pull/53)
 - **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
 
 ### What PR2 delivers

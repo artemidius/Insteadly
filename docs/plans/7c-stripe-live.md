@@ -9,7 +9,8 @@ PR1 merged `b74ef36`; PR2 is delivered on `phase7/stripe-withdrawal` from `b74ef
 Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
 **Delivery status (2026-12-20):** PR1 merged (live pack core/mode isolation). PR2
 (withdrawal request/credit lifecycle) implemented behind the closed legal gate: migration
-`0015`, service/ports, account API/UI, operator CLI, tests and docs; it calls no Stripe
+`0015`, service/ports, account API/UI, operator CLI, tests and docs (PR
+[#53](https://github.com/artemidius/Insteadly/pull/53)); it calls no Stripe
 refund/refund execution and exposes no route/UI while approval is missing. PR3 (refund
 execution/reconciliation/live acceptance) is not started. All §1/§6 inputs remain **BLOCKED**
 and production/live checkout remains disabled. See
