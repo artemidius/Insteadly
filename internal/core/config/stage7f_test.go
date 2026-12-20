@@ -21,6 +21,10 @@ func TestLaunchAuthorizationConfigIsProductionOnly(t *testing.T) {
 	if _, err := load("", setTestEnv(withAuthorization, "INSTEADLY_ENVIRONMENT", "development")); err == nil {
 		t.Fatal("non-production launch authorization accepted")
 	}
+	withSeparateApproval := append(append([]string(nil), withAuthorization...), "INSTEADLY_WITHDRAWALS_APPROVAL_FILE=/synthetic/withdrawals-approval.json")
+	if _, err := load("", withSeparateApproval); err == nil {
+		t.Fatal("separate withdrawal approval file accepted without withdrawals.enabled in the temporary launch")
+	}
 	if _, err := load("", setTestEnv(withAuthorization, "INSTEADLY_ENVIRONMENT", "test")); err == nil {
 		t.Fatal("test-environment launch authorization accepted")
 	}

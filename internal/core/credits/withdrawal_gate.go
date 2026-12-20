@@ -157,9 +157,10 @@ type TemporaryWithdrawalApproval struct {
 
 // NewTemporaryWithdrawalGate validates the temporary coverage against the published
 // temporary policy and terms versions. It requires non-final documents (final documents
-// belong to the separate final gate), the supported calculation version and the policy's
-// window. The resulting gate is explicit about being temporary and not counsel-reviewed.
-func NewTemporaryWithdrawalGate(approval TemporaryWithdrawalApproval, policyVersion, termsVersion string, policyFinal, termsFinal bool) (*WithdrawalGate, error) {
+// belong to the separate final gate), the supported calculation version and exactly the
+// policy's structured window. The resulting gate is explicit about being temporary and
+// not counsel-reviewed.
+func NewTemporaryWithdrawalGate(approval TemporaryWithdrawalApproval, policyVersion, termsVersion string, policyWindowDays int, policyFinal, termsFinal bool) (*WithdrawalGate, error) {
 	if approval.CounselReviewed {
 		return nil, errors.New("temporary withdrawal gate: counsel_reviewed must be false")
 	}
@@ -181,8 +182,11 @@ func NewTemporaryWithdrawalGate(approval TemporaryWithdrawalApproval, policyVers
 	if approval.CalculationVersion != WithdrawalCalculationVersion {
 		return nil, errors.New("temporary withdrawal gate: unsupported calculation_version")
 	}
-	if approval.WindowDays <= 0 {
-		return nil, errors.New("temporary withdrawal gate: withdrawal_window_days must be positive")
+	if policyWindowDays <= 0 {
+		return nil, errors.New("temporary withdrawal gate: published policy withdrawal window is missing")
+	}
+	if approval.WindowDays <= 0 || approval.WindowDays != policyWindowDays {
+		return nil, errors.New("temporary withdrawal gate: withdrawal_window_days does not match the published policy")
 	}
 	return &WithdrawalGate{
 		PolicyVersion:      approval.PolicyVersion,

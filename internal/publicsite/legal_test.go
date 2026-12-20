@@ -555,6 +555,9 @@ func TestWithdrawalPolicyStatusRequiresFinalPublishedDocuments(t *testing.T) {
 	if !strings.Contains(status.Issue, "provisional") {
 		t.Errorf("shipped issue = %q, want provisional", status.Issue)
 	}
+	if status.WindowDays != 14 {
+		t.Errorf("shipped withdrawal window = %d, want the published 14 days", status.WindowDays)
+	}
 	fsys := embeddedMap(t)
 	reviewFixtureLegal(t, fsys)
 	finalSite := siteFor(t, fsys, defaultCfg(), nil)
@@ -564,5 +567,8 @@ func TestWithdrawalPolicyStatusRequiresFinalPublishedDocuments(t *testing.T) {
 	}
 	if status.PolicyVersion != "test-refund-and-withdrawal-final-1" || status.TermsVersion != "test-terms-final-1" {
 		t.Fatalf("final versions = %+v", status)
+	}
+	if status.WindowDays != 14 {
+		t.Fatalf("final fixture withdrawal window = %d, want 14", status.WindowDays)
 	}
 }

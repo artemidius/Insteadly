@@ -83,29 +83,36 @@ func TestTemporaryWithdrawalGateRequiresTemporaryVersionsAndNoCounselClaim(t *te
 		CalculationVersion: WithdrawalCalculationVersion, WindowDays: 14,
 		ApprovedBy: "synthetic-owner", ApprovedAt: "2026-12-20T10:00:00Z",
 	}
-	gate, err := NewTemporaryWithdrawalGate(approval, "test-temporary-1", "test-temporary-1", false, false)
+	gate, err := NewTemporaryWithdrawalGate(approval, "test-temporary-1", "test-temporary-1", 14, false, false)
 	if err != nil || gate == nil || !gate.Valid() || !gate.Temporary || gate.CounselReviewed {
 		t.Fatalf("valid temporary gate = %+v err=%v", gate, err)
 	}
 	cases := []struct {
 		name                        string
 		policyVersion, termsVersion string
+		policyWindow                int
 		policyFinal, termsFinal     bool
 		mutate                      func(*TemporaryWithdrawalApproval)
 	}{
-		{name: "policy final", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyFinal: true},
-		{name: "terms final", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", termsFinal: true},
-		{name: "policy version mismatch", policyVersion: "other", termsVersion: "test-temporary-1"},
-		{name: "terms version mismatch", policyVersion: "test-temporary-1", termsVersion: "other"},
-		{name: "counsel claim", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1",
+		{name: "policy final", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14, policyFinal: true},
+		{name: "terms final", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14, termsFinal: true},
+		{name: "policy version mismatch", policyVersion: "other", termsVersion: "test-temporary-1", policyWindow: 14},
+		{name: "terms version mismatch", policyVersion: "test-temporary-1", termsVersion: "other", policyWindow: 14},
+		{name: "counsel claim", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
 			mutate: func(a *TemporaryWithdrawalApproval) { a.CounselReviewed = true }},
-		{name: "unknown calculation", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1",
+		{name: "unknown calculation", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
 			mutate: func(a *TemporaryWithdrawalApproval) { a.CalculationVersion = "invented" }},
-		{name: "zero window", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1",
+		{name: "zero window", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
 			mutate: func(a *TemporaryWithdrawalApproval) { a.WindowDays = 0 }},
-		{name: "missing owner", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1",
+		{name: "window mismatch shorter", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
+			mutate: func(a *TemporaryWithdrawalApproval) { a.WindowDays = 7 }},
+		{name: "window mismatch longer", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
+			mutate: func(a *TemporaryWithdrawalApproval) { a.WindowDays = 30 }},
+		{name: "policy window mismatch", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 7},
+		{name: "policy window missing", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 0},
+		{name: "missing owner", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
 			mutate: func(a *TemporaryWithdrawalApproval) { a.ApprovedBy = "" }},
-		{name: "bad time", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1",
+		{name: "bad time", policyVersion: "test-temporary-1", termsVersion: "test-temporary-1", policyWindow: 14,
 			mutate: func(a *TemporaryWithdrawalApproval) { a.ApprovedAt = "soon" }},
 	}
 	for _, tc := range cases {
@@ -114,7 +121,7 @@ func TestTemporaryWithdrawalGateRequiresTemporaryVersionsAndNoCounselClaim(t *te
 			if tc.mutate != nil {
 				tc.mutate(&a)
 			}
-			if gate, err := NewTemporaryWithdrawalGate(a, tc.policyVersion, tc.termsVersion, tc.policyFinal, tc.termsFinal); err == nil || gate != nil {
+			if gate, err := NewTemporaryWithdrawalGate(a, tc.policyVersion, tc.termsVersion, tc.policyWindow, tc.policyFinal, tc.termsFinal); err == nil || gate != nil {
 				t.Fatalf("invalid temporary gate accepted: %+v", gate)
 			}
 		})
@@ -137,7 +144,7 @@ func TestTemporaryWithdrawalGatePersistsTemporaryMarker(t *testing.T) {
 		PolicyVersion: "test-temporary-1", TermsVersion: "test-temporary-1",
 		CalculationVersion: WithdrawalCalculationVersion, WindowDays: 14,
 		ApprovedBy: "synthetic-owner", ApprovedAt: "2026-12-20T10:00:00Z",
-	}, "test-temporary-1", "test-temporary-1", false, false)
+	}, "test-temporary-1", "test-temporary-1", 14, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

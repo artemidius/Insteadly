@@ -10,6 +10,7 @@
   "updated": "2026-12-19",
   "version": "phase7-provisional-1",
   "effective_date": "2026-12-19",
+  "withdrawal_window_days": 14,
   "actions": [
     {
       "label": "Get help with refunds and withdrawal",

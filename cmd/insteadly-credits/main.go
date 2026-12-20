@@ -197,7 +197,7 @@ func openService(cfg config.Config) (*credits.Service, error) {
 				CalculationVersion: auth.Withdrawal.CalculationVersion, WindowDays: auth.Withdrawal.WindowDays,
 				ApprovedBy: auth.Owner, ApprovedAt: auth.AuthorizedAt,
 				CounselReviewed: auth.Withdrawal.CounselReviewed != nil && *auth.Withdrawal.CounselReviewed,
-			}, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
+			}, status.PolicyVersion, status.TermsVersion, status.WindowDays, status.PolicyFinal, status.TermsFinal)
 			if err != nil {
 				return nil, err
 			}

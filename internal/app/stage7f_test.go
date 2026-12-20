@@ -73,7 +73,21 @@ func launchAuthorization(t *testing.T, covered bool) *launch.Authorization {
 
 func writeLaunchAuthorization(t *testing.T, covered bool) string {
 	t.Helper()
-	data, err := json.Marshal(launchAuthorization(t, covered))
+	return writeLaunchAuthorizationValue(t, launchAuthorization(t, covered))
+}
+
+func writeLaunchAuthorizationWithWindow(t *testing.T, covered bool, window int) string {
+	t.Helper()
+	authorization := launchAuthorization(t, covered)
+	if authorization.Withdrawal != nil {
+		authorization.Withdrawal.WindowDays = window
+	}
+	return writeLaunchAuthorizationValue(t, authorization)
+}
+
+func writeLaunchAuthorizationValue(t *testing.T, authorization *launch.Authorization) string {
+	t.Helper()
+	data, err := json.Marshal(authorization)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +109,7 @@ func withSyntheticTemporaryPublication(t *testing.T) {
 	applyTemporaryPublication = func(*publicsite.Site, *launch.Authorization) error { return nil }
 	withdrawalPolicyStatus = func(*publicsite.Site, string) publicsite.WithdrawalPolicyStatus {
 		return publicsite.WithdrawalPolicyStatus{
-			PolicyVersion: "test-temporary-1", TermsVersion: "test-temporary-1",
+			PolicyVersion: "test-temporary-1", TermsVersion: "test-temporary-1", WindowDays: 14,
 		}
 	}
 	validateProductionGates = func(config.Config) error { return nil }
@@ -266,5 +280,36 @@ func TestStage7FTemporaryAuthorizationDoesNotOpenNotificationGate(t *testing.T) 
 	_, err := New(cfg)
 	if err == nil || !strings.Contains(err.Error(), "notifications") || !strings.Contains(err.Error(), "not final") {
 		t.Fatalf("temporary authorization opened notifications err = %v", err)
+	}
+}
+
+func TestStage7FTemporaryWithdrawalWindowMustMatchPublishedPolicy(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cfg := firebaseAppConfig(t)
+	cfg.Environment = "production"
+	cfg.HTTP.PublicURL = "https://example.test"
+	cfg.Launch.AuthorizationFile = writeLaunchAuthorizationWithWindow(t, true, 7)
+	_, err := New(cfg)
+	if err == nil || !strings.Contains(err.Error(), "withdrawal") || !strings.Contains(err.Error(), "window") {
+		t.Fatalf("temporary withdrawal window mismatch err = %v", err)
+	}
+}
+
+func TestStage7FFinalWithdrawalFlagDoesNotFallBackToTemporaryGate(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cfg := firebaseAppConfig(t)
+	cfg.Environment = "production"
+	cfg.HTTP.PublicURL = "https://example.test"
+	cfg.Launch.AuthorizationFile = writeLaunchAuthorization(t, true)
+	approval := filepath.Join(t.TempDir(), "synthetic-withdrawal-approval.json")
+	if err := os.WriteFile(approval, []byte(`{"policy_version":"test-temporary-1","terms_version":"test-temporary-1","calculation_version":"pro-rata-floor-v1","withdrawal_window_days":14,"approved_by":"synthetic-owner","approved_at":"2026-12-20T10:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Withdrawals = config.Withdrawals{Enabled: true, ApprovalFile: approval}
+	_, err := New(cfg)
+	if err == nil || !strings.Contains(err.Error(), "withdrawals") || !strings.Contains(err.Error(), "not final") {
+		t.Fatalf("final withdrawal flag fell through to the temporary gate: %v", err)
 	}
 }

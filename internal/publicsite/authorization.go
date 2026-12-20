@@ -120,6 +120,15 @@ func (s *Site) validateTemporaryPublication(auth *launch.Authorization) error {
 		}
 	}
 
+	if auth.Withdrawal.Covered != nil && *auth.Withdrawal.Covered {
+		policy := c.PageByID("en", "refund-and-withdrawal")
+		switch {
+		case policy == nil || policy.WithdrawalWindowDays <= 0:
+			issues = append(issues, "published withdrawal window is missing")
+		case auth.Withdrawal.WindowDays != policy.WithdrawalWindowDays:
+			issues = append(issues, "withdrawal window does not match the published policy")
+		}
+	}
 	issues = append(issues, s.temporaryCopyIssues(auth)...)
 	if len(issues) > 0 {
 		return fmt.Errorf("temporary publication gate: %s", strings.Join(issues, "; "))

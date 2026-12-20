@@ -243,7 +243,10 @@ type WithdrawalPolicyStatus struct {
 	TermsVersion  string
 	PolicyFinal   bool
 	TermsFinal    bool
-	Issue         string
+	// WindowDays is the structured withdrawal_window_days from the published
+	// refund-and-withdrawal page. It is not an approval value.
+	WindowDays int
+	Issue      string
 }
 
 // WithdrawalPolicyStatus returns the default policy facts used to validate the
@@ -269,6 +272,7 @@ func (s *Site) WithdrawalPolicyStatus(locale string) WithdrawalPolicyStatus {
 	}
 	status.PolicyVersion = strings.TrimSpace(policy.Version)
 	status.TermsVersion = strings.TrimSpace(terms.Version)
+	status.WindowDays = policy.WithdrawalWindowDays
 	policyIssue := finalLegalPageIssue(policy, s.content.Identity)
 	termsIssue := finalLegalPageIssue(terms, s.content.Identity)
 	status.PolicyFinal = policyIssue == ""

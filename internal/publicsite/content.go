@@ -94,6 +94,10 @@ type Page struct {
 	Blocks        []Block     `json:"blocks"`
 	Version       string      `json:"version,omitempty"`
 	EffectiveDate string      `json:"effective_date,omitempty"`
+	// WithdrawalWindowDays is the structured published policy window for the
+	// refund-and-withdrawal page. It must match the policy text and is what the
+	// temporary withdrawal gate binds to; no separate window is invented.
+	WithdrawalWindowDays int `json:"withdrawal_window_days,omitempty"`
 
 	// Legal is derived from the source directory, never from the JSON document.
 	Legal bool `json:"-"`
@@ -626,6 +630,16 @@ func validatePage(page *Page, loc Locale, c *Content) error {
 		if _, err := time.Parse("2006-01-02", page.EffectiveDate); err != nil {
 			return fmt.Errorf("%s: effective_date must be YYYY-MM-DD", where)
 		}
+	}
+	if page.WithdrawalWindowDays < 0 {
+		return fmt.Errorf("%s: withdrawal_window_days must be positive", where)
+	}
+	if page.ID == "refund-and-withdrawal" {
+		if page.WithdrawalWindowDays <= 0 {
+			return fmt.Errorf("%s: refund-and-withdrawal requires withdrawal_window_days", where)
+		}
+	} else if page.WithdrawalWindowDays != 0 {
+		return fmt.Errorf("%s: withdrawal_window_days is only allowed on refund-and-withdrawal", where)
 	}
 	return nil
 }

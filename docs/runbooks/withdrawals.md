@@ -41,14 +41,19 @@ terms versions. The temporary path opens only when all of the following are supp
 2. An explicit `withdrawal` section in that authorization with `covered: true`,
    `policy_version`/`terms_version` matching the currently published temporary
    refund/withdrawal and terms pages, the supported `pro-rata-floor-v1` calculation
-   version, the policy's existing positive window and `counsel_reviewed: false`.
+   version, the structured published policy window (`withdrawal_window_days`, currently
+   14) and `counsel_reviewed: false`.
 3. The published policy/terms are the non-final temporary versions. Final documents must
    go through the separate final gate; a final approval is not satisfied by the temporary
    path. If `INSTEADLY_WITHDRAWALS_ENABLED=true` is also set, the final gate is built and
    a failure there refuses startup rather than falling back to the temporary gate.
 
-The temporary gate reuses the existing policy window and supported calculation; no new
-window, rounding rule, confirmation text or immediate-performance copy is introduced.
+The temporary gate reuses the structured published policy window and supported
+calculation; no new window, rounding rule, confirmation text or immediate-performance
+copy is introduced. The temporary launch does not set `INSTEADLY_WITHDRAWALS_ENABLED` or
+`INSTEADLY_WITHDRAWALS_APPROVAL_FILE`: those select the final gate, and an approval file
+with the flag off is rejected. The temporary coverage lives only in the launch
+authorization.
 Its in-memory record is marked temporary and not counsel-reviewed. Withdrawal requests
 created under it persist the existing policy/terms/calculation versions and an
 append-only `temporary_owner_authorization` audit event (visible in

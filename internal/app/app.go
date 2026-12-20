@@ -421,7 +421,7 @@ func New(cfg config.Config) (*App, error) {
 			CalculationVersion: coverage.CalculationVersion, WindowDays: coverage.WindowDays,
 			ApprovedBy: launchAuthorization.Owner, ApprovedAt: launchAuthorization.AuthorizedAt,
 			CounselReviewed: coverage.CounselReviewed != nil && *coverage.CounselReviewed,
-		}, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
+		}, status.PolicyVersion, status.TermsVersion, status.WindowDays, status.PolicyFinal, status.TermsFinal)
 		if err != nil {
 			if storageCloser != nil {
 				_ = storageCloser.Close()

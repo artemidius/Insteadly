@@ -96,8 +96,10 @@ not approval.
 The consumer withdrawal function stays closed until the explicit legal gate
 (`INSTEADLY_WITHDRAWALS_ENABLED` plus an approval record matching final policy/terms
 versions) is open. Stage 7F adds a separate temporary owner-authorized gate over the
-temporary published policy/terms with `counsel_reviewed:false`; see
-[launch-authorization.md](launch-authorization.md) and
+temporary published policy/terms and structured policy window with
+`counsel_reviewed:false`; it is selected only by the launch authorization (leave
+`INSTEADLY_WITHDRAWALS_ENABLED` off and do not set `INSTEADLY_WITHDRAWALS_APPROVAL_FILE`
+for the temporary launch). See [launch-authorization.md](launch-authorization.md) and
 [withdrawals.md](withdrawals.md). The final gate is unchanged. While neither gate is
 open, the account routes and operator commands refuse and no UI action is shown. Do not
 enable live checkout while the digital-withdrawal decision is unresolved.

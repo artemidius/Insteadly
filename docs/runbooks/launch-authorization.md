@@ -74,17 +74,21 @@ must not carry any other withdrawal fields. With `covered: true` the record must
 - `policy_version` and `terms_version` matching the authorized refund/withdrawal and terms
   pages and the currently published temporary versions
 - `calculation_version`: `pro-rata-floor-v1` (the existing supported rule)
-- `withdrawal_window_days`: the policy's existing window (positive); no new window or
-  rounding rule is invented
+- `withdrawal_window_days`: exactly the structured `withdrawal_window_days` published on
+  the refund-and-withdrawal page (currently 14); no new window or rounding rule is
+  invented, and any mismatch refuses startup
 - `counsel_reviewed: false` (required; a true claim is refused)
 
 The resulting in-memory gate is marked temporary, not counsel-reviewed and uses exactly
-the existing supported calculation and policy window. It is valid only over **non-final**
-temporary policy/terms; final documents use the separate final 7C gate
+the existing supported calculation and the published policy window. It is valid only over
+**non-final** temporary policy/terms; final documents use the separate final 7C gate
 (`INSTEADLY_WITHDRAWALS_ENABLED` plus the final approval record), which is unchanged and
-still requires final documents. If the final gate is enabled and fails, startup does not
-fall back to the temporary gate. A live pack composition needs one of the two gates; with
-neither a gate the existing startup refusal remains.
+still requires final documents. The temporary launch uses only the launch-authorization
+path: leave `INSTEADLY_WITHDRAWALS_ENABLED` off and do not set
+`INSTEADLY_WITHDRAWALS_APPROVAL_FILE` (setting the flag selects the final gate; an
+approval file with the flag off is rejected). If the final gate is enabled and fails,
+startup does not fall back to the temporary gate. A live pack composition needs one of the
+two gates; with neither a gate the existing startup refusal remains.
 
 The temporary path persists an append-only `temporary_owner_authorization` withdrawal
 audit event with reason `temporary owner-authorized withdrawal; counsel_reviewed:false`.

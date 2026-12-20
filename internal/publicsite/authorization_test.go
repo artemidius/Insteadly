@@ -180,6 +180,9 @@ func TestAuthorizedTemporaryPublicationHidesOnlyPresentationLabels(t *testing.T)
 	if status.PolicyFinal || status.TermsFinal {
 		t.Fatalf("temporary publication opened final withdrawal status: %+v", status)
 	}
+	if status.WindowDays != 14 {
+		t.Fatalf("published withdrawal window = %d, want 14", status.WindowDays)
+	}
 	if provider, measurement := site.AnalyticsBootstrap(); provider != "off" || measurement != "" {
 		t.Fatalf("temporary publication opened analytics: %q %q", provider, measurement)
 	}
@@ -259,6 +262,13 @@ func TestTemporaryPublicationGateFailsClosedOnMismatchOrDeletedCaveat(t *testing
 				site.content.Pages["en"]["terms"].Reviewed = false
 			},
 		},
+		{
+			name: "published withdrawal window mismatch",
+			want: "withdrawal window",
+			mutateSite: func(t *testing.T, site *Site) {
+				site.content.Pages["en"]["refund-and-withdrawal"].WithdrawalWindowDays = 7
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -278,6 +288,17 @@ func TestTemporaryPublicationGateFailsClosedOnMismatchOrDeletedCaveat(t *testing
 				t.Fatal("failed gate stored an authorization")
 			}
 		})
+	}
+}
+
+func TestTemporaryPublicationGateRejectsAuthorizationWindowMismatch(t *testing.T) {
+	fsys := temporaryLegalFixture(t)
+	site := siteFor(t, fsys, defaultCfg(), nil)
+	authorization := temporaryAuthorization()
+	authorization.Withdrawal.WindowDays = 7
+	err := site.ValidateProductionLegalWithAuthorization(authorization)
+	if err == nil || !strings.Contains(err.Error(), "withdrawal window") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
