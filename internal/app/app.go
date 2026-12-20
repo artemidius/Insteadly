@@ -43,6 +43,17 @@ import (
 	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
+// Test seams for the composition root. Production always uses the concrete 7A legal
+// gate and production config gate; tests may substitute a synthetic final legal state or
+// a local-store production composition to exercise the approved retention gate wiring.
+var (
+	validateProductionGates = func(c config.Config) error { return c.ValidateProductionGates() }
+	validateProductionLegal = func(site *publicsite.Site) error { return site.ValidateProductionLegal() }
+	finalLegalDocument      = func(site *publicsite.Site, locale, id string) publicsite.LegalDocumentStatus {
+		return site.FinalLegalDocument(locale, id)
+	}
+)
+
 // App is the fully wired object graph. It is the ONLY type that knows concrete
 // adapters (dependency inversion, DESIGN.md §1.2).
 type App struct {
@@ -85,7 +96,8 @@ type App struct {
 
 	// DataPrivacy is the Stage 5B retention/account-deletion/export service. It is nil
 	// unless a valid owner/counsel policy file is configured; jobs additionally require
-	// retention.enabled. Production stays refused.
+	// retention.enabled. Production export and the data worker require the approval gate;
+	// the Stage 2 provider-first deletion request is separate and remains available.
 	DataPrivacy *dataprivacy.Service
 
 	// Metrics is the optional in-repo low-cardinality registry (nil unless enabled).
@@ -217,7 +229,7 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("notifications: email requires sender address, hash key and public site origin")
 		}
 	}
-	if err := cfg.ValidateProductionGates(); err != nil {
+	if err := validateProductionGates(cfg); err != nil {
 		return nil, err
 	}
 	log := newLogger(cfg.Log)
@@ -296,7 +308,7 @@ func New(cfg config.Config) (*App, error) {
 	// Firebase branch: another auth composition cannot bypass it. Development/demo
 	// content stays provisional and keeps its explicit legal-unavailable states.
 	if cfg.Environment == "production" {
-		if err := publicSite.ValidateProductionLegal(); err != nil {
+		if err := validateProductionLegal(publicSite); err != nil {
 			return nil, err
 		}
 	}
@@ -328,8 +340,8 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("notifications: %w", err)
 		}
 		locale := publicSite.DefaultLocaleCode()
-		terms := publicSite.FinalLegalDocument(locale, "terms")
-		privacy := publicSite.FinalLegalDocument(locale, "privacy")
+		terms := finalLegalDocument(publicSite, locale, "terms")
+		privacy := finalLegalDocument(publicSite, locale, "privacy")
 		gate, err := notifications.NewProductionGate(policy, approval, notifications.LegalStatus{
 			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
 			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,
@@ -746,8 +758,8 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("retention: %w", err)
 		}
 		locale := publicSite.DefaultLocaleCode()
-		terms := publicSite.FinalLegalDocument(locale, "terms")
-		privacy := publicSite.FinalLegalDocument(locale, "privacy")
+		terms := finalLegalDocument(publicSite, locale, "terms")
+		privacy := finalLegalDocument(publicSite, locale, "privacy")
 		gate, err := dataprivacy.NewProductionGate(privacyPolicy, approval, dataprivacy.LegalStatus{
 			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
 			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,

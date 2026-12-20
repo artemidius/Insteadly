@@ -25,6 +25,17 @@ import (
 	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
+// Test seams for the operator CLI. Production uses the real environment, public legal
+// content and 7A gate; tests substitute synthetic final legal state and a local-store
+// production config to exercise the approved retention gate path without a host.
+var (
+	loadRetentionConfig         = config.Load
+	validateRetentionLegal      = func(site *publicsite.Site) error { return site.ValidateProductionLegal() }
+	finalRetentionLegalDocument = func(site *publicsite.Site, locale, id string) publicsite.LegalDocumentStatus {
+		return site.FinalLegalDocument(locale, id)
+	}
+)
+
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "insteadly-retention:", err)
@@ -72,7 +83,7 @@ func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 }
 
 func openService() (*dataprivacy.Service, io.Closer, error) {
-	cfg, err := config.Load()
+	cfg, err := loadRetentionConfig()
 	if err != nil {
 		return nil, nil, fmt.Errorf("configuration: %w", err)
 	}
@@ -96,7 +107,7 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("retention legal gate: %w", err)
 		}
-		if err := site.ValidateProductionLegal(); err != nil {
+		if err := validateRetentionLegal(site); err != nil {
 			return nil, nil, fmt.Errorf("retention legal gate: %w", err)
 		}
 		approval, err := dataprivacy.LoadApproval(cfg.Retention.ApprovalFile)
@@ -104,8 +115,8 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 			return nil, nil, err
 		}
 		locale := site.DefaultLocaleCode()
-		terms := site.FinalLegalDocument(locale, "terms")
-		privacy := site.FinalLegalDocument(locale, "privacy")
+		terms := finalRetentionLegalDocument(site, locale, "terms")
+		privacy := finalRetentionLegalDocument(site, locale, "privacy")
 		gate, err = dataprivacy.NewProductionGate(policy, approval, dataprivacy.LegalStatus{
 			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
 			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,

@@ -130,8 +130,9 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.app != nil {
 		// The export needs the privacy service (which in production requires the
-		// approved retention policy/approval gate); deletion is the provider-first
-		// Stage 2 path; support intake exists only when the support service is wired.
+		// approved retention policy/approval gate). Deletion is the provider-first Stage 2
+		// request and stays available with identity even while the data worker is gated.
+		// Support intake exists only when the support service is wired.
 		config.Operations = clientOperationsConfig{
 			AccountExport:   a.app.DataPrivacy != nil && a.app.Identity != nil,
 			AccountDeletion: a.app.Identity != nil,

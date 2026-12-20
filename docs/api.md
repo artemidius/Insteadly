@@ -150,7 +150,7 @@ The full identity/legal/deletion contract, env matrix and fail-closed gates are 
 
 | Method/path | Auth | Request/result |
 |---|---|---|
-| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics plus presence-only account operations (`operations.account_export`, `account_deletion`, `support_intake`) used to render unavailable states instead of dead controls; `no-store`; no credentials or user data. |
+| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics plus presence-only account operations (`operations.account_export`, `account_deletion`, `support_intake`) used to render unavailable states instead of dead controls; `no-store`; no credentials or user data. `account_deletion` advertises the Stage 2 provider-first deletion request when Firebase identity is configured and is independent of the retention approval gate; `account_export` advertises the gated privacy service. |
 | `POST /api/v1/auth/firebase/exchange` | ID token in JSON body | `{"id_token","accepted_legal":[…]}`, `200 {"user","created"}` plus the existing `Set-Cookie`; errors `400/401/409/503`. |
 | `POST /api/v1/account/identity-sync` | `requireAccountSession` | `{"id_token"}`; `200 {"user"}`; never creates a user or changes the session. |
 | `GET /api/v1/account/consents` | `requireAccountSession` | `{"ready","current","accepted","up_to_date"}`; `503 legal_unavailable` if the reviewed source is unavailable. |

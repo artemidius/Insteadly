@@ -359,6 +359,17 @@ describe('PrivacyPage', () => {
       expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', path)
     }
   })
+  it('keeps the provider-first deletion request available when only the export is gated', async () => {
+    renderPrivacy(
+      user({ phone_verified: true, phone_number: '+99900000000' }),
+      () => json({}),
+      { ...config, operations: { account_export: false, account_deletion: true, support_intake: false } },
+    )
+    await screen.findByRole('heading', { name: 'Privacy & data' })
+    expect(screen.getByText('Data export is not available in this deployment.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete my account' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download my data' })).not.toBeInTheDocument()
+  })
   it('renders approved unavailable states instead of dead export or deletion controls', async () => {
     renderPrivacy(
       user({ phone_verified: true, phone_number: '+99900000000' }),

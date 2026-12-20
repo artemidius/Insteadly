@@ -94,7 +94,10 @@ are refused as not implemented. The support-request class follows its explicit
 owner export format version `3` records the reviewed scope. The retention CLI uses the
 same production gate, preflight reports approval presence only, and the privacy/account
 UI renders unavailable states instead of dead controls. No final policy, period, approval
-record, legal notice or confirmation copy is committed; production remains blocked.
+record, legal notice or confirmation copy is committed; production remains blocked. The
+provider-first sign-in/account deletion request is the Stage 2 entry point and remains
+available when Firebase identity is configured; only the later data-deletion worker and
+the owner export are behind the retention policy/approval/legal gate.
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),
@@ -133,7 +136,7 @@ export (fresh reauth + explicit confirm, allowlisted versioned JSON attachment, 
 copy), audited reversible call/checkout restrictions, default-off in-process HTTP rate
 limits, an optional loopback metrics listener, backup/restore scripts with a local
 restore drill (`make test-backup-restore`) and operations runbooks. Retention/export/
-deletion/metrics/rate limits default off; production retention/export/deletion now require an explicit approved policy/approval record and final legal versions, and none is committed.
+deletion/metrics/rate limits default off; production export and the data-deletion worker now require an explicit approved policy/approval record and final legal versions, and none is committed. The Stage 2 provider-first sign-in/account deletion request remains available and leaves the remaining data deletion pending until the approved worker runs.
 No 5C/SEO/pilot work was part of 5B, and no live provider/backup/monitoring/payment call
 or production claim was made. See [docs/runbooks/README.md](docs/runbooks/README.md) and
 [docs/plans/mvp-phase5.md](docs/plans/mvp-phase5.md).
@@ -398,7 +401,7 @@ ignored.
 | `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling enforced always (positive, at most 24h; CLI included); not a legal period |
 | `INSTEADLY_RETENTION_ENABLED` | `false` | Stage 5B retention/account-deletion workers; requires a reviewed policy file; production also requires the approval record and final legal versions; keep off while using the provisional export-only artifact |
 | `INSTEADLY_RETENTION_POLICY_FILE` | — | retention+export policy JSON path; also wires owner export while workers stay off; required when retention is enabled; the only committed artifact is provisional/not-owner-reviewed `deploy/phase6c/retention-policy.provisional.json` |
-| `INSTEADLY_RETENTION_APPROVAL_FILE` | — | owner/counsel approval record matching the policy and final terms/privacy versions plus the deletion-confirmation decision; required for production export/retention; no approval is committed; strict JSON, unknown/missing fields fail startup |
+| `INSTEADLY_RETENTION_APPROVAL_FILE` | — | owner/counsel approval record matching the policy and final terms/privacy versions plus the deletion-confirmation decision; required for production export and the data-deletion worker (the Stage 2 provider-first sign-in/account deletion request stays available); no approval is committed; strict JSON, unknown/missing fields fail startup |
 | `INSTEADLY_RETENTION_TICK` | `30s` | scheduled retention tick |
 | `INSTEADLY_RETENTION_BATCH` | `100` | bounded retention batch size (1..1000) |
 | `INSTEADLY_ACCOUNT_DELETION_TICK` | `30s` | account-deletion data worker tick |

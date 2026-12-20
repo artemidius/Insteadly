@@ -55,9 +55,15 @@ segments.
 
 Config: `INSTEADLY_RETENTION_TICK`, `INSTEADLY_RETENTION_BATCH`,
 `INSTEADLY_ACCOUNT_DELETION_TICK`, `INSTEADLY_RETENTION_APPROVAL_FILE`. Production
-export and retention/deletion stay unconfigured (or fail startup when a policy is
+export and the data-deletion worker stay unconfigured (or fail startup when a policy is
 configured without an approval) until the approved policy, approval record and final
 legal versions exist. See the approval shape above; no production approval is shipped.
+The Stage 2 provider-first sign-in/account deletion request is not behind this gate: with
+Firebase identity configured it remains available, deletes the provider identity first
+and leaves the remaining data steps pending for the approved worker. The privacy UI
+therefore advertises the deletion request when identity exists, while export and the
+worker remain gated; the UI/API contract uses `operations.account_deletion` for the
+Stage 2 request and `operations.account_export` for the gated export.
 
 ## Provisional export-only policy (Stage 6C)
 
@@ -138,11 +144,14 @@ deletion. Held users/classes are never mutated; deletion remains pending/blocked
 ## Account deletion
 
 Stage 2 stays the entry point (`POST /api/v1/account/deletion-requests`, fresh ID token
-+ `confirm:true`, provider deletion first, tombstone, session revocation; irreversible).
-With `INSTEADLY_RETENTION_ENABLED=false` (the Stage 6C export-only configuration) the data
++ `confirm:true`, provider deletion first, tombstone, session revocation; irreversible)
+and is not gated by the retention approval record. With
+`INSTEADLY_RETENTION_ENABLED=false` (the Stage 6C export-only configuration) the data
 worker does not run: Stage 2 still deletes the provider identity immediately, tombstones
 the email and revokes sessions, while the remaining data-deletion steps stay pending for a
-later reviewed retention pass. When the worker is enabled after review, after
+later reviewed retention pass. This is true in production too: the provider-first request
+succeeds when Firebase identity is configured and the approved retention worker is what
+requires the policy/approval/legal gate. When the worker is enabled after review, after
 `identity_deleted_at` exists the data worker (or the operator CLI) claims the request,
 cancels/waits for active calls through existing owner-cancel semantics, deletes
 transcript/call-health/notifications/legal-acceptances per policy, cancels pending email,

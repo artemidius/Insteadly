@@ -11,6 +11,10 @@ import (
 
 func TestSupportRequestClassIsRetainedWithProofAndNotPurged(t *testing.T) {
 	f := newFixture(t)
+	f.svc.Gate = &ProductionGate{
+		PolicyVersion: f.svc.Policy.Version, TermsVersion: "synthetic-terms-final-1",
+		PrivacyVersion: "synthetic-privacy-final-1", DeletionConfirmation: DeletionConfirmationNone,
+	}
 	ctx := context.Background()
 	requests := &support.Service{Store: f.store, Now: func() time.Time { return f.now }}
 	created, _, err := requests.SubmitRequest(ctx, support.RequestInput{
@@ -102,6 +106,10 @@ func TestSupportRequestClassIsRetainedWithProofAndNotPurged(t *testing.T) {
 func TestSupportRequestAccountDeletionChoiceDeletesRowsButRetainsAudit(t *testing.T) {
 	f := newFixture(t)
 	f.svc.Policy.Retention.SupportRequestsRetain = false
+	f.svc.Gate = &ProductionGate{
+		PolicyVersion: f.svc.Policy.Version, TermsVersion: "synthetic-terms-final-1",
+		PrivacyVersion: "synthetic-privacy-final-1", DeletionConfirmation: DeletionConfirmationNone,
+	}
 	ctx := context.Background()
 	requests := &support.Service{Store: f.store, Now: func() time.Time { return f.now }}
 	created, _, err := requests.SubmitRequest(ctx, support.RequestInput{

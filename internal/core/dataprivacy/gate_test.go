@@ -107,7 +107,7 @@ func TestNewProductionGateRequiresFinalApprovedInputs(t *testing.T) {
 	}
 }
 
-func TestServiceRefusesOperationsWhenGateMismatchesPolicy(t *testing.T) {
+func TestServiceGateMismatchRefusesAndMatchingGateAllowsEveryOperation(t *testing.T) {
 	f := newFixture(t)
 	f.svc.Gate = &ProductionGate{
 		PolicyVersion: "other-policy", TermsVersion: "terms", PrivacyVersion: "privacy",
@@ -133,5 +133,14 @@ func TestServiceRefusesOperationsWhenGateMismatchesPolicy(t *testing.T) {
 	}
 	if _, err := f.svc.Plan(ctx, f.user.ID); err != nil {
 		t.Fatalf("plan with matching gate err = %v", err)
+	}
+	if _, _, err := f.svc.Export(ctx, f.user.ID); err != nil {
+		t.Fatalf("export with matching gate err = %v", err)
+	}
+	if _, err := f.svc.RunRetention(ctx, "operator", "synthetic approved gate"); err != nil {
+		t.Fatalf("retention with matching gate err = %v", err)
+	}
+	if _, err := f.svc.ProcessDeletions(ctx, 10); err != nil {
+		t.Fatalf("deletion worker with matching gate err = %v", err)
 	}
 }

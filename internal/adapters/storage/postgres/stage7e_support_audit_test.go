@@ -158,6 +158,10 @@ func TestStage7ESupportRequestDeletionChoiceRemovesRowsButKeepsEvents(t *testing
 	privacy := &dataprivacy.Service{
 		Store: store, Policy: policy, Support: store, Auth: store, Identity: store,
 		Notifications: store, Now: func() time.Time { return now },
+		Gate: &dataprivacy.ProductionGate{
+			PolicyVersion: policy.Version, TermsVersion: "synthetic-terms-final-1",
+			PrivacyVersion: "synthetic-privacy-final-1", DeletionConfirmation: dataprivacy.DeletionConfirmationNone,
+		},
 	}
 	if _, err := store.CreateOrGetDeletionRequest(ctx, owner.ID, now); err != nil {
 		t.Fatal(err)

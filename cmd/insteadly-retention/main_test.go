@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
+	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
 func setupRetentionCLI(t *testing.T) (*local.Store, domain.User, domain.User, time.Time) {
@@ -243,5 +245,102 @@ func TestRetentionCLIRequiresProductionApproval(t *testing.T) {
 	err := run([]string{"plan"}, &out, &errBuf)
 	if err == nil || !strings.Contains(err.Error(), "retention.approval_file") {
 		t.Fatalf("production CLI without approval error = %v", err)
+	}
+}
+
+func TestRetentionCLIApprovedProductionGateAllowsPlanAndRun(t *testing.T) {
+	dir := t.TempDir()
+	policyPath := filepath.Join(t.TempDir(), "synthetic-approved-cli-policy.json")
+	policy := `{
+	  "version": "synthetic-cli-approved-1",
+	  "retention": {
+	    "transcript_segments": {"mode": "record_expiry"},
+	    "call_health": {"period": "P30D"},
+	    "notifications": {"period": "P30D"},
+	    "email_suppressions": {"period": "P30D"},
+	    "legal_acceptances": {"period": "P365D", "on_account_deletion": "delete"},
+	    "data_rights_records": {"period": "P365D"},
+	    "support_request": {"retain": true},
+	    "support_audit": {"retain": true},
+	    "financial_records": {"purge": false}
+	  },
+	  "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
+	}`
+	if err := os.WriteFile(policyPath, []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	approvalPath := filepath.Join(t.TempDir(), "synthetic-approved-cli-approval.json")
+	approval := `{
+	  "policy_version": "synthetic-cli-approved-1",
+	  "terms_version": "synthetic-cli-terms-final-1",
+	  "privacy_version": "synthetic-cli-privacy-final-1",
+	  "deletion_confirmation": "none",
+	  "approved_by": "synthetic-owner",
+	  "approved_at": "2026-12-20T10:00:00Z"
+	}`
+	if err := os.WriteFile(approvalPath, []byte(approval), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := local.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	user, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: "cli-approved-user", Email: "cli-approved@example.test", EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnqueueNotification(ctx, domain.NotificationEvent{
+		ID: domain.NewNotificationEventID(), UserID: user.ID, Kind: domain.NotificationCallOutcome,
+		SubjectType: domain.NotificationSubjectCallRequest, SubjectID: "request-cli-approved",
+		Outcome: domain.NotifyOutcomeBooked, OccurredAt: now.AddDate(0, -3, 0),
+		CreatedAt: now.AddDate(0, -3, 0), DedupeKey: "cli-approved-old-event",
+	}, ports.NotificationChannels{InApp: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Config{
+		Environment: "production",
+		Storage:     config.Storage{Provider: "local", Local: config.Local{Dir: dir}},
+		Retention: config.Retention{
+			Enabled: true, PolicyFile: policyPath, ApprovalFile: approvalPath,
+			Tick: time.Hour, Batch: 10, AccountDeletionTick: time.Hour,
+		},
+	}
+	oldLoad := loadRetentionConfig
+	loadRetentionConfig = func() (config.Config, error) { return cfg, nil }
+	oldValidate := validateRetentionLegal
+	validateRetentionLegal = func(*publicsite.Site) error { return nil }
+	oldFinal := finalRetentionLegalDocument
+	finalRetentionLegalDocument = func(_ *publicsite.Site, _ string, id string) publicsite.LegalDocumentStatus {
+		version := "synthetic-cli-terms-final-1"
+		if id == "privacy" {
+			version = "synthetic-cli-privacy-final-1"
+		}
+		return publicsite.LegalDocumentStatus{ID: id, Version: version, Final: true}
+	}
+	t.Cleanup(func() {
+		loadRetentionConfig = oldLoad
+		validateRetentionLegal = oldValidate
+		finalRetentionLegalDocument = oldFinal
+	})
+
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"plan"}, &out, &errBuf); err != nil {
+		t.Fatalf("approved CLI plan: %v (stderr %s)", err, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "policy_version=synthetic-cli-approved-1") {
+		t.Fatalf("approved CLI plan output = %s", out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if err := run([]string{"run", "--apply", "--actor", "synthetic-operator", "--reason", "synthetic approved gate"}, &out, &errBuf); err != nil {
+		t.Fatalf("approved CLI run: %v (stderr %s)", err, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "claimed=true") || !strings.Contains(out.String(), "class=notifications deleted=1") {
+		t.Fatalf("approved CLI run output = %s", out.String())
 	}
 }

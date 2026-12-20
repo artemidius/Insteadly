@@ -202,7 +202,7 @@ database access or destructive production run was performed.
 | `go test -race -count=1 ./...` | pass |
 | `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; all packages) |
 | `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass |
-| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 167 tests; Vite build pass) |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 168 tests; Vite build pass) |
 | `cd web && npx playwright test` | pass (131 tests, loopback fixtures only) |
 | `CGO_ENABLED=0 go build ./...` and `CGO_ENABLED=0 go build -tags webembed -trimpath -o bin/insteadly ./cmd/insteadly` | pass |
 | `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
@@ -212,10 +212,26 @@ breaks the `make` binary; the equivalent commands above were run directly.
 
 New regression coverage: approval JSON strictness; missing/provisional/mismatched
 policy, legal, approver and timestamp refusals; unsupported deletion-confirmation
-designs refusing the gate; service operations refusing a mismatched gate; support-request
-account-deletion deletion vs retention with surviving audit proof (local and Postgres);
-export scope metadata and version `3`; client-config operation presence; account/privacy
-unavailable states; CLI/preflight approval handling.
+designs refusing the gate; service operations refusing a mismatched gate and allowing
+Export/Plan/RunRetention/ProcessDeletions with a matching gate; support-request
+account-deletion deletion vs retention with surviving audit proof under a matching gate
+(local and Postgres); export scope metadata and version `3` for both false and true
+scope combinations; client-config operation presence; account/privacy unavailable states
+and the provider-first deletion-only availability contract; CLI/preflight approval
+handling.
+
+Review fixes (same PR): added a synthetic final-legal approved composition test through
+`App.New` that opens the production retention gate and exercises export, retention,
+account deletion and support-request deletion; added an approved production CLI plan/run
+test and a mismatched-approval composition refusal test; added matching-gate coverage for
+all service operations and put the support deletion tests behind a matching gate; added
+false/true export-scope assertions and preflight approval presence/version/error tests;
+and made the account-deletion boundary explicit in code, UI contract, API/architecture
+docs and tests: `operations.account_deletion` advertises the Stage 2 provider-first
+request (available with identity, leaves data deletion pending), while
+`operations.account_export` and the data-deletion worker require the policy/approval/legal
+gate. The tests use synthetic local/test fixtures only; no production host, database,
+mailbox or provider was contacted.
 
 ## Blocked owner/counsel inputs
 
