@@ -475,6 +475,7 @@ public set as a whole, and the pre-call notice remains required.
   INSTEADLY_CALL_PACKS_STRIPE_TAX=<explicit owner/accountant enabled|disabled>
   INSTEADLY_CALL_PACKS_INVOICE_CREATION=<explicit owner/accountant enabled|disabled>
   INSTEADLY_CALL_PACKS_TAX_DISPLAY=<owner-approved temporary tax display>
+  INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE=<owner-approved temporary pre-call/credit-use notice>
   ```
 
   The temporary withdrawal gate is selected only by the launch authorization's

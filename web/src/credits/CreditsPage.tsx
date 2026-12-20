@@ -506,7 +506,7 @@ export function CreditsPage() {
             <p className="muted">{t('credits_market_unavailable')}</p>
           )}
           <p className="muted">
-            <a href={`/${locale}/refund-and-withdrawal`}>{t('credits_refund_policy_link')}</a>{' '}
+            <a href={`/${locale}/legal/refund-and-withdrawal`}>{t('credits_refund_policy_link')}</a>{' '}
             <a href="/en/pricing">{t('credits_pricing_link')}</a>
           </p>
         </section>

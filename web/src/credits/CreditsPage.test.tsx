@@ -299,7 +299,7 @@ describe('CreditsPage', () => {
     expect(await screen.findByRole('button', { name: 'Buy' })).toBeEnabled()
     expect(screen.getByRole('link', { name: 'Refund and withdrawal policy' })).toHaveAttribute(
       'href',
-      '/en/refund-and-withdrawal',
+      '/en/legal/refund-and-withdrawal',
     )
   })
 
