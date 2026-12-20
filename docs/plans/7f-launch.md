@@ -7,6 +7,13 @@ site/account/credit-checkout launch is owner-authorized; the full 7D/7E/legal pr
 exit remains blocked.**
 **Branch/base:** `phase7/launch` from `origin/main` `d15375b` (after merged 7A/7B/7C and all
 7E PRs). Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
+**7F-PR1 implementation note (2026-12-20):** the strict owner launch-authorization
+loader, production legal-gate matching, presentation-label suppression, §4.1 note
+resolution mechanism and temporary withdrawal gate are implemented with tests and the
+[launch-authorization runbook](../runbooks/launch-authorization.md). No owner
+authorization record, temporary legal/tax/withdrawal wording or deployment is supplied by
+this PR; production without a matching record still refuses and the final legal exit
+remains blocked.
 **Inputs:** [Phase 7 production plan](mvp-phase7-production.md) §5.7, §6 and §7;
 [7A](7a-legal-decisions.md), [7B](7b-firebase-auth.md), [7C](7c-stripe-live.md) and
 [7E](7e-account-ops.md); [legal pack](../legal/README.md); the
@@ -73,8 +80,8 @@ close 7A, 7B, 7C, 7D or 7E.
 The owner decisions above do not supply: confirmation of `at-vienna` as the initial market,
 the exact temporary legal text/versions and the resolution of the §4.1 note inventory
 (including exclusive-price/no-VAT-registration wording and withdrawal/digital-function
-treatment), the owner launch-authorization record, a temporary withdrawal approval if the
-in-account function is used, explicit Stripe Tax and invoice-creation choices and the
+treatment), the owner launch-authorization record (including any temporary withdrawal
+coverage if the in-account function is used), explicit Stripe Tax and invoice-creation choices and the
 approved tax display copy, live secret/Price/webhook values on the host, temporary
 production auth method smoke evidence, cleanup authorization for the synthetic Firebase
 test identity, the production Postgres role/DSN installation, acceptance of the current
@@ -172,8 +179,8 @@ of Done from `mvp-phase7-production.md` §7 and is not made true by a live tempo
    display string. Receipts/invoices come only from Stripe data. `insteadly-credits
    live-check` must be observed before checkout; it is readiness, not legal/tax approval.
 8. **Live checkout still requires the withdrawal gate; temporary publication must cover it
-   explicitly or checkout stays off.** The current 7C live mode refuses to start without
-   `withdrawals.enabled`, and the existing gate requires final documents. Add an explicitly
+   explicitly or checkout stays off.** The current 7C live mode refuses to start without a
+   withdrawal gate, and the existing final gate requires final documents. Add an explicitly
    temporary owner-authorized withdrawal path matched to the temporary published policy/
    terms versions, using the policy's existing window and the supported calculation
    version; mark it temporary/`counsel_reviewed:false` and keep the final gate separate.
@@ -452,8 +459,6 @@ public set as a whole, and the pre-call notice remains required.
   INSTEADLY_RETENTION_ENABLED=false
   INSTEADLY_PUBLIC_ANALYTICS_PROVIDER=off
   INSTEADLY_LAUNCH_AUTHORIZATION_FILE=<owner authorization path>
-  INSTEADLY_WITHDRAWALS_ENABLED=true
-  INSTEADLY_WITHDRAWALS_APPROVAL_FILE=<temporary owner approval path>
   INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5=<existing live Price>
   INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_10=<existing live Price>
   INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_20=<existing live Price>
@@ -464,6 +469,13 @@ public set as a whole, and the pre-call notice remains required.
   INSTEADLY_CALL_PACKS_TAX_DISPLAY=<owner-approved temporary tax display>
   ```
 
+  The temporary withdrawal gate is selected only by the launch authorization's
+  `withdrawal` section. Do not set `INSTEADLY_WITHDRAWALS_ENABLED` or
+  `INSTEADLY_WITHDRAWALS_APPROVAL_FILE` for the temporary launch: the flag selects the
+  final 7C gate, which refuses the still-provisional documents and does not fall back to
+  the temporary gate; an approval file with the flag off is rejected. The final gate
+  remains separate for the final exit.
+
   `INSTEADLY_DEMO_MODE`, the old test-phone variable, test-mode Stripe secrets/Price IDs
   and the old provisional notification policy/provider must not appear in the production
   environment. The strict loader must reject stale unknown variables; remove them rather
@@ -473,7 +485,8 @@ public set as a whole, and the pre-call notice remains required.
   config and the Admin credential file/ADC (`INSTEADLY_FIREBASE_CREDENTIALS_FILE`); the
   Stripe **live** secret/restricted key (`INSTEADLY_STRIPE_SECRET_KEY`) and the separate
   live pack webhook signing secret (`INSTEADLY_STRIPE_CREDITS_LIVE_WEBHOOK_SECRET`); the
-  owner authorization and temporary withdrawal approval files (non-secret, strict); any
+  owner authorization file including its temporary withdrawal coverage (non-secret,
+  strict; no separate temporary approval file); any
   owner-approved Google/Bing verification tokens (public).
   Keep the host layout root-only for `/etc/insteadly/secrets.env`, the base env readable
   only by the service, and verify with `systemctl show insteadly -p EnvironmentFiles`, never
@@ -524,7 +537,9 @@ public set as a whole, and the pre-call notice remains required.
   with the matching owner launch authorization and the exact temporary policy/terms
   versions; persist/print the temporary marker; keep the final 7C gate untouched. The
   temporary gate may open only the account/operator withdrawal workflow for this launch,
-  using the policy's current window and supported calculation version. Do not invent a
+  using the policy's current window and supported calculation version. The authorization's
+  `withdrawal_window_days` must equal the structured published `withdrawal_window_days` on
+  the refund-and-withdrawal page; a mismatch refuses startup. Do not invent a
   window, rounding rule, confirmation wording or immediate-performance copy. Email
   confirmations remain off; the durable in-account receipt/status remains available. The
   owner's launch authorization must name this coverage; without it, `call_packs.mode=live`
@@ -609,7 +624,7 @@ alert destination, backup destination, final period or notification copy is inve
 ## 6. Cutover, deployment, DNS and rollback
 
 **Preconditions:** the 7F code is merged from a clean release; the owner launch authorization
-and temporary withdrawal approval (if in scope) are present; the production Postgres target
+(including its temporary withdrawal coverage, if in scope) is present; the production Postgres target
 is verified clean and backed up; live Stripe `live-check` passes; production-origin auth
 smokes pass; rate-limit/owner risk inputs are recorded; the owner has accepted every
 deferred control listed in the authorization. The old 6F host is the demo, not production
@@ -875,9 +890,10 @@ not additional code PRs. Do not run them from this docs-only plan.
   position, temporary withdrawal wording and the pre-call/credit-use notice, and the
   page-by-page §4.1 note resolutions (keep caveat or approved replacement); final legal
   documents, DPIA/ROPA/DPA/TIA and counsel work remain later.
-- The **temporary withdrawal approval** (if the in-account function is used) matching the
-  published policy/terms, the policy window and the supported calculation version, with
-  `counsel_reviewed:false`; no new window/rule invented.
+- The **temporary withdrawal coverage in the launch authorization** (if the in-account
+  function is used) matching the published policy/terms, the structured policy window and
+  the supported calculation version, with `counsel_reviewed:false`; no new window/rule
+  invented and no separate temporary approval file.
 - **Stripe:** live secrets/Price IDs/webhook secret installed on the host; explicit Stripe
   Tax and invoice-creation choices; owner-approved tax display; confirmation that no VAT
   registration exists and that the AT account/IT operator tax treatment is accepted.

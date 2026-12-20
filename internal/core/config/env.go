@@ -367,6 +367,9 @@ var registry = map[string]setter{
 	"INSTEADLY_WITHDRAWALS_APPROVAL_FILE": {
 		apply: strSetter(func(c *Config, v string) { c.Withdrawals.ApprovalFile = v }),
 	},
+	"INSTEADLY_LAUNCH_AUTHORIZATION_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Launch.AuthorizationFile = v }),
+	},
 	"INSTEADLY_CALL_PACKS_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.CallPacks.Mode = v }),
 	},

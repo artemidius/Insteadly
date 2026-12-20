@@ -19,6 +19,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/catalogue"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/launch"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -34,6 +35,11 @@ type Site struct {
 	now       func() time.Time
 	origin    *url.URL
 	options   Options
+
+	// temporaryPublication is set only after the exact owner launch authorization has
+	// passed the production content gate. It affects presentation labels only; content
+	// remains internally provisional and finality checks never consult it.
+	temporaryPublication *launch.Authorization
 }
 
 // Options is the app's payment state passed into the public renderer. It is a small

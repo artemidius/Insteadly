@@ -23,8 +23,9 @@ credit entitlement.
 | `INSTEADLY_CALL_PACKS_INVOICE_CREATION` | empty | Explicit `enabled` or `disabled` owner/accountant choice for Stripe Checkout invoice creation. |
 | `INSTEADLY_CALL_PACKS_PRODUCT_TAX_CODE` | empty | Approved Stripe product tax code; required when `INSTEADLY_CALL_PACKS_STRIPE_TAX=enabled`. |
 | `INSTEADLY_CALL_PACKS_TAX_DISPLAY` | empty | Explicit owner/counsel-approved live tax display text; required in live and rendered on pricing/credits. No default or final copy is invented by code. |
-| `INSTEADLY_WITHDRAWALS_ENABLED` | `false` | Consumer withdrawal legal gate. Disabled means no HTTP route, no UI action and no operator workflow. Enabling requires the explicit approval record below; config alone is never legal approval. Live pack mode also requires this gate to be enabled, so a live key/Price setup alone cannot expose live checkout. |
-| `INSTEADLY_WITHDRAWALS_APPROVAL_FILE` | empty | Required owner/counsel approval record when withdrawals are enabled. Strict JSON: `policy_version`, `terms_version`, `calculation_version`, `withdrawal_window_days`, `approved_by`, `approved_at` (RFC3339). It must match the final (non-provisional) published refund/withdrawal policy and terms versions; the code does not create this record. |
+| `INSTEADLY_WITHDRAWALS_ENABLED` | `false` | Final consumer-withdrawal legal gate. Disabled means the final gate is off; enabling requires the explicit approval record below; config alone is never legal approval. Live pack mode requires either this final gate or the separate Stage 7F temporary gate selected by the launch authorization, so a live key/Price setup alone cannot expose live checkout. |
+| `INSTEADLY_WITHDRAWALS_APPROVAL_FILE` | empty | Required owner/counsel approval record when the final gate is enabled. Strict JSON: `policy_version`, `terms_version`, `calculation_version`, `withdrawal_window_days`, `approved_by`, `approved_at` (RFC3339). It must match the final (non-provisional) published refund/withdrawal policy and terms versions; the code does not create this record. Do not set it for the Stage 7F temporary path, whose coverage lives in the launch authorization. |
+| `INSTEADLY_LAUNCH_AUTHORIZATION_FILE` | empty | Stage 7F production-only strict owner launch authorization. No default; rejected outside production. It pins the legal pages/versions/identity, temporary note resolutions, market/offer IDs, deferred controls and optional temporary withdrawal coverage. See [the launch-authorization runbook](runbooks/launch-authorization.md). |
 
 Checkout additionally requires an active server-catalogue offer with a non-null test
 `stripe_price_id`, final tax treatment (`inclusive`/`exclusive`) and an enabled market with
@@ -246,10 +247,13 @@ tax setting, charge, refund or live provider call is enabled or claimed. See
 
 The consumer withdrawal workflow is implemented behind an explicit legal gate. By default
 no route is mounted and no button is rendered; the 7A public policy link is unchanged. The
-gate opens only from `INSTEADLY_WITHDRAWALS_ENABLED` plus an approval record whose policy,
-terms and calculation versions match the final published legal pages. The shipped
-refund/withdrawal policy is still provisional, so the function stays closed. No counsel
-approval, final wording or legal conclusion is created by this code.
+final gate opens only from `INSTEADLY_WITHDRAWALS_ENABLED` plus an approval record whose
+policy, terms and calculation versions match the final published legal pages. The shipped
+refund/withdrawal policy is still provisional, so the function stays closed. Stage 7F adds
+a separate temporary owner-authorized gate over the temporary published policy/terms and
+the structured published policy window, selected only by the launch authorization; the
+final gate remains unchanged. No counsel approval, final wording or legal conclusion is
+created by this code.
 
 Records (migration `0015_withdrawals.sql`, local and Postgres stores):
 

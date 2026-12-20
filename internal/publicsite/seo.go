@@ -69,7 +69,7 @@ func (s *Site) jsonLD(locale Locale, page *Page, indexable bool, canonical strin
 			if homePage := home; homePage != nil {
 				items := []any{
 					map[string]any{"@type": "ListItem", "position": 1, "name": siteName, "item": base + PagePath(locale.Code, homePage)},
-					map[string]any{"@type": "ListItem", "position": 2, "name": page.Title, "item": canonical},
+					map[string]any{"@type": "ListItem", "position": 2, "name": s.displayLegalTitle(locale.Code, page), "item": canonical},
 				}
 				graph = append(graph, map[string]any{"@type": "BreadcrumbList", "itemListElement": items})
 			}

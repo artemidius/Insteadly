@@ -184,11 +184,12 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 	if page == nil {
 		return view{}, fmt.Errorf("publicsite: render without page or not-found marker")
 	}
-	v.Title = resolveLegalTokens(page.Title, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
+	authorized := s.temporaryPublicationAuthorized(locale.Code, page)
+	v.Title = resolveLegalTokens(s.displayLegalTitle(locale.Code, page), s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
 	v.TitleAccent = resolveLegalTokens(page.TitleAccent, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
 	v.Eyebrow = resolveLegalTokens(page.Eyebrow, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
 	v.Lead = resolveLegalTokens(page.Lead, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
-	v.Description = resolveLegalTokens(page.Description, s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
+	v.Description = resolveLegalTokens(s.displayLegalDescription(locale.Code, page), s.content.Identity, messages["draft_token"], page.Reviewed && !page.Provisional)
 	v.DocumentTitle = v.Title
 	if v.TitleAccent != "" {
 		v.DocumentTitle += " " + v.TitleAccent
@@ -197,7 +198,7 @@ func (s *Site) buildView(locale Locale, page *Page, opts renderOptions) (view, e
 	v.Draft = !page.Reviewed
 	v.NotFound = false
 	v.Legal = page.Legal
-	v.Provisional = page.Provisional
+	v.Provisional = page.Provisional && !authorized
 	v.Version = page.Version
 	v.EffectiveDate = page.EffectiveDate
 	v.Hero = page.ID == "home"
@@ -285,7 +286,7 @@ func (s *Site) footerPageLinks(locale string, pages []*Page, current *Page) []li
 	links := make([]linkView, 0, len(pages))
 	for _, page := range pages {
 		links = append(links, linkView{
-			Label:   page.Title,
+			Label:   s.displayLegalTitle(locale, page),
 			Href:    PagePath(locale, page),
 			Current: current != nil && current.ID == page.ID,
 		})
@@ -323,6 +324,7 @@ func (s *Site) buildLinks(locale string, links []BlockLink, resolve func(string)
 
 func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messages map[string]string) []blockView {
 	draftToken := messages["draft_token"]
+	authorized := s.temporaryPublicationAuthorized(locale.Code, page)
 	resolve := func(text string) string {
 		return resolveLegalTokens(text, s.content.Identity, draftToken, page.Reviewed && !page.Provisional)
 	}
@@ -335,6 +337,9 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 		})
 	}
 	for _, block := range page.Blocks {
+		if authorized && block.Type == "provisional_notice" {
+			continue
+		}
 		bv := blockView{
 			Type:    block.Type,
 			Level:   block.Level,

@@ -31,6 +31,7 @@ live provider.
 | [demo-test-account-cleanup.md](demo-test-account-cleanup.md) | Blocked owner-authorized cleanup of the synthetic Firebase test identity and fresh-store demo-data pre-check |
 | [stripe-live.md](stripe-live.md) | Stage 7C PR1–PR3 live pack inputs (including least-privilege restricted `rk_live_` app key), webhook events, read-only readiness check, explicit withdrawal/refund execution and reconciliation, blocked owner/counsel gates; no live mode or live refund enabled |
 | [withdrawals.md](withdrawals.md) | Stage 7C PR2/PR3 withdrawal legal-gate inputs, operator approve/execute workflow, signed refund events, provider refund rows and reconciliation; blocked counsel/notification/live-acceptance gates; no real provider refund call |
+| [launch-authorization.md](launch-authorization.md) | Stage 7F-PR1 production-only owner launch-authorization file, temporary legal publication labels, §4.1 note resolutions and the separate temporary withdrawal gate; no owner record or deployment |
 | [notifications-production.md](notifications-production.md) | Stage 7E PR1 production notification approval/legal gate, versioned policy/category/template classification, preferences and one-click unsubscribe, signed Resend feedback and confirmation triggers; fail-closed while owner/counsel inputs are absent |
 
 Operator CLI mutations require the documented actor and safe reason/evidence inputs; audit

@@ -237,6 +237,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"rate_limits.enabled", "rate_limits.overrides_configured",
 		"rate_limits.trusted_proxies_configured",
 		"withdrawals.enabled", "withdrawals.approval_file_configured",
+		"launch.authorization_file_configured",
 	}
 	for _, k := range wantKeys {
 		if _, ok := summary[k]; !ok {
