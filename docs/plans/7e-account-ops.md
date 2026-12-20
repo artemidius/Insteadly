@@ -89,9 +89,16 @@ gate — not a production claim.
   state.
 - **Operations:** migration `0011` provided the loopback metrics registry and in-process
   rate-limit middleware; both are off by default. `/healthz` is a liveness/provider
-  summary, not a storage/migration readiness check. Rate-limit keys come from the session
-  user or `RemoteAddr`; behind the host reverse proxy anonymous requests can share the
-  proxy address. The existing plain backup/restore scripts ([backup](../../scripts/ops/pg-backup.sh),
+  summary, not a storage/migration readiness check. Stage 7E PR5 adds `/readyz` on the
+  same loopback metrics listener (store ping, exact Postgres migration set, optional
+  backup marker age), backup success-marker/age gauges with owner-supplied marker path and
+  max-age threshold, explicit trusted-proxy `X-Forwarded-For` handling (right-to-left,
+  spoofed prefixes ignored, malformed/oversized fallback to the peer), and a bounded
+  in-process bucket map. Production rate limits refuse a missing trusted-proxy list or
+  an unset per-class value; metrics, readiness, backup age and rate limits remain
+  default-off and no alert provider, threshold, on-call owner, monitoring account,
+  trusted-proxy address or final production rate-limit value is committed. The existing
+  plain backup/restore scripts ([backup](../../scripts/ops/pg-backup.sh),
   [restore](../../scripts/ops/pg-restore.sh)) remain interim local support; Stage 7E PR4
   adds the owner-supplied authenticated encryption/off-site wrapper capability
   ([encrypted backup](../../scripts/ops/pg-backup-encrypted.sh),
@@ -105,6 +112,8 @@ gate — not a production claim.
   [production-migration](../runbooks/production-migration.md),
   [backup-restore](../runbooks/backup-restore.md),
   [logs-metrics-alerts](../runbooks/logs-metrics-alerts.md),
+  [monitoring-rate-limits](../runbooks/monitoring-rate-limits.md),
+  [production-account-ops](../runbooks/production-account-ops.md),
   [secrets](../runbooks/secrets.md), [incident-kill-switch](../runbooks/incident-kill-switch.md)
   and [demo-deployment](../runbooks/demo-deployment.md) document the current behavior and
   open gates. They must be updated with the real production procedures, not only local

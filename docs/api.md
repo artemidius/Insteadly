@@ -554,10 +554,17 @@ financial rows with request references detached. `GET` is not used for export/do
 
 In-process rate limits (default off; `INSTEADLY_RATE_LIMITS_ENABLED`/`_JSON`) apply to
 route classes `auth`, `account`, `intake`, `checkout`, `export`, `support`,
-`support_intake`, `transcript` and `general`. A limited request returns `429` with a safe `rate_limited` code and
+`support_intake`, `transcript` and `general`. Authenticated requests are user-keyed;
+anonymous requests use the client IP. Client-IP headers are honored only when the
+immediate peer is in the explicit `INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES` IP/CIDR list,
+using the rightmost untrusted hop so a spoofed header prefix is ignored. The bucket map
+is bounded. A limited request returns `429` with a safe `rate_limited` code and
 `Retry-After`; limits are not an authorization boundary and existing durable call/credit
-caps remain. The loopback metrics listener (`/metrics`, default off) is a separate
-listener, not part of this API. Operator paths remain CLI-only: `cmd/insteadly-retention`
+caps remain. Production rate limits require the owner-supplied trusted-proxy list and an
+explicit value for every class; no final production values are committed. The loopback
+metrics listener (`/metrics`, default off) is a separate listener, not part of this API,
+and also serves the loopback `/readyz` readiness check (store ping, exact migration set
+and optional backup marker age). Operator paths remain CLI-only: `cmd/insteadly-retention`
 (plan/run/hold/deletion status), `cmd/insteadly-support` request list/intake/status/restrict/release/audit list and
 `cmd/insteadly-credits report`. Support-request event history is retained support audit
 and is included in the account-deletion `support_audit` proof; the owner export's

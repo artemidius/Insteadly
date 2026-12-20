@@ -82,8 +82,9 @@ launch record, not a checkout change.
   not close any production/pilot gate.
 - [ ] **Operations/deployment:** production deployment, data region, secret store and
   rotation, backup schedule/encryption/off-site storage, production restore drill,
-  monitoring/alert routing/on-call, trusted-proxy and distributed rate limits. Metrics/
-  rate limits remain default-off/local and 5B backup evidence is local only.
+  monitoring/alert routing/on-call, owner-supplied trusted-proxy/rate-limit values and
+  distributed rate limits. Metrics/rate limits remain default-off/local and 5B backup
+  evidence is local only.
 - [ ] **Payments/credits:** live Stripe mode, tax/consumer/refund/chargeback/dispute/
   receipt evidence, live-provider reconciliation and published credit/refund/expiry
   terms. No live payment was made by 5C.

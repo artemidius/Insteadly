@@ -52,6 +52,39 @@ target. A tampered artifact, wrong key or missing key fails closed before restor
 leaves no temporary plaintext. Neither wrapper prints the DSN, keys, destination or other
 secret values.
 
+## Backup success marker and backup age (owner threshold)
+
+The owner may set `INSTEADLY_BACKUP_MARKER_FILE` to a private path. The plain backup
+writes one UTC RFC3339 timestamp there only after `pg_dump` succeeds; the encrypted
+wrapper suppresses that inner marker and writes the marker only after encryption,
+verification and the off-site put all succeed. A failed backup leaves the previous marker
+unchanged and creates none on a first run.
+
+The service reads the same marker path plus the owner-supplied
+`INSTEADLY_BACKUP_MAX_AGE` (a positive duration; no default is committed) when the
+loopback metrics listener is enabled. `/readyz` reports backup `ok`, `stale` or `missing`
+and `/metrics` exposes `insteadly_backup_last_success_timestamp_seconds` and
+`insteadly_backup_age_seconds`. The marker path, threshold, backup timer environment and
+alert route are owner/ops gates; this repository does not install or change the timer.
+The full enablement order and alert classes are in
+[logs-metrics-alerts.md](logs-metrics-alerts.md) and
+[monitoring-rate-limits.md](monitoring-rate-limits.md).
+
+```bash
+# Owner-supplied environment for the backup timer (path is site-specific).
+INSTEADLY_BACKUP_MARKER_FILE=<owner-chosen-marker-path> \
+INSTEADLY_BACKUP_CRYPT_CMD=<owner-supplied-encryption-command> \
+INSTEADLY_BACKUP_OFFSITE_CMD=<owner-supplied-off-site-command> \
+INSTEADLY_PG_BACKUP_DSN='<dsn>' \
+scripts/ops/pg-backup-encrypted.sh \
+  --file /secure/insteadly/insteadly_prod.dump.enc --offsite-label insteadly_prod-<label>
+
+# Service environment (owner supplies the max age).
+INSTEADLY_METRICS_ENABLED=true
+INSTEADLY_BACKUP_MARKER_FILE=<owner-chosen-marker-path>
+INSTEADLY_BACKUP_MAX_AGE=<owner-chosen-duration>
+```
+
 ```bash
 # Environment includes the service/owner secret store; the commands own keys/destination.
 INSTEADLY_BACKUP_CRYPT_CMD=<owner-supplied-encryption-command> \
@@ -90,6 +123,8 @@ and proves the wrapper refuses a non-empty target and missing owner commands. It
 checks that restore without `--confirm` is refused, a missing env DSN fails closed,
 tampered ciphertext, wrong-key and missing-key restores fail before touching the target
 or leaving temporary plaintext, and no script output contains the DSN/password/key. It
+also verifies the success marker is written only after the plain dump or the encrypted
+off-site put and is absent after failures. It
 uses no production credentials or data and is still local synthetic evidence, not the
 production drill.
 

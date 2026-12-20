@@ -34,6 +34,8 @@ var families = []family{
 	{"insteadly_support_access_total", "Support access results.", "counter", []string{"result"}},
 	{"insteadly_payment_events_total", "Payment events by type and result.", "counter", []string{"type", "result"}},
 	{"insteadly_purchases_needs_review", "Purchases needing review.", "gauge", nil},
+	{"insteadly_backup_last_success_timestamp_seconds", "Unix timestamp of the last successful backup marker, or 0 when absent.", "gauge", nil},
+	{"insteadly_backup_age_seconds", "Age in seconds of the last successful backup marker.", "gauge", nil},
 }
 
 var familyByName = func() map[string]family {

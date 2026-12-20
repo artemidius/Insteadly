@@ -55,6 +55,7 @@ type Config struct {
 	Retention       Retention
 	Withdrawals     Withdrawals
 	Metrics         Metrics
+	Backup          Backup
 	RateLimits      RateLimits
 	Log             Log
 }
@@ -421,11 +422,22 @@ type Metrics struct {
 	Addr    string
 }
 
+// Backup configures the optional owner/ops-supplied backup success marker read by the
+// loopback readiness check and backup-age metric. MaxAge is an owner threshold with no
+// default; it is required when a marker is configured.
+type Backup struct {
+	MarkerFile string
+	MaxAge     time.Duration
+}
+
 // RateLimits configures the in-process HTTP rate-limit middleware. It defaults off so
-// existing behavior/tests are unchanged. JSON holds per-class overrides.
+// existing behavior/tests are unchanged. JSON holds per-class overrides. TrustedProxies
+// is the explicit comma-separated IP/CIDR list whose X-Forwarded-For headers are
+// trusted; empty trusts no proxy.
 type RateLimits struct {
-	Enabled bool
-	JSON    string
+	Enabled        bool
+	JSON           string
+	TrustedProxies string
 }
 
 // Log configures structured logging.
@@ -593,6 +605,9 @@ func (c Config) Validate() error {
 	if err := c.validateStage5B(); err != nil {
 		return err
 	}
+	if err := c.ValidateMonitoring(); err != nil {
+		return err
+	}
 	if err := c.ValidateProductionGates(); err != nil {
 		return err
 	}
@@ -618,6 +633,42 @@ func (c Config) ValidateProductionGates() error {
 	}
 	if err := validatePublicURL(c.HTTP.PublicURL); err != nil {
 		return err
+	}
+	return nil
+}
+
+// ValidateMonitoring enforces the Stage 7E monitoring/rate-limit configuration contract:
+// the backup marker requires a positive owner threshold and the metrics listener; trusted
+// proxies must parse; production rate limits require explicit proxy and per-class values.
+// The values themselves (threshold, proxy addresses, limits) are owner/ops inputs.
+func (c Config) ValidateMonitoring() error {
+	if _, err := ratelimit.ParseTrustedProxies(c.RateLimits.TrustedProxies); err != nil {
+		return fmt.Errorf("config: rate_limits.trusted_proxies: %w", err)
+	}
+	marker := strings.TrimSpace(c.Backup.MarkerFile)
+	switch {
+	case c.Backup.MaxAge < 0:
+		return fmt.Errorf("config: backup.max_age: must be positive")
+	case marker != "" && c.Backup.MaxAge <= 0:
+		return fmt.Errorf("config: backup.max_age: required when backup.marker_file is set")
+	case marker == "" && c.Backup.MaxAge > 0:
+		return fmt.Errorf("config: backup.max_age requires backup.marker_file")
+	case marker != "" && !c.Metrics.Enabled:
+		return fmt.Errorf("config: backup.marker_file requires metrics.enabled")
+	}
+	if c.Environment == "production" && c.RateLimits.Enabled {
+		overrides, err := ratelimit.ParseOverrides(c.RateLimits.JSON)
+		if err != nil {
+			return fmt.Errorf("config: rate_limits.json: %w", err)
+		}
+		if strings.TrimSpace(c.RateLimits.TrustedProxies) == "" {
+			return fmt.Errorf("config: rate_limits.trusted_proxies: required for production rate limits behind the reverse proxy")
+		}
+		for _, class := range ratelimit.Classes() {
+			if _, ok := overrides[class]; !ok {
+				return fmt.Errorf("config: rate_limits.json: production requires an explicit limit for class %q", class)
+			}
+		}
 	}
 	return nil
 }
@@ -1735,7 +1786,10 @@ func (c Config) Summary() map[string]any {
 		"withdrawals.approval_file_configured":    strings.TrimSpace(c.Withdrawals.ApprovalFile) != "",
 		"metrics.enabled":                         c.Metrics.Enabled,
 		"metrics.addr":                            c.Metrics.Addr,
+		"backup.marker_file_configured":           strings.TrimSpace(c.Backup.MarkerFile) != "",
+		"backup.max_age":                          c.Backup.MaxAge.String(),
 		"rate_limits.enabled":                     c.RateLimits.Enabled,
 		"rate_limits.overrides_configured":        strings.TrimSpace(c.RateLimits.JSON) != "",
+		"rate_limits.trusted_proxies_configured":  strings.TrimSpace(c.RateLimits.TrustedProxies) != "",
 	}
 }

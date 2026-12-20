@@ -343,3 +343,101 @@ are not production restore evidence.
 
 No production host, database, backup destination, key or credential was touched. No
 production migration or restore was run, and 7E remains open.
+
+---
+
+# Stage 7E PR5 — monitoring, readiness and rate limits evidence
+
+**Scope:** Stage 7E PR5 code only. Production is **not** enabled: no alert provider,
+alert destination, on-call owner, threshold, monitoring account, trusted-proxy address,
+nginx/host change or final production rate-limit value was chosen or installed. No
+production host, database, monitoring account, alert or backup timer was touched; the
+plan's 2026-12-20 host facts were not rechecked. Metrics/readiness, backup age and rate
+limits remain default-off production paths behind the owner/ops gates below.
+
+## What is implemented (code, not approval)
+
+- The separate loopback metrics listener now serves `GET /readyz` beside `/metrics`
+  (only when `INSTEADLY_METRICS_ENABLED=true` with a loopback address). Readiness returns
+  fixed JSON check codes and `backup_age_seconds`: the configured store is pinged;
+  Postgres requires the exact compiled applied migration set (drift returns `503`/`drift`,
+  else `unavailable`/`unchecked` when storage is down); local storage reports migrations
+  as `not_applicable`. `/healthz` is unchanged as the API liveness/provider summary. No
+  row data, email, token, path or secret is returned.
+- Backup freshness is observable: the plain backup script writes an RFC3339 UTC success
+  marker after `pg_dump`; the encrypted wrapper suppresses the inner marker and writes it
+  only after encryption verification and the off-site put. Failures leave the previous
+  marker (or none). The service reads `INSTEADLY_BACKUP_MARKER_FILE` with the
+  owner-supplied `INSTEADLY_BACKUP_MAX_AGE` (positive threshold required with the marker;
+  marker requires the metrics listener). `/readyz` reports `backup=ok/stale/missing` and
+  `/metrics` exposes fixed `insteadly_backup_last_success_timestamp_seconds` and
+  `insteadly_backup_age_seconds` gauges (missing marker: timestamp `0`, age `NaN`). No
+  marker path, threshold, timer change or alert route is committed.
+- Rate limits are proxy-aware and bounded. `INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES` is an
+  explicit comma-separated IP/CIDR list; `X-Forwarded-For` is honored only when the
+  immediate peer matches it, is parsed right-to-left so a client-supplied prefix cannot
+  select the bucket, and malformed/oversized headers fall back to the peer. Untrusted
+  peers ignore the header entirely; authenticated requests stay user-keyed. The bucket
+  map is capped at 10000 entries with expired sweeping and batch eviction of the
+  nearest-reset entries. A limited request is the existing clean JSON `429` with
+  `rate_limited` and `Retry-After`; limits remain non-security-boundary with durable
+  call/credit caps. In production, enabling rate limits refuses a missing trusted-proxy
+  list or a missing explicit value for any class (`auth`, `account`, `intake`, `checkout`,
+  `export`, `support`, `support_intake`, `transcript`, `general`); no final value is
+  invented.
+- `insteadly-preflight` reports `backup.marker_file_configured`, `backup.max_age` and
+  `rate_limits.trusted_proxies_configured` (presence/state only). README/API/architecture
+  docs and the
+  [logs-metrics-alerts](../../runbooks/logs-metrics-alerts.md),
+  [monitoring-rate-limits](../../runbooks/monitoring-rate-limits.md),
+  [production-account-ops](../../runbooks/production-account-ops.md) and
+  [backup-restore](../../runbooks/backup-restore.md) runbooks document the enablement
+  order, alert classes and remaining owner gates. No alert provider or thresholds are
+  shipped.
+
+## Local verification (all observed on this host, 2026-12-20)
+
+| Command | Result |
+|---|---|
+| `gofmt -l .` | clean |
+| `go vet ./...` | pass |
+| `go test -count=1 ./...` | pass (all packages; includes preflight) |
+| `go test -race -count=1 ./...` | pass |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (synthetic containers; includes real Postgres readiness DB-down/migration-drift) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass (includes marker success/failure/off-site-failure checks) |
+| `go test -count=1 ./cmd/insteadly-preflight` | pass; a temporary local-store smoke printed `local_preflight=ok` with the new backup/trusted-proxy presence lines |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 168 tests; Vite build pass) |
+| `cd web && npx playwright test` | pass (131 tests, loopback fixtures only) |
+| `CGO_ENABLED=0 go build -trimpath ./...` and the `-tags webembed` binary build | pass |
+| `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
+
+`make` itself remains unavailable on this host because the Xcode 16.2 command-line shim
+breaks the `make` binary; the equivalent direct commands were run. E2E evidence images
+that the suite regenerated were restored rather than committed.
+
+New regression tests cover: trusted-proxy parsing (IP/CIDR, IPv6, hostname/malformed/
+zone/empty entry refusal), trusted and untrusted peers, right-to-left chain handling that
+ignores a spoofed prefix, IPv6 client buckets, malformed-header peer fallback, `429`
+`rate_limited`/`Retry-After`, bounded bucket eviction and expiry cleanup; monitoring
+config defaults/validation and the production trusted-proxy/per-class gate; local readiness
+with backup age `ok`/`stale`/`missing`, backup gauge values and the missing-marker `NaN`,
+migration-drift/store-down check codes, and a real Postgres container proving initial
+`ok`, exact-set drift `503`, recovery, then closed-pool storage `503`; backup script
+marker written only on plain success and encrypted off-site success and absent on failed
+dump/off-site put; and preflight presence output. All are local synthetic evidence, not a
+production alert, proxy, backup, readiness or rate-limit acceptance.
+
+## Production host facts and blocked rows
+
+| Required input / exit item | Status |
+|---|---|
+| Alert destination/provider, on-call owner, thresholds, log/metric retention and monitoring dependencies | **BLOCKED** — no provider, route, threshold or name invented or installed |
+| Monitoring account/scrape path, live scrape and one received/acknowledged test alert | **BLOCKED** — no monitoring account or live alert was created |
+| Production backup marker path, `INSTEADLY_BACKUP_MAX_AGE`, timer environment change and encrypted off-site target | **BLOCKED** — code/script capability and owner threshold only; current local plain 14-day backup remains interim |
+| Trusted reverse-proxy addresses and the nginx `X-Forwarded-For` overwrite change | **BLOCKED** — no host/nginx configuration was touched |
+| Final production per-class rate-limit values | **BLOCKED** — no production value was committed; all classes must be supplied by owner/ops |
+| Production monitoring/readiness/rate-limit enablement and the 7E exit criteria | **BLOCKED** — production remains disabled and 7E remains open |
+
+No production host, database, monitoring account, alert route, proxy configuration,
+backup timer, key or credential was touched. No production rate limit, alert, readiness or
+backup-age claim is made.
