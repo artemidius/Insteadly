@@ -766,6 +766,12 @@ export interface SupportRequestMetadata {
   last_reason_code?: string
 }
 
+export interface SupportNotice {
+  version: string
+  status: 'provisional' | 'approved'
+  text: string
+}
+
 export interface SupportRequestMessage {
   id: string
   message: string

@@ -2,6 +2,7 @@ package dataprivacy
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -57,5 +58,27 @@ func TestExportIncludesOwnSupportRequestsOnlyWhenApproved(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("approved export leaked other user's support request %q", forbidden)
 		}
+	}
+
+	// Support-request event history is retained support audit and follows the existing
+	// content-free audit-summaries export scope choice.
+	f.svc.Policy.Export.IncludeSupportAuditSummaries = true
+	data, _, err = f.svc.Export(ctx, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document ExportDocument
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range document.SupportAudit {
+		if event.Action == "submitted" && event.SubjectType == domain.SupportSubjectSupportRequest &&
+			event.ActorRole == "owner" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("export support audit summaries missing request event: %+v", document.SupportAudit)
 	}
 }

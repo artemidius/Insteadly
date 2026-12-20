@@ -307,6 +307,9 @@ var registry = map[string]setter{
 	"INSTEADLY_SUPPORT_MAX_GRANT_TTL": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Support.MaxGrantTTL = v }),
 	},
+	"INSTEADLY_SUPPORT_NOTICE_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Support.NoticeFile = v }),
+	},
 	"INSTEADLY_RETENTION_ENABLED": {
 		apply: boolSetter(func(c *Config, v bool) { c.Retention.Enabled = v }),
 	},

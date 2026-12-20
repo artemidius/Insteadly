@@ -308,3 +308,82 @@ func TestSupportRequestOperatorIntakeAndStatusActions(t *testing.T) {
 		t.Fatalf("audit leaked message content: %s", auditJSON)
 	}
 }
+
+func TestSupportWriteAuditIsAtomicAndDuplicateRetriesAreAudited(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.bootstrapAndStaff(t)
+	input := support.OperatorRequestInput{
+		ActorID: f.agent, UserID: f.owner, Category: domain.SupportCategoryCall,
+		Message: "atomic sentinel", Source: domain.SupportRequestSourceEmail,
+		Evidence: "mail-ref-atomic", IdempotencyKey: "atomic-key-1",
+	}
+	f.store.failAudit = true
+	if _, _, err := f.svc.RecordOperatorRequest(ctx, input); err == nil {
+		t.Fatal("operator intake succeeded while audit append failed")
+	}
+	if len(f.store.requests) != 0 || len(f.store.events) != 0 {
+		t.Fatalf("audit failure left a committed request/event: requests=%d events=%d", len(f.store.requests), len(f.store.events))
+	}
+	f.store.failAudit = false
+	recorded, duplicate, err := f.svc.RecordOperatorRequest(ctx, input)
+	if err != nil || duplicate {
+		t.Fatalf("intake after audit recovery = %+v, %v, %v", recorded, duplicate, err)
+	}
+	intakeAudits := func() int {
+		count := 0
+		for _, event := range f.store.audit {
+			if event.Action == "support.request.intake" && event.Outcome == "allowed" {
+				count++
+			}
+		}
+		return count
+	}
+	if got := intakeAudits(); got != 1 {
+		t.Fatalf("intake audit rows = %d, want 1", got)
+	}
+	again, duplicate, err := f.svc.RecordOperatorRequest(ctx, input)
+	if err != nil || !duplicate || again.ID != recorded.ID {
+		t.Fatalf("duplicate retry = %+v, %v, %v", again, duplicate, err)
+	}
+	if got := intakeAudits(); got != 2 {
+		t.Fatalf("duplicate retry audit rows = %d, want 2", got)
+	}
+	adminInput := input
+	adminInput.ActorID = f.admin
+	second, duplicate, err := f.svc.RecordOperatorRequest(ctx, adminInput)
+	if err != nil || !duplicate || second.ID != recorded.ID {
+		t.Fatalf("second-operator duplicate = %+v, %v, %v", second, duplicate, err)
+	}
+	if got := intakeAudits(); got != 3 {
+		t.Fatalf("second-operator duplicate audit rows = %d, want 3", got)
+	}
+
+	f.store.failAudit = true
+	if _, err := f.svc.UpdateRequestStatus(ctx, support.RequestStatusInput{
+		ActorID: f.agent, RequestID: recorded.ID, Status: domain.SupportRequestStatusUnderReview,
+		ReasonCode: domain.SupportReasonTriage,
+	}); err == nil {
+		t.Fatal("status action succeeded while audit append failed")
+	}
+	if got := f.store.requests[recorded.ID].Status; got != domain.SupportRequestStatusReceived {
+		t.Fatalf("audit failure committed status %q", got)
+	}
+	f.store.failAudit = false
+	updated, err := f.svc.UpdateRequestStatus(ctx, support.RequestStatusInput{
+		ActorID: f.agent, RequestID: recorded.ID, Status: domain.SupportRequestStatusUnderReview,
+		ReasonCode: domain.SupportReasonTriage,
+	})
+	if err != nil || updated.Status != domain.SupportRequestStatusUnderReview {
+		t.Fatalf("status retry after audit recovery = %+v, %v", updated, err)
+	}
+	statusAudits := 0
+	for _, event := range f.store.audit {
+		if event.Action == "support.request.status" && event.Outcome == "allowed" {
+			statusAudits++
+		}
+	}
+	if statusAudits != 1 {
+		t.Fatalf("status audit rows = %d, want 1", statusAudits)
+	}
+}

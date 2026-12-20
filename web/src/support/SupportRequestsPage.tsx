@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, errorMessage } from '../api'
 import { useI18n } from '../i18n'
 import { PageHeader } from '../shell/AppShell'
-import type { SupportRequestCategory, SupportRequestRecord } from '../types'
+import type { SupportNotice, SupportRequestCategory, SupportRequestRecord } from '../types'
 
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -24,6 +24,7 @@ const categories: SupportRequestCategory[] = [
 export function SupportRequestsPage() {
   const { t, formatDateTime } = useI18n()
   const [requests, setRequests] = useState<SupportRequestRecord[] | null>(null)
+  const [notice, setNotice] = useState<SupportNotice | null>(null)
   const [loading, setLoading] = useState(true)
   const [unavailable, setUnavailable] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -38,7 +39,9 @@ export function SupportRequestsPage() {
     setLoading(true)
     setError(null)
     try {
-      setRequests(await api.supportRequests())
+      const result = await api.supportRequests()
+      setRequests(result.requests)
+      setNotice(result.notice ?? null)
       setUnavailable(false)
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.code === 'not_found')) {
@@ -113,13 +116,21 @@ export function SupportRequestsPage() {
                   id="support-request-message"
                   value={message}
                   maxLength={2000}
-                  aria-describedby="support-request-message-notice"
+                  aria-describedby={notice ? 'support-request-message-notice' : undefined}
                   onChange={(event) => setMessage(event.target.value)}
                 />
               </div>
-              <p id="support-request-message-notice" className="muted" role="note">
-                {t('support_request_message_notice')}
-              </p>
+              {notice && (
+                <p
+                  id="support-request-message-notice"
+                  className="muted"
+                  role="note"
+                  data-notice-status={notice.status}
+                  data-notice-version={notice.version}
+                >
+                  {notice.text}
+                </p>
+              )}
               {submitError && (
                 <p role="alert" className="error">
                   {submitError}

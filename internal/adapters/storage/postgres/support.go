@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
@@ -197,7 +198,39 @@ func scanSupportRequest(row pgx.Row) (domain.SupportRequest, error) {
 	return req, err
 }
 
+type operatorAuditExecer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+func insertOperatorAudit(ctx context.Context, exec operatorAuditExecer, event domain.OperatorAuditEvent) error {
+	metadata := "{}"
+	if len(event.Metadata) > 0 {
+		data, err := json.Marshal(event.Metadata)
+		if err != nil {
+			return fmt.Errorf("postgres support: encode audit metadata: %w", err)
+		}
+		metadata = string(data)
+	}
+	_, err := exec.Exec(ctx, `
+		INSERT INTO operator_audit_events
+			(id, occurred_at, actor_kind, actor_user_id, actor_role, action, subject_type, subject_id,
+			 grant_id, request_id, outcome, reason_code, metadata)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)`,
+		event.ID, event.OccurredAt.UTC(), event.ActorKind, string(event.ActorUserID), event.ActorRole,
+		event.Action, event.SubjectType, event.SubjectID, event.GrantID, event.RequestID,
+		event.Outcome, event.ReasonCode, metadata)
+	return err
+}
+
 func (s *Store) CreateSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error) {
+	return s.createSupportRequest(ctx, request, event, nil)
+}
+
+func (s *Store) CreateSupportRequestWithAudit(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) (domain.SupportRequest, bool, error) {
+	return s.createSupportRequest(ctx, request, event, &audit)
+}
+
+func (s *Store) createSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent, audit *domain.OperatorAuditEvent) (domain.SupportRequest, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return domain.SupportRequest{}, false, err
@@ -222,6 +255,12 @@ func (s *Store) CreateSupportRequest(ctx context.Context, request domain.Support
 		if err != nil {
 			return domain.SupportRequest{}, false, err
 		}
+		if audit != nil {
+			audit.SubjectID = existing.ID
+			if err := insertOperatorAudit(ctx, tx, *audit); err != nil {
+				return domain.SupportRequest{}, false, err
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return domain.SupportRequest{}, false, err
 		}
@@ -238,12 +277,17 @@ func (s *Store) CreateSupportRequest(ctx context.Context, request domain.Support
 		event.Action, event.ReasonCode, event.CreatedAt.UTC()); err != nil {
 		return domain.SupportRequest{}, false, err
 	}
+	if audit != nil {
+		audit.SubjectID = request.ID
+		if err := insertOperatorAudit(ctx, tx, *audit); err != nil {
+			return domain.SupportRequest{}, false, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.SupportRequest{}, false, err
 	}
 	return request, false, nil
 }
-
 func (s *Store) ListSupportRequestsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error) {
 	if limit <= 0 {
 		limit = 100
@@ -338,6 +382,14 @@ func (s *Store) GetSupportRequestMessage(ctx context.Context, id string) (string
 }
 
 func (s *Store) TransitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error {
+	return s.transitionSupportRequest(ctx, id, fromStatuses, toStatus, reasonCode, actor, at, closedAt, event, nil)
+}
+
+func (s *Store) TransitionSupportRequestWithAudit(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) error {
+	return s.transitionSupportRequest(ctx, id, fromStatuses, toStatus, reasonCode, actor, at, closedAt, event, &audit)
+}
+
+func (s *Store) transitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent, audit *domain.OperatorAuditEvent) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -369,27 +421,40 @@ func (s *Store) TransitionSupportRequest(ctx context.Context, id string, fromSta
 		event.Action, event.ReasonCode, event.CreatedAt.UTC()); err != nil {
 		return err
 	}
+	if audit != nil {
+		audit.SubjectID = id
+		if err := insertOperatorAudit(ctx, tx, *audit); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
 
-func (s *Store) AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error {
-	metadata := "{}"
-	if len(event.Metadata) > 0 {
-		data, err := json.Marshal(event.Metadata)
-		if err != nil {
-			return fmt.Errorf("postgres support: encode audit metadata: %w", err)
-		}
-		metadata = string(data)
+func (s *Store) ListSupportRequestEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error) {
+	if limit <= 0 {
+		limit = 200
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO operator_audit_events
-			(id, occurred_at, actor_kind, actor_user_id, actor_role, action, subject_type, subject_id,
-			 grant_id, request_id, outcome, reason_code, metadata)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)`,
-		event.ID, event.OccurredAt.UTC(), event.ActorKind, string(event.ActorUserID), event.ActorRole,
-		event.Action, event.SubjectType, event.SubjectID, event.GrantID, event.RequestID,
-		event.Outcome, event.ReasonCode, metadata)
-	return err
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, request_id, user_id, actor, actor_kind, action, reason_code, created_at
+		FROM support_request_events WHERE user_id=$1
+		ORDER BY created_at DESC, id DESC LIMIT $2`, string(userID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.SupportRequestEvent, 0)
+	for rows.Next() {
+		var event domain.SupportRequestEvent
+		if err := rows.Scan(&event.ID, &event.RequestID, &event.UserID, &event.Actor,
+			&event.ActorKind, &event.Action, &event.ReasonCode, &event.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, event)
+	}
+	return out, rows.Err()
+}
+func (s *Store) AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error {
+	return insertOperatorAudit(ctx, s.pool, event)
 }
 
 // ListOperatorAuditForUser returns content-free audit rows whose subject is owned by

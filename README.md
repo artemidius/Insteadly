@@ -76,9 +76,13 @@ operator email/post intake for the current public contact `contact@insteadly.org
 mail send), a staff queue that lists metadata through the existing allowlist, audited
 expiry-scoped message reads through a `support_request`/`message` JIT grant, fixed-code
 status actions and the `support_request` retention class (retained, with no invented
-period). `home`/staff UI and the `insteadly-support` CLI are updated. Production support
-and legal gates remain fail-closed; no staff identity/credential, mailbox credential,
-real email, retention period or production enablement is added.
+period). `home`/staff UI and the `insteadly-support` CLI are updated. Customer notice copy
+is an explicitly versioned artifact (`INSTEADLY_SUPPORT_NOTICE_FILE`); no built-in notice
+is shipped and the committed fixture is clearly provisional/non-production. Operator
+intake/status writes commit their audit atomically; support-request events are retained
+`support_audit`. Production support and legal gates remain fail-closed; no staff
+identity/credential, mailbox credential, real email, retention period or production
+enablement is added.
 
 **MVP Stage 4A (call-request scheduling, credit integration, structured outcomes and
 appointments) is merged ([PR #32](https://github.com/artemidius/Insteadly/pull/32),

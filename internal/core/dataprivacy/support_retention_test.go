@@ -13,15 +13,32 @@ func TestSupportRequestClassIsRetainedWithProofAndNotPurged(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	requests := &support.Service{Store: f.store, Now: func() time.Time { return f.now }}
-	if _, _, err := requests.SubmitRequest(ctx, support.RequestInput{
+	created, _, err := requests.SubmitRequest(ctx, support.RequestInput{
 		UserID: f.user.ID, Category: domain.SupportCategoryPrivacy,
 		Message: "SENTINEL_RETENTION_SUPPORT", IdempotencyKey: "retention-support-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requests.UpdateRequestStatus(ctx, support.RequestStatusInput{
+		ActorID: domain.UserID("privacy-admin"), RequestID: created.ID,
+		Status: domain.SupportRequestStatusUnderReview, ReasonCode: domain.SupportReasonTriage,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.store.CountUserClass(ctx, f.user.ID, domain.DataClassSupportRequests); err != nil || n != 1 {
 		t.Fatalf("support request count = %d, %v", n, err)
 	}
+
+	requestEvents, err := f.store.ListSupportRequestEventsForUser(ctx, f.user.ID, 100000)
+	if err != nil || len(requestEvents) != 2 {
+		t.Fatalf("support request events = %d, %v", len(requestEvents), err)
+	}
+	operatorAudit, err := f.store.ListOperatorAuditForUser(ctx, f.user.ID, 100000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedSupportAudit := len(operatorAudit) + len(requestEvents)
 
 	plan, err := f.svc.Plan(ctx, f.user.ID)
 	if err != nil {
@@ -57,13 +74,25 @@ func TestSupportRequestClassIsRetainedWithProofAndNotPurged(t *testing.T) {
 		t.Fatalf("deletion state = %s", req.DataState)
 	}
 	proof := false
+	supportAuditProof := false
 	for _, step := range steps {
 		if step.DataClass == domain.DataClassSupportRequests {
 			proof = step.State == domain.DeletionStepRetained && step.RowsRetained == 1
 		}
+		if step.DataClass == domain.DataClassSupportAudit {
+			supportAuditProof = step.State == domain.DeletionStepRetained &&
+				step.RowsRetained == expectedSupportAudit
+		}
 	}
 	if !proof {
 		t.Fatalf("support_request retained proof missing: %+v", steps)
+	}
+	if !supportAuditProof {
+		t.Fatalf("support audit proof does not include request events (want %d rows): %+v", expectedSupportAudit, steps)
+	}
+	afterEvents, err := f.store.ListSupportRequestEventsForUser(ctx, f.user.ID, 100000)
+	if err != nil || len(afterEvents) != len(requestEvents) {
+		t.Fatalf("support request events after deletion = %d, %v", len(afterEvents), err)
 	}
 	if n, err := f.store.CountUserClass(ctx, f.user.ID, domain.DataClassSupportRequests); err != nil || n != 1 {
 		t.Fatalf("support request was purged = %d, %v", n, err)

@@ -459,6 +459,9 @@ func (s *Service) processDeletion(ctx context.Context, userID domain.UserID, now
 					if events, err := s.Support.ListOperatorAuditForUser(ctx, userID, 100000); err == nil {
 						retained = len(events)
 					}
+					if events, err := s.Support.ListSupportRequestEventsForUser(ctx, userID, 100000); err == nil {
+						retained += len(events)
+					}
 				}
 			}
 			_ = s.Store.SaveDeletionStep(ctx, domain.AccountDeletionStep{

@@ -44,6 +44,9 @@ type Service struct {
 	Restrictions ports.AccountRestrictionStore
 	Metrics      *metrics.Registry
 	Log          *slog.Logger
+	// Notice is the explicitly versioned customer intake notice artifact. Nil means no
+	// customer copy is shown; the code has no default notice text.
+	Notice *Notice
 }
 
 func (s *Service) now() time.Time {

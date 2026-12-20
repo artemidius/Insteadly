@@ -785,9 +785,16 @@ receipt and optional bounded message, operator email/post intake, the staff queu
 fixed-code status actions (`migrations/0018`, local/Postgres stores). Staff queue
 metadata is an active-operator read with no message; message content requires the
 existing JIT grant with subject `support_request` and scope `message`, is audited before
-return and is never in audit metadata or logs. The operator CLI `cmd/insteadly-support`
-records mailbox intake and status actions; no staff credential, mailbox send, free-text
-search, bulk export or attachment path is added. Support stays refused in production.
+return and is never in audit metadata or logs. Operator mailbox intake/status writes commit
+their operator audit row in the same store transaction; a failed audit rolls back the
+write. Support-request event history is appended immutably, classified as `support_audit`
+(counted by the account-deletion proof), and has no request-row foreign key so it survives
+a later approved request deletion. Customer notice copy is an explicitly versioned
+artifact loaded via `INSTEADLY_SUPPORT_NOTICE_FILE`; there is no built-in notice and
+unapproved/provisional artifacts are refused in production. The operator CLI
+`cmd/insteadly-support` records mailbox intake and status actions; no staff credential,
+mailbox send, free-text search, bulk export or attachment path is added. Support stays
+refused in production.
 
 Composition (`app.New`) only builds the notification service when
 `notifications.enabled` plus a valid policy are present (the only committed one is the

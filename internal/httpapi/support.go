@@ -240,7 +240,11 @@ func (a *API) supportRequests(w http.ResponseWriter, r *http.Request) {
 		a.writeSupportError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"requests": requests})
+	body := map[string]any{"requests": requests}
+	if notice := a.app.Support.IntakeNotice(); notice != nil {
+		body["notice"] = notice
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (a *API) supportQueue(w http.ResponseWriter, r *http.Request) {

@@ -131,6 +131,114 @@ func TestStage7ESupportRequestStoreServiceGrantAuditAndTriggers(t *testing.T) {
 		t.Fatal("metadata-scoped support_request grant was accepted by the schema")
 	}
 
+	// The append-only request event history is classified as support audit and remains
+	// available to the proof/export paths.
+	requestEvents, err := store.ListSupportRequestEventsForUser(ctx, owner.ID, 100)
+	if err != nil || len(requestEvents) != 3 {
+		t.Fatalf("support request event list = %d, %v", len(requestEvents), err)
+	}
+
+	// An audit insert failure rolls back the request/event and the status transition.
+	if err := store.AppendOperatorAudit(ctx, domain.OperatorAuditEvent{
+		ID: "pg-atomic-audit", OccurredAt: now, ActorKind: "staff", Action: "synthetic.atomic",
+		Outcome: "allowed", ReasonCode: "synthetic",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	atomicRequest := domain.SupportRequest{
+		ID: "pg-atomic-request", UserID: owner.ID, ReceiptReference: "SR-pg-atomic-request",
+		Category: domain.SupportCategoryCall, Message: "atomic", Source: domain.SupportRequestSourceAccount,
+		Status: domain.SupportRequestStatusReceived, IdempotencyKey: "pg-atomic-key",
+		CreatedAt: now, UpdatedAt: now, LastActor: string(owner.ID),
+		LastReasonCode: domain.SupportReasonSubmitted,
+	}
+	atomicEvent := domain.SupportRequestEvent{
+		ID: "pg-atomic-event", RequestID: atomicRequest.ID, UserID: owner.ID, Actor: string(owner.ID),
+		ActorKind: "operator", Action: "recorded", ReasonCode: domain.SupportReasonOperatorIntake,
+		CreatedAt: now,
+	}
+	if _, _, err := store.CreateSupportRequestWithAudit(ctx, atomicRequest, atomicEvent, domain.OperatorAuditEvent{
+		ID: "pg-atomic-audit", OccurredAt: now, ActorKind: "operator", ActorUserID: agent.ID,
+		ActorRole: domain.SupportRoleSupportAgent, Action: "support.request.intake",
+		SubjectType: domain.SupportSubjectSupportRequest, Outcome: "allowed",
+		ReasonCode: domain.SupportReasonOperatorIntake,
+	}); err == nil {
+		t.Fatal("operator audit failure did not roll back the support request")
+	}
+	if _, err := store.GetSupportRequestMetadata(ctx, atomicRequest.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("rolled-back request is readable: %v", err)
+	}
+	var atomicEvents int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM support_request_events WHERE request_id=$1`, atomicRequest.ID).Scan(&atomicEvents); err != nil || atomicEvents != 0 {
+		t.Fatalf("rolled-back request events = %d, %v", atomicEvents, err)
+	}
+
+	// Duplicate operator intake retries still produce operator audit rows.
+	intakeInput := support.OperatorRequestInput{
+		ActorID: agent.ID, UserID: owner.ID, Category: domain.SupportCategoryCredits,
+		Message: "mailbox message", Source: domain.SupportRequestSourceEmail,
+		Evidence: "pg-mail-ref", IdempotencyKey: "pg-intake-1",
+	}
+	if _, duplicate, err := svc.RecordOperatorRequest(ctx, intakeInput); err != nil || duplicate {
+		t.Fatalf("operator intake = %v, %v", duplicate, err)
+	}
+	if _, duplicate, err := svc.RecordOperatorRequest(ctx, intakeInput); err != nil || !duplicate {
+		t.Fatalf("operator intake retry = %v, %v", duplicate, err)
+	}
+	intakeInput.ActorID = admin.ID
+	if _, duplicate, err := svc.RecordOperatorRequest(ctx, intakeInput); err != nil || !duplicate {
+		t.Fatalf("second operator intake retry = %v, %v", duplicate, err)
+	}
+	var intakeAuditRows int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM operator_audit_events
+		WHERE action='support.request.intake' AND outcome='allowed'`).Scan(&intakeAuditRows); err != nil || intakeAuditRows != 3 {
+		t.Fatalf("operator intake audit rows = %d, %v", intakeAuditRows, err)
+	}
+
+	// A failed status audit leaves the prior status so the same action can be retried.
+	retryRequest, _, err := svc.SubmitRequest(ctx, support.RequestInput{
+		UserID: owner.ID, Category: domain.SupportCategoryOther, IdempotencyKey: "pg-atomic-status-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendOperatorAudit(ctx, domain.OperatorAuditEvent{
+		ID: "pg-atomic-status-audit", OccurredAt: now, ActorKind: "staff", Action: "synthetic.atomic",
+		Outcome: "allowed", ReasonCode: "synthetic",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	statusEvent := domain.SupportRequestEvent{
+		ID: "pg-atomic-status-event", RequestID: retryRequest.ID, UserID: owner.ID,
+		Actor: string(agent.ID), ActorKind: "operator", Action: "status_changed",
+		ReasonCode: domain.SupportReasonTriage, CreatedAt: now,
+	}
+	if err := store.TransitionSupportRequestWithAudit(ctx, retryRequest.ID,
+		[]string{domain.SupportRequestStatusReceived}, domain.SupportRequestStatusUnderReview,
+		domain.SupportReasonTriage, string(agent.ID), now, nil, statusEvent,
+		domain.OperatorAuditEvent{
+			ID: "pg-atomic-status-audit", OccurredAt: now, ActorKind: "operator",
+			ActorUserID: agent.ID, ActorRole: domain.SupportRoleSupportAgent,
+			Action: "support.request.status", SubjectType: domain.SupportSubjectSupportRequest,
+			SubjectID: retryRequest.ID, Outcome: "allowed", ReasonCode: domain.SupportReasonTriage,
+		}); err == nil {
+		t.Fatal("operator status audit failure did not roll back the transition")
+	}
+	afterFailedStatus, err := store.GetSupportRequestMetadata(ctx, retryRequest.ID)
+	if err != nil || afterFailedStatus.Status != domain.SupportRequestStatusReceived {
+		t.Fatalf("status after failed audit = %+v, %v", afterFailedStatus, err)
+	}
+	if _, err := svc.UpdateRequestStatus(ctx, support.RequestStatusInput{
+		ActorID: agent.ID, RequestID: retryRequest.ID, Status: domain.SupportRequestStatusUnderReview,
+		ReasonCode: domain.SupportReasonTriage,
+	}); err != nil {
+		t.Fatalf("status retry after audit failure = %v", err)
+	}
+	afterRetry, err := store.GetSupportRequestMetadata(ctx, retryRequest.ID)
+	if err != nil || afterRetry.Status != domain.SupportRequestStatusUnderReview {
+		t.Fatalf("status after retry = %+v, %v", afterRetry, err)
+	}
+
 	// Audit rows exist, are content-free and resolve the support request owner for export.
 	rows, _, err := store.ListOperatorAudit(ctx, 100, "")
 	if err != nil {
@@ -171,5 +279,14 @@ func TestStage7ESupportRequestStoreServiceGrantAuditAndTriggers(t *testing.T) {
 	current = now.Add(2 * time.Hour)
 	if _, err := svc.QueueRequestMessage(ctx, agent.ID, created.ID); !errors.Is(err, support.ErrDenied) {
 		t.Fatalf("expired grant message read error = %v", err)
+	}
+
+	// The request event history is decoupled from the request row so a later approved
+	// request deletion cannot remove retained audit.
+	if _, err := conn.Exec(ctx, `DELETE FROM support_requests WHERE id=$1`, created.ID); err != nil {
+		t.Fatalf("delete support request row: %v", err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM support_request_events WHERE request_id=$1`, created.ID).Scan(&eventCount); err != nil || eventCount != 3 {
+		t.Fatalf("request events after request deletion = %d, %v", eventCount, err)
 	}
 }

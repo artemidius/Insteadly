@@ -215,7 +215,8 @@ func (s *Service) RecordOperatorRequest(ctx context.Context, in OperatorRequestI
 	if s == nil || s.Store == nil {
 		return RequestMetadataView{}, false, ErrUnavailable
 	}
-	if _, err := s.requireOperator(ctx, in.ActorID); err != nil {
+	op, err := s.requireOperator(ctx, in.ActorID)
+	if err != nil {
 		return RequestMetadataView{}, false, s.operatorReadDenied(ctx, in.ActorID, "support.request.intake", domain.SupportSubjectSupportRequest, "", err)
 	}
 	if in.UserID == "" || !validSupportCategory(strings.TrimSpace(in.Category)) {
@@ -256,18 +257,15 @@ func (s *Service) RecordOperatorRequest(ctx context.Context, in OperatorRequestI
 		Actor: string(in.ActorID), ActorKind: "operator", Action: "recorded",
 		ReasonCode: domain.SupportReasonOperatorIntake, CreatedAt: now,
 	}
-	saved, duplicate, err := s.Store.CreateSupportRequest(ctx, request, event)
+	audit := domain.OperatorAuditEvent{
+		ID: domain.NewOperatorAuditID(), OccurredAt: now, ActorKind: "operator",
+		ActorUserID: in.ActorID, ActorRole: op.Role, Action: "support.request.intake",
+		SubjectType: domain.SupportSubjectSupportRequest, SubjectID: request.ID,
+		Outcome: "allowed", ReasonCode: domain.SupportReasonOperatorIntake,
+	}
+	saved, duplicate, err := s.Store.CreateSupportRequestWithAudit(ctx, request, event, audit)
 	if err != nil {
 		return RequestMetadataView{}, false, err
-	}
-	if !duplicate {
-		if err := s.appendAudit(ctx, auditEvent{
-			ActorID: in.ActorID, ActorKind: "operator", Action: "support.request.intake",
-			SubjectType: domain.SupportSubjectSupportRequest, SubjectID: saved.ID,
-			Outcome: "allowed", ReasonCode: domain.SupportReasonOperatorIntake,
-		}); err != nil {
-			return RequestMetadataView{}, false, err
-		}
 	}
 	return requestToMetadataView(saved), duplicate, nil
 }
@@ -396,7 +394,8 @@ func (s *Service) UpdateRequestStatus(ctx context.Context, in RequestStatusInput
 		return RequestMetadataView{}, ErrUnavailable
 	}
 	action := "support.request.status"
-	if _, err := s.requireOperator(ctx, in.ActorID); err != nil {
+	op, err := s.requireOperator(ctx, in.ActorID)
+	if err != nil {
 		return RequestMetadataView{}, s.operatorReadDenied(ctx, in.ActorID, action, domain.SupportSubjectSupportRequest, in.RequestID, err)
 	}
 	if strings.TrimSpace(in.RequestID) == "" || !validRequestStatusReason(in.Status, in.ReasonCode) {
@@ -434,8 +433,14 @@ func (s *Service) UpdateRequestStatus(ctx context.Context, in RequestStatusInput
 		Actor: string(in.ActorID), ActorKind: "operator", Action: "status_changed",
 		ReasonCode: in.ReasonCode, CreatedAt: now,
 	}
-	if err := s.Store.TransitionSupportRequest(ctx, in.RequestID, []string{current.Status},
-		in.Status, in.ReasonCode, string(in.ActorID), now, closedAt, event); err != nil {
+	audit := domain.OperatorAuditEvent{
+		ID: domain.NewOperatorAuditID(), OccurredAt: now, ActorKind: "operator",
+		ActorUserID: in.ActorID, ActorRole: op.Role, Action: action,
+		SubjectType: domain.SupportSubjectSupportRequest, SubjectID: in.RequestID,
+		Outcome: "allowed", ReasonCode: in.ReasonCode,
+	}
+	if err := s.Store.TransitionSupportRequestWithAudit(ctx, in.RequestID, []string{current.Status},
+		in.Status, in.ReasonCode, string(in.ActorID), now, closedAt, event, audit); err != nil {
 		if errors.Is(err, ports.ErrConflict) || errors.Is(err, ports.ErrNotFound) {
 			if auditErr := s.appendAudit(ctx, auditEvent{
 				ActorID: in.ActorID, Action: action, SubjectType: domain.SupportSubjectSupportRequest,
@@ -450,15 +455,10 @@ func (s *Service) UpdateRequestStatus(ctx context.Context, in RequestStatusInput
 		}
 		return RequestMetadataView{}, err
 	}
-	if err := s.appendAudit(ctx, auditEvent{
-		ActorID: in.ActorID, Action: action, SubjectType: domain.SupportSubjectSupportRequest,
-		SubjectID: in.RequestID, Outcome: "allowed", ReasonCode: in.ReasonCode,
-	}); err != nil {
-		return RequestMetadataView{}, err
-	}
-	updated, err := s.Store.GetSupportRequestMetadata(ctx, in.RequestID)
-	if err != nil {
-		return RequestMetadataView{}, err
-	}
+	updated := current
+	updated.Status = in.Status
+	updated.UpdatedAt = now
+	updated.ClosedAt = closedAt
+	updated.LastReasonCode = in.ReasonCode
 	return metadataToView(updated), nil
 }

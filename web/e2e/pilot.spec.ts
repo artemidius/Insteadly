@@ -487,7 +487,13 @@ test('pilot support intake has a receipt and staff message access needs a scoped
 
     await ownerPage.goto('/app/support-requests')
     await expect(ownerPage.getByRole('heading', { name: 'Support requests' })).toBeVisible()
-    await expect(ownerPage.getByRole('note')).toContainText('Do not include health details')
+    const noticeResponse = await ownerContext.request.get(`${ACCOUNT}/api/v1/support/requests`)
+    const noticeBody = (await noticeResponse.json()) as {
+      notice?: { version: string; status: string; text: string }
+    }
+    expect(noticeBody.notice?.status).toBe('provisional')
+    expect(noticeBody.notice?.version).toContain('provisional')
+    await expect(ownerPage.getByRole('note')).toHaveText(noticeBody.notice?.text || '')
     await ownerPage.getByLabel('Category').selectOption('privacy')
     await ownerPage.getByLabel('Message (optional)').fill(sentinel)
     await ownerPage.getByRole('button', { name: 'Send request' }).click()

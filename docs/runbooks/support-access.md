@@ -19,12 +19,16 @@ An authenticated owner can submit a support request from the account UI
   duplicate idempotency key;
 - the `support_intake` rate class (`429` + `Retry-After` when enabled).
 
-The UI shows a content-minimisation notice (no health details, card/password or
-identity-document numbers, no attachments). That notice and the final customer-facing
-copy require owner/counsel approval before production; the repository contains no
-approved production notice. `GET /api/v1/support/requests` returns only the caller's own
-requests, newest first, with their own message. Cross-user ids are never returned. No
-message is stored in logs, metrics or audit metadata.
+The UI has no built-in customer notice copy. A versioned notice artifact is supplied by
+the owner/counsel and loaded with `INSTEADLY_SUPPORT_NOTICE_FILE`; without it the intake
+UI shows no notice. Specifying an unapproved/provisional artifact in production is refused
+at startup. The repository's only fixture is
+`deploy/phase7e/support-notice.provisional.json`
+(`phase7e-provisional-not-owner-reviewed-1`, status `provisional`): it is for local/dev
+tests only and is never a production default. `GET /api/v1/support/requests` returns only
+the caller's own requests, newest first, with their own message and (when configured) the
+versioned notice. Cross-user ids are never returned. No message is stored in logs, metrics
+or audit metadata.
 
 ## Operator mailbox intake (no send)
 
@@ -47,7 +51,8 @@ The actor must be an active support operator; the target user must exist. `--mes
 is preferred so message text does not enter shell history or process arguments. The
 message is bounded and stored only on the request record; the CLI prints only the request
 id, receipt, category, status and source. Duplicate idempotency keys return the same
-request. No mail is sent.
+request. No mail is sent. The operator audit row is written atomically with the request
+and its event; an audit failure commits nothing. Duplicate retries are still audited.
 
 ## Staff queue, grants and message access
 
@@ -84,7 +89,9 @@ competing scopes are rejected. The authenticated staff UI's `View message` actio
 is missing, expired or revoked. Never put message text, evidence, emails or secrets in a
 ticket, URL, log, metric or audit row.
 
-Status actions use fixed safe reason codes and are audited:
+Status actions use fixed safe reason codes and are audited atomically with the status
+change and event: an operator-audit failure leaves the prior status in place so the same
+action can be retried. Duplicate mailbox retries also write an operator audit row:
 
 ```bash
 go run ./cmd/insteadly-support request status \
@@ -129,8 +136,11 @@ go run ./cmd/insteadly-support audit list --actor <a> --limit 50
 Revoking an operator or grant takes effect on the next request. Audit is append-only
 (Postgres triggers reject UPDATE/DELETE on operator audit and support-request events; the
 local adapters use append-only audit/event files) and survives account deletion; its
-retention period is an open policy gate. Support-request events are immutable and contain
-only safe action/reason codes and actor identifiers.
+retention period is an open policy gate. Support-request events are immutable, contain
+only safe action/reason codes and actor identifiers, and are classified as retained
+`support_audit`: they are counted in the account-deletion `support_audit` proof and are
+not foreign-key-blocked when an approved future policy deletes the request row. The
+request row itself stays in the `support_request` class.
 
 ## Audited restrictions
 
@@ -156,10 +166,11 @@ requires `support_request.retain=true`, so the class is proof-counted as retaine
 not deleted by the retention worker or account deletion in this stage. When the reviewed
 policy permits it, `include_support_requests=true` includes the owner's own requests
 (including their message) in the versioned export; the committed provisional fixture
-keeps it `false`. The final period, on-account-deletion choice, export scope and legal
-holds remain owner/counsel inputs (see
-[retention-deletion.md](retention-deletion.md)). Support audit and financial records keep
-their separate retention rules.
+keeps it `false`. Support-request event rows are retained under
+`support_audit` (also controlled by `include_support_audit_summaries` for export).
+The final period, on-account-deletion choice, export scope and legal holds remain
+owner/counsel inputs (see [retention-deletion.md](retention-deletion.md)). Support audit
+and financial records keep their separate retention rules.
 
 ## Blocked owner inputs
 

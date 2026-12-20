@@ -509,6 +509,17 @@ func (s *Service) buildExport(ctx context.Context, userID domain.UserID, now tim
 				Outcome: event.Outcome, ActorRole: event.ActorRole,
 			})
 		}
+		requestEvents, err := s.Support.ListSupportRequestEventsForUser(ctx, userID, 100000)
+		if err != nil {
+			return ExportDocument{}, nil, err
+		}
+		for _, event := range requestEvents {
+			doc.SupportAudit = append(doc.SupportAudit, ExportSupportAudit{
+				OccurredAt: event.CreatedAt, Action: event.Action,
+				SubjectType: domain.SupportSubjectSupportRequest, Outcome: "allowed",
+				ActorRole: event.ActorKind,
+			})
+		}
 	}
 	counts["account"] = 1
 	counts["legal_acceptances"] = len(doc.Legal)

@@ -60,7 +60,11 @@ performed.
 - Authenticated owner support intake (`/app/support-requests`, `GET/POST
   /api/v1/support/requests`) with fixed safe category codes, optional 2000-character
   message, strict 8 KiB JSON and a durable `SR-` receipt; duplicate idempotency keys return
-  the same receipt. No attachments, no free-text search, no bulk export.
+  the same receipt. No attachments, no free-text search, no bulk export. Customer notice
+  copy is not built into the code: the owner/counsel supplies a versioned artifact via
+  `INSTEADLY_SUPPORT_NOTICE_FILE`; production refuses unapproved/provisional artifacts,
+  and the committed fixture is explicitly provisional/non-production.
+  (`GET /api/v1/support/requests` carries the configured notice, or none.)
 - Operator email/post intake (`insteadly-support request intake`) with source/evidence for
   the current public contact `contact@insteadly.org`; the CLI never sends mail and prints no
   message content. The owner must confirm the address/monitor and approve production copy.
@@ -72,7 +76,11 @@ performed.
   mailbox and there is no money route.
 - Migration `0018_support_requests.sql` adds owner-scoped requests, operator evidence,
   append-only request events and the new grant subject/scope, with DB length/label checks
-  and append-only triggers. Local/Postgres stores implement the same contract.
+  and append-only triggers. Support-request events are classified as retained
+  `support_audit`, counted in the account-deletion proof, covered by the content-free
+  audit-summaries export scope, and have no request-row foreign key so a later approved
+  request deletion cannot remove retained audit. Local/Postgres stores implement the same
+  contract.
 - `support_request` retention class: fail-closed policy requires the explicit
   `support_request.retain=true` shape (no period or deletion choice invented), is
   proof-counted as retained on account deletion, and is included in the versioned owner
@@ -92,7 +100,7 @@ performed.
 | `go test -race -count=1 ./...` | pass |
 | `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; all packages) |
 | `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass |
-| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 161 tests; Vite build pass) |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 165 tests; Vite build pass) |
 | `cd web && npx playwright test` | pass (full suite, 131 tests, loopback fixtures only) |
 | `CGO_ENABLED=0 go build ./...` and the `-tags webembed` binary build | pass |
 | `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
@@ -112,12 +120,22 @@ opt-in scope with format version 2, Postgres append-only request-event and grant
 constraints, CLI intake/list/status, the account intake page and staff queue/message UI
 (including axe checks in the pilot e2e).
 
+Second review round (same PR, branch updated) fixed and covered: the customer notice now
+requires an explicitly versioned artifact and production refuses the provisional fixture
+(core parse/gate + app startup tests; e2e asserts the fixture is `provisional`); operator
+intake/status writes and their operator audit row are atomic with duplicate-retry audit
+tests in the core fake, local store and Postgres; support-request events are classified as
+`support_audit`, counted in deletion proof, exported under the explicit audit-summary
+scope, and survive request-row deletion in Postgres; the staff UI clears request/message
+state on every subject switch, ignores stale async results, gates rendering on the current
+matching active grant, and has switching, failed-fetch and expired-grant tests.
+
 ## Blocked owner/counsel inputs
 
 | Required input / exit item | Status |
 |---|---|
 | Named production support operators/roles, mailbox owner and monitoring | **BLOCKED** — no staff identity or credential created |
-| Owner confirmation of `contact@insteadly.org` and approved intake notice/copy | **BLOCKED** — current notice is development-only; address confirmation is an owner gate |
+| Owner confirmation of `contact@insteadly.org` and approved intake notice/copy | **BLOCKED** — only a provisional/non-production fixture exists; no approved notice is committed; address confirmation is an owner gate |
 | Escalation/SLA, message-access approvers, refund/credit correction authority | **BLOCKED** — no contact, threshold or authority invented |
 | Final support-request retention period, on-account-deletion choice, export scope and legal holds | **BLOCKED** — class is retained without an invented period; export defaults off |
 | 7A final legal gate and production support enablement | **BLOCKED** — unchanged fail-closed refusal |

@@ -34,6 +34,7 @@ import type {
   SupportCallRequest,
   SupportLot,
   SupportMe,
+  SupportNotice,
   SupportPurchase,
   SupportRequestCategory,
   SupportRequestMessage,
@@ -374,9 +375,8 @@ export const api = {
     return request<{ events: SupportAuditEvent[]; next_cursor?: string }>(`/api/v1/support/audit?${params.toString()}`)
   },
 
-  async supportRequests(): Promise<SupportRequestRecord[]> {
-    const body = await request<{ requests: SupportRequestRecord[] }>('/api/v1/support/requests')
-    return body.requests
+  async supportRequests(): Promise<{ requests: SupportRequestRecord[]; notice?: SupportNotice }> {
+    return request<{ requests: SupportRequestRecord[]; notice?: SupportNotice }>('/api/v1/support/requests')
   },
 
   submitSupportRequest(input: {

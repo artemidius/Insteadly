@@ -27,11 +27,19 @@ type SupportStore interface {
 	// Support request intake, queue and message reads. Metadata methods never return the
 	// message or operator evidence; GetSupportRequestMessage is the only content read.
 	CreateSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error)
+	// CreateSupportRequestWithAudit writes the request/event (or returns the existing
+	// idempotent request) and the content-free operator audit row atomically. audit.SubjectID
+	// is set to the saved request id; duplicate retries still write an audit row.
+	CreateSupportRequestWithAudit(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) (domain.SupportRequest, bool, error)
 	ListSupportRequestsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error)
 	ListSupportRequestMetadata(ctx context.Context, limit int, cursor string) ([]domain.SupportRequestMetadata, string, error)
 	GetSupportRequestMetadata(ctx context.Context, id string) (domain.SupportRequestMetadata, error)
 	GetSupportRequestMessage(ctx context.Context, id string) (string, error)
 	TransitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error
+	// TransitionSupportRequestWithAudit applies the status transition and writes the
+	// operator audit row in the same transaction; audit.SubjectID is set to the request id.
+	TransitionSupportRequestWithAudit(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) error
+	ListSupportRequestEventsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error)
 
 	AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error
 	ListOperatorAudit(ctx context.Context, limit int, cursor string) ([]domain.OperatorAuditEvent, string, error)

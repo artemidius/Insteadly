@@ -38,9 +38,12 @@ CREATE TABLE support_requests (
 CREATE INDEX support_requests_owner_idx ON support_requests (user_id, created_at DESC, id DESC);
 CREATE INDEX support_requests_queue_idx ON support_requests (created_at DESC, id DESC);
 
+-- request_id is intentionally not a foreign key: the append-only event history is
+-- classified as retained support audit and must survive a later approved deletion of the
+-- request row (mirroring operator_audit_events, which has no subject FK).
 CREATE TABLE support_request_events (
     id          text PRIMARY KEY,
-    request_id  text NOT NULL REFERENCES support_requests(id) ON DELETE RESTRICT,
+    request_id  text NOT NULL,
     user_id     text NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     actor       text NOT NULL,
     actor_kind  text NOT NULL,

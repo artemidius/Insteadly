@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError, api, errorMessage } from '../api'
 import { useI18n } from '../i18n'
@@ -36,7 +36,20 @@ export function SupportPage() {
   const [queue, setQueue] = useState<SupportRequestMetadata[] | null>(null)
   const [queueCursor, setQueueCursor] = useState('')
   const [selectedRequest, setSelectedRequest] = useState<SupportRequestMetadata | null>(null)
-  const [requestMessage, setRequestMessage] = useState<SupportRequestMessage | null>(null)
+  const [requestMessage, setRequestMessage] = useState<
+    { requestId: string; data: SupportRequestMessage } | null
+  >(null)
+  const selectionRef = useRef(0)
+
+  const hasActiveMessageGrant = (requestId: string) =>
+    me?.grants.some(
+      (grant) =>
+        grant.subject_type === 'support_request' &&
+        grant.subject_id === requestId &&
+        grant.scope === 'message' &&
+        !grant.revoked_at &&
+        Date.parse(grant.expires_at) > Date.now(),
+    ) ?? false
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -60,23 +73,33 @@ export function SupportPage() {
   }, [load])
 
   const openGrant = async (grant: SupportGrant) => {
+    const token = ++selectionRef.current
     setSelected(grant)
     setView(null)
     setSegments(null)
+    setSelectedRequest(null)
+    setRequestMessage(null)
     setActionError(null)
     try {
       if (grant.subject_type === 'call_request') {
-        setView({ kind: 'call_request', data: await api.supportCallRequest(grant.subject_id) })
+        const data = await api.supportCallRequest(grant.subject_id)
+        if (selectionRef.current === token) setView({ kind: 'call_request', data })
       } else if (grant.subject_type === 'purchase') {
-        setView({ kind: 'purchase', data: await api.supportPurchase(grant.subject_id) })
+        const data = await api.supportPurchase(grant.subject_id)
+        if (selectionRef.current === token) setView({ kind: 'purchase', data })
       } else if (grant.subject_type === 'support_request') {
-        setSelectedRequest(await api.supportQueueRequest(grant.subject_id))
-        setRequestMessage(await api.supportQueueMessage(grant.subject_id))
+        const meta = await api.supportQueueRequest(grant.subject_id)
+        if (selectionRef.current !== token) return
+        setSelectedRequest(meta)
+        const data = await api.supportQueueMessage(grant.subject_id)
+        if (selectionRef.current !== token) return
+        setRequestMessage({ requestId: meta.id, data })
       } else {
-        setView({ kind: 'credit_lot', data: await api.supportCreditLot(grant.subject_id) })
+        const data = await api.supportCreditLot(grant.subject_id)
+        if (selectionRef.current === token) setView({ kind: 'credit_lot', data })
       }
     } catch (err) {
-      setActionError(errorMessage(err))
+      if (selectionRef.current === token) setActionError(errorMessage(err))
     }
   }
 
@@ -112,6 +135,7 @@ export function SupportPage() {
   }
 
   const openQueueRequest = async (request: SupportRequestMetadata) => {
+    const token = ++selectionRef.current
     setSelectedRequest(request)
     setRequestMessage(null)
     setSelected(null)
@@ -119,34 +143,41 @@ export function SupportPage() {
     setSegments(null)
     setActionError(null)
     try {
-      setSelectedRequest(await api.supportQueueRequest(request.id))
+      const meta = await api.supportQueueRequest(request.id)
+      if (selectionRef.current === token) setSelectedRequest(meta)
     } catch (err) {
-      setActionError(errorMessage(err))
+      if (selectionRef.current === token) setActionError(errorMessage(err))
     }
   }
 
   const openRequestMessage = async () => {
     if (!selectedRequest) return
+    const targetID = selectedRequest.id
+    const token = ++selectionRef.current
     setActionError(null)
     setRequestMessage(null)
     try {
-      setRequestMessage(await api.supportQueueMessage(selectedRequest.id))
+      const data = await api.supportQueueMessage(targetID)
+      if (selectionRef.current !== token) return
+      setRequestMessage({ requestId: targetID, data })
     } catch (err) {
-      setActionError(errorMessage(err))
+      if (selectionRef.current === token) setActionError(errorMessage(err))
     }
   }
 
   const updateRequestStatus = async (status: SupportRequestStatus, reasonCode: string) => {
     if (!selectedRequest) return
+    const targetID = selectedRequest.id
+    const token = selectionRef.current
     setActionError(null)
     try {
-      const updated = await api.supportQueueStatus(selectedRequest.id, { status, reason_code: reasonCode })
-      setSelectedRequest(updated)
+      const updated = await api.supportQueueStatus(targetID, { status, reason_code: reasonCode })
+      if (selectionRef.current === token) setSelectedRequest(updated)
       setQueue((current) =>
         current ? current.map((item) => (item.id === updated.id ? updated : item)) : current,
       )
     } catch (err) {
-      setActionError(errorMessage(err))
+      if (selectionRef.current === token) setActionError(errorMessage(err))
     }
   }
 
@@ -255,23 +286,20 @@ export function SupportPage() {
                     </button>
                   </div>
                 )}
-                {selectedRequest.has_message &&
-                  me.grants.some(
-                    (grant) =>
-                      grant.subject_type === 'support_request' &&
-                      grant.subject_id === selectedRequest.id &&
-                      grant.scope === 'message',
-                  ) && (
-                    <button type="button" onClick={() => void openRequestMessage()}>
-                      {t('support_request_view_message')}
-                    </button>
-                  )}
-                {requestMessage && (
-                  <section aria-labelledby="support-request-message">
-                    <h3 id="support-request-message">{t('support_request_message_title')}</h3>
-                    <p>{requestMessage.message || t('support_request_no_message')}</p>
-                  </section>
+                {selectedRequest.has_message && hasActiveMessageGrant(selectedRequest.id) && (
+                  <button type="button" onClick={() => void openRequestMessage()}>
+                    {t('support_request_view_message')}
+                  </button>
                 )}
+                {requestMessage &&
+                  selectedRequest &&
+                  requestMessage.requestId === selectedRequest.id &&
+                  hasActiveMessageGrant(selectedRequest.id) && (
+                    <section aria-labelledby="support-request-message">
+                      <h3 id="support-request-message">{t('support_request_message_title')}</h3>
+                      <p>{requestMessage.data.message || t('support_request_no_message')}</p>
+                    </section>
+                  )}
               </section>
             )}
 

@@ -518,7 +518,7 @@ approval/legal gates; Stage 7E PR1 adds the token-based `/unsubscribe` page and 
 | `POST /api/v1/notifications/{id}/read` | owner account session | Idempotent owner-scoped mark-read; cross-user/unknown → `404`; returns the safe row. |
 | `GET /api/v1/account/notification-preferences` | owner account session | Effective preferences (saved row or reviewed policy defaults), locale, `email_available`, reviewed locales. Never provider/secret configuration. |
 | `PUT /api/v1/account/notification-preferences` | owner account session; strict JSON | Body has exactly the four booleans plus a requested locale. Unknown fields are `400`; an unreviewed locale falls back to the reviewed default. Turning email off cancels queued email for that category. Responses remain no-store. |
-| `GET /api/v1/support/requests` | owner account session | The caller's own support requests newest-first (bounded to 100): id, durable receipt reference, fixed safe category, status, source, optional message, created/updated/closed times. Cross-user requests are never returned; `404` when support is disabled. |
+| `GET /api/v1/support/requests` | owner account session | The caller's own support requests newest-first (bounded to 100): id, durable receipt reference, fixed safe category, status, source, optional message, created/updated/closed times. When a versioned notice artifact is configured, the response also carries `notice: {version, status, text}`; there is no built-in customer notice and a provisional/unapproved artifact is refused in production. Cross-user requests are never returned; `404` when support is disabled. |
 | `POST /api/v1/support/requests` | owner account session + strict JSON (max 8 KiB) | Body `{category, message?, idempotency_key}`; category is `account`, `call`, `credits`, `technical`, `privacy` or `other`; message is optional, bounded to 2000 characters and rejects control characters; no user/category aliases or unknown fields. `201` new receipt, `200` same receipt for a duplicate key. `404` when support is disabled; `400` invalid input; `429`/`Retry-After` via the `support_intake` rate class. No attachments, email send or staff visibility of the message. |
 | `GET /api/v1/support/me` | staff session | Current role and the caller's own active grant summaries only; `404` when support is disabled or not staff. |
 | `GET /api/v1/support/grants` | staff session | Caller's own grants (subject type/id, scope, times); no other operator's grants or internal staff IDs. |
@@ -532,7 +532,9 @@ approval/legal gates; Stage 7E PR1 adds the token-based `/unsubscribe` page and 
 | `POST /api/v1/support/queue/{id}/status` | active operator + strict JSON | Body `{status, reason_code}` with fixed transitions: `received -> under_review|resolved|closed`, `under_review -> resolved|closed`, `resolved -> closed`; safe codes `triage`, `handled`, `duplicate`, `withdrawn`, `no_response`, `spam`. Unknown/unsafe values are `400`, invalid transitions `409`, non-staff/unknown `404`; the action is audited. No free-text note or customer reply path. |
 | `GET /api/v1/support/audit?limit=&cursor=` | active `privacy_admin` | Append-only content-free audit list; reading it is itself audited. No free-text search. |
 
-If the audit append fails, the support read fails closed (`503`/no content). Operator-only
+If the audit append fails, support reads fail closed (`503`/no content) and the new staff
+intake/status writes roll back so no request, event or status commits without its
+operator audit row. Operator-only
 staff/grant/request-mailbox writes are `cmd/insteadly-support` (including email/post
 intake); notification status/cancel is `cmd/insteadly-notify`. Neither command is mounted
 over HTTP. No live email provider, mailbox send, staff credential, real support data or
@@ -557,5 +559,7 @@ route classes `auth`, `account`, `intake`, `checkout`, `export`, `support`,
 caps remain. The loopback metrics listener (`/metrics`, default off) is a separate
 listener, not part of this API. Operator paths remain CLI-only: `cmd/insteadly-retention`
 (plan/run/hold/deletion status), `cmd/insteadly-support` request list/intake/status/restrict/release/audit list and
-`cmd/insteadly-credits report`. No operator write path, live provider, production
+`cmd/insteadly-credits report`. Support-request event history is retained support audit
+and is included in the account-deletion `support_audit` proof; the owner export's
+`include_support_audit_summaries` scope covers those content-free event rows. No operator write path, live provider, production
 monitoring/backup or 5C/SEO route is added.

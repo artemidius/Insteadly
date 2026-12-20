@@ -640,8 +640,6 @@ export const reviewedCatalogs: Record<string, Catalog> = {
       support_request_category_privacy: 'Privacy',
       support_request_category_other: 'Other',
       support_request_message_label: 'Message (optional)',
-      support_request_message_notice:
-        'Do not include health details, card numbers, passwords or identity-document numbers. Only send what is needed to handle your request. Attachments are not supported.',
       support_request_submit: 'Send request',
       support_request_sending: 'Sending…',
       support_request_received: 'Request received.',

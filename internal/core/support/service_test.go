@@ -114,6 +114,50 @@ func (f *fakeSupportStore) ResolveSupportSubjectOwner(_ context.Context, subject
 	}
 	return owner, nil
 }
+func (f *fakeSupportStore) CreateSupportRequestWithAudit(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) (domain.SupportRequest, bool, error) {
+	if f.failAudit {
+		return domain.SupportRequest{}, false, errors.New("audit storage unavailable")
+	}
+	saved, duplicate, err := f.CreateSupportRequest(ctx, request, event)
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	audit.SubjectID = saved.ID
+	f.audit = append(f.audit, audit)
+	return saved, duplicate, nil
+}
+
+func (f *fakeSupportStore) ListSupportRequestEventsForUser(_ context.Context, userID domain.UserID, limit int) ([]domain.SupportRequestEvent, error) {
+	out := make([]domain.SupportRequestEvent, 0)
+	for _, event := range f.events {
+		if event.UserID == userID {
+			out = append(out, event)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeSupportStore) TransitionSupportRequestWithAudit(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent, audit domain.OperatorAuditEvent) error {
+	if f.failAudit {
+		return errors.New("audit storage unavailable")
+	}
+	if err := f.TransitionSupportRequest(ctx, id, fromStatuses, toStatus, reasonCode, actor, at, closedAt, event); err != nil {
+		return err
+	}
+	audit.SubjectID = id
+	f.audit = append(f.audit, audit)
+	return nil
+}
+
 func (f *fakeSupportStore) CreateSupportRequest(_ context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error) {
 	for _, existing := range f.requests {
 		if existing.UserID == request.UserID && existing.IdempotencyKey == request.IdempotencyKey {

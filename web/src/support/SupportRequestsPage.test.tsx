@@ -21,7 +21,13 @@ const request = {
   updated_at: '2027-01-01T09:00:00Z',
 }
 
-function installFetch(options: { unavailable?: boolean } = {}) {
+const notice = {
+  version: 'synthetic-provisional-not-production',
+  status: 'provisional',
+  text: 'Synthetic non-production support notice.',
+}
+
+function installFetch(options: { unavailable?: boolean; withNotice?: boolean } = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
@@ -29,7 +35,8 @@ function installFetch(options: { unavailable?: boolean } = {}) {
     if (url.endsWith('/api/v1/support/requests')) {
       if (options.unavailable) return json({ error: { code: 'not_found', message: 'not found' } }, 404)
       if (init?.method === 'POST') return json(request, 201)
-      return json({ requests: [request] })
+      if (options.withNotice === false) return json({ requests: [request] })
+      return json({ requests: [request], notice })
     }
     return json({ error: { code: 'not_found', message: 'missing' } }, 404)
   })
@@ -56,7 +63,8 @@ describe('SupportRequestsPage', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('SR-synthetic-1')).toBeInTheDocument())
     expect(screen.getByText('Synthetic support message')).toBeInTheDocument()
-    expect(screen.getByRole('note')).toHaveTextContent('Do not include health details')
+    expect(screen.getByRole('note')).toHaveTextContent('Synthetic non-production support notice.')
+    expect(screen.getByRole('note')).toHaveAttribute('data-notice-status', 'provisional')
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'privacy' } })
     fireEvent.change(screen.getByLabelText('Message (optional)'), { target: { value: 'Synthetic support message' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
@@ -73,6 +81,14 @@ describe('SupportRequestsPage', () => {
     expect(body.idempotency_key).toBeTruthy()
     expect(JSON.stringify({ ...localStorage })).not.toContain('Synthetic support message')
     expect(JSON.stringify({ ...sessionStorage })).not.toContain('Synthetic support message')
+  })
+
+  it('shows no built-in customer notice when the server has no versioned artifact', async () => {
+    const { fetchMock } = installFetch({ withNotice: false })
+    vi.stubGlobal('fetch', fetchMock)
+    renderPage()
+    await waitFor(() => expect(screen.getByText('SR-synthetic-1')).toBeInTheDocument())
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 
   it('shows a safe unavailable state when support is disabled', async () => {
