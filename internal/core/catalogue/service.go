@@ -60,7 +60,7 @@ func (s *Service) activePacks(ctx context.Context, marketID string, at time.Time
 				break
 			}
 		}
-		if market == nil || (!market.Enabled && !(temporary && market.ID == TemporaryCheckoutMarketID)) {
+		if market == nil || (!market.Enabled && (!temporary || market.ID != TemporaryCheckoutMarketID)) {
 			return snapshot, nil, ErrMarketUnavailable
 		}
 	}
