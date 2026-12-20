@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/adapters/storage/postgres"
 	"github.com/artemidius/insteadly/internal/core/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/core/support"
+	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
 func main() {
@@ -81,6 +83,37 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	var gate *dataprivacy.ProductionGate
+	if cfg.Environment == "production" {
+		if strings.TrimSpace(cfg.Retention.ApprovalFile) == "" {
+			return nil, nil, errors.New("retention approval file is required in production (INSTEADLY_RETENTION_APPROVAL_FILE)")
+		}
+		catalogue, err := catalogueembedded.New()
+		if err != nil {
+			return nil, nil, fmt.Errorf("retention legal gate: %w", err)
+		}
+		site, err := publicsite.New(cfg.PublicSite, catalogue)
+		if err != nil {
+			return nil, nil, fmt.Errorf("retention legal gate: %w", err)
+		}
+		if err := site.ValidateProductionLegal(); err != nil {
+			return nil, nil, fmt.Errorf("retention legal gate: %w", err)
+		}
+		approval, err := dataprivacy.LoadApproval(cfg.Retention.ApprovalFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		locale := site.DefaultLocaleCode()
+		terms := site.FinalLegalDocument(locale, "terms")
+		privacy := site.FinalLegalDocument(locale, "privacy")
+		gate, err = dataprivacy.NewProductionGate(policy, approval, dataprivacy.LegalStatus{
+			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
+			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	switch cfg.Storage.Provider {
@@ -90,7 +123,7 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 			return nil, nil, err
 		}
 		return &dataprivacy.Service{
-			Store: store, Policy: policy, Support: store,
+			Store: store, Policy: policy, Gate: gate, Support: store,
 			Authorizer: &support.Service{Store: store, Users: store}, Batch: cfg.Retention.Batch,
 		}, nopCloser{}, nil
 	case "postgres":
@@ -103,7 +136,7 @@ func openService() (*dataprivacy.Service, io.Closer, error) {
 			return nil, nil, err
 		}
 		return &dataprivacy.Service{
-			Store: pg, Policy: policy, Support: pg,
+			Store: pg, Policy: policy, Gate: gate, Support: pg,
 			Authorizer: &support.Service{Store: pg, Users: pg}, Batch: cfg.Retention.Batch,
 		}, pg, nil
 	default:

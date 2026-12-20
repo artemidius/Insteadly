@@ -98,3 +98,70 @@ func TestSupportRequestClassIsRetainedWithProofAndNotPurged(t *testing.T) {
 		t.Fatalf("support request was purged = %d, %v", n, err)
 	}
 }
+
+func TestSupportRequestAccountDeletionChoiceDeletesRowsButRetainsAudit(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Policy.Retention.SupportRequestsRetain = false
+	ctx := context.Background()
+	requests := &support.Service{Store: f.store, Now: func() time.Time { return f.now }}
+	created, _, err := requests.SubmitRequest(ctx, support.RequestInput{
+		UserID: f.user.ID, Category: domain.SupportCategoryPrivacy,
+		Message: "SENTINEL_DELETED_SUPPORT_REQUEST", IdempotencyKey: "delete-support-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requests.UpdateRequestStatus(ctx, support.RequestStatusInput{
+		ActorID: domain.UserID("privacy-admin"), RequestID: created.ID,
+		Status: domain.SupportRequestStatusClosed, ReasonCode: domain.SupportReasonWithdrawn,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requestEvents, err := f.store.ListSupportRequestEventsForUser(ctx, f.user.ID, 100000)
+	if err != nil || len(requestEvents) != 2 {
+		t.Fatalf("support request events = %d, %v", len(requestEvents), err)
+	}
+	operatorAudit, err := f.store.ListOperatorAuditForUser(ctx, f.user.ID, 100000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedAudit := len(operatorAudit) + len(requestEvents)
+	if _, err := f.store.CreateOrGetDeletionRequest(ctx, f.user.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.CompleteIdentityDeletion(ctx, f.user.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ProcessDeletions(ctx, 10); err != nil {
+		t.Fatalf("ProcessDeletions: %v", err)
+	}
+	req, steps, err := f.svc.DeletionStatus(ctx, f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.DataState != domain.DeletionDataCompleted {
+		t.Fatalf("deletion state = %s", req.DataState)
+	}
+	deleted, auditRetained := false, false
+	for _, step := range steps {
+		if step.DataClass == domain.DataClassSupportRequests {
+			deleted = step.State == domain.DeletionStepDone && step.RowsDeleted == 1
+		}
+		if step.DataClass == domain.DataClassSupportAudit {
+			auditRetained = step.State == domain.DeletionStepRetained && step.RowsRetained == expectedAudit
+		}
+	}
+	if !deleted {
+		t.Fatalf("support_request deletion proof missing: %+v", steps)
+	}
+	if !auditRetained {
+		t.Fatalf("support_audit proof did not retain request event history: %+v", steps)
+	}
+	if n, err := f.store.CountUserClass(ctx, f.user.ID, domain.DataClassSupportRequests); err != nil || n != 0 {
+		t.Fatalf("support request rows after deletion = %d, %v", n, err)
+	}
+	afterEvents, err := f.store.ListSupportRequestEventsForUser(ctx, f.user.ID, 100000)
+	if err != nil || len(afterEvents) != len(requestEvents) {
+		t.Fatalf("support request events after deletion = %d, %v", len(afterEvents), err)
+	}
+}

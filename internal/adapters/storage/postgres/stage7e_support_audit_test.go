@@ -132,3 +132,69 @@ func TestStage7ESupportAuditOwnerSurvivesRequestDeletionForProofAndExport(t *tes
 		t.Fatalf("operator audit rows after deletion = %d, %v (want %d)", len(afterRows), err, len(rows))
 	}
 }
+
+func TestStage7ESupportRequestDeletionChoiceRemovesRowsButKeepsEvents(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	owner := pgTestUser(t, store, "pg-srd-owner", "pg-srd-owner@example.test")
+	requests := &support.Service{Store: store, Users: store, MaxGrantTTL: time.Hour, Now: func() time.Time { return now }}
+	_, _, err := requests.SubmitRequest(ctx, support.RequestInput{
+		UserID: owner.ID, Category: domain.SupportCategoryPrivacy,
+		Message: "PG_SRD_SENTINEL_MESSAGE", IdempotencyKey: "pg-srd-key-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.ListSupportRequestEventsForUser(ctx, owner.ID, 100)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("support request events = %d, %v", len(events), err)
+	}
+	policy, err := dataprivacy.ParsePolicy([]byte(pgStage5BPolicy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Retention.SupportRequestsRetain = false
+	privacy := &dataprivacy.Service{
+		Store: store, Policy: policy, Support: store, Auth: store, Identity: store,
+		Notifications: store, Now: func() time.Time { return now },
+	}
+	if _, err := store.CreateOrGetDeletionRequest(ctx, owner.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteIdentityDeletion(ctx, owner.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := privacy.ProcessDeletions(ctx, 10); err != nil {
+		t.Fatalf("ProcessDeletions: %v", err)
+	}
+	if n, err := store.CountUserClass(ctx, owner.ID, domain.DataClassSupportRequests); err != nil || n != 0 {
+		t.Fatalf("support request rows after deletion = %d, %v", n, err)
+	}
+	if rows, err := store.ListSupportRequestsForUser(ctx, owner.ID, 10); err != nil || len(rows) != 0 {
+		t.Fatalf("deleted support request rows = %d, %v", len(rows), err)
+	}
+	after, err := store.ListSupportRequestEventsForUser(ctx, owner.ID, 100)
+	if err != nil || len(after) != len(events) {
+		t.Fatalf("support request events after deletion = %d, %v", len(after), err)
+	}
+	req, steps, err := privacy.DeletionStatus(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.DataState != domain.DeletionDataCompleted {
+		t.Fatalf("deletion state = %s", req.DataState)
+	}
+	foundDelete, foundAudit := false, false
+	for _, step := range steps {
+		if step.DataClass == domain.DataClassSupportRequests {
+			foundDelete = step.State == domain.DeletionStepDone && step.RowsDeleted == 1
+		}
+		if step.DataClass == domain.DataClassSupportAudit {
+			foundAudit = step.State == domain.DeletionStepRetained && step.RowsRetained >= len(events)
+		}
+	}
+	if !foundDelete || !foundAudit {
+		t.Fatalf("deletion proof = %+v (delete=%v audit=%v)", steps, foundDelete, foundAudit)
+	}
+}

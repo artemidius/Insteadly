@@ -10,9 +10,10 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-// ExportFormatVersion is the versioned owner export format. A future stored/async
-// export needs its own reviewed storage/encryption gate.
-const ExportFormatVersion = "2"
+// ExportFormatVersion is the versioned owner export format. Version 3 records the
+// approved export-scope choices used for the document. A future stored/async export
+// needs its own reviewed storage/encryption gate.
+const ExportFormatVersion = "3"
 
 // MaxExportBytes bounds the synchronous export so an oversized response is refused
 // before any content is written. It is a safety bound, not a legal period.
@@ -28,6 +29,7 @@ type ExportDocument struct {
 	FormatVersion   string                    `json:"format_version"`
 	GeneratedAt     time.Time                 `json:"generated_at"`
 	PolicyVersion   string                    `json:"policy_version"`
+	ExportScope     ExportScope               `json:"export_scope"`
 	Account         ExportAccount             `json:"account"`
 	Legal           []domain.LegalAcceptance  `json:"legal_acceptances"`
 	Notifications   ExportNotifications       `json:"notifications"`
@@ -38,6 +40,14 @@ type ExportDocument struct {
 	Credits         ExportCredits             `json:"credits"`
 	SupportRequests []ExportSupportRequest    `json:"support_requests"`
 	SupportAudit    []ExportSupportAudit      `json:"support_audit"`
+}
+
+// ExportScope records the explicit reviewed choices that controlled which optional
+// classes were included. The values mirror the loaded policy; no default is added.
+type ExportScope struct {
+	IncludeSupportAuditSummaries bool `json:"include_support_audit_summaries"`
+	IncludeSupportRequests       bool `json:"include_support_requests"`
+	IncludeThirdPartySpeech      bool `json:"include_third_party_speech"`
 }
 
 type ExportAccount struct {
@@ -230,7 +240,7 @@ type ExportSupportAudit struct {
 // Export builds the synchronous owner export, audits only format/size/counts/state and
 // returns the JSON bytes. No server-side copy of the content is stored.
 func (s *Service) Export(ctx context.Context, userID domain.UserID) ([]byte, string, error) {
-	if s == nil || s.Store == nil || s.Policy.Version == "" || s.Auth == nil {
+	if s == nil || s.Store == nil || s.Policy.Version == "" || s.Auth == nil || !s.gateOpen() {
 		return nil, "", ErrUnavailable
 	}
 	now := s.now()
@@ -280,6 +290,11 @@ func (s *Service) buildExport(ctx context.Context, userID domain.UserID, now tim
 	}
 	doc := ExportDocument{
 		FormatVersion: ExportFormatVersion, GeneratedAt: now, PolicyVersion: s.Policy.Version,
+		ExportScope: ExportScope{
+			IncludeSupportAuditSummaries: s.Policy.Export.IncludeSupportAuditSummaries,
+			IncludeSupportRequests:       s.Policy.Export.IncludeSupportRequests,
+			IncludeThirdPartySpeech:      s.Policy.Export.IncludeThirdPartySpeech,
+		},
 		Account: ExportAccount{
 			ID: user.ID, Email: user.Email, EmailVerified: user.EmailVerified,
 			PhoneNumber: user.PhoneNumber, PhoneVerified: user.PhoneVerified, CreatedAt: user.CreatedAt,

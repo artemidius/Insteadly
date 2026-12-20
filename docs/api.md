@@ -150,7 +150,7 @@ The full identity/legal/deletion contract, env matrix and fail-closed gates are 
 
 | Method/path | Auth | Request/result |
 |---|---|---|
-| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics; `no-store`; no credentials or user data. |
+| `GET /api/v1/public/client-config` | none | Runtime locales/auth methods/Firebase public config/legal versions/analytics plus presence-only account operations (`operations.account_export`, `account_deletion`, `support_intake`) used to render unavailable states instead of dead controls; `no-store`; no credentials or user data. |
 | `POST /api/v1/auth/firebase/exchange` | ID token in JSON body | `{"id_token","accepted_legal":[…]}`, `200 {"user","created"}` plus the existing `Set-Cookie`; errors `400/401/409/503`. |
 | `POST /api/v1/account/identity-sync` | `requireAccountSession` | `{"id_token"}`; `200 {"user"}`; never creates a user or changes the session. |
 | `GET /api/v1/account/consents` | `requireAccountSession` | `{"ready","current","accepted","up_to_date"}`; `503 legal_unavailable` if the reviewed source is unavailable. |
@@ -544,7 +544,7 @@ production deployment is claimed.
 
 | Method / path | Auth | Contract |
 |---|---|---|
-| `POST /api/v1/account/exports` | owner account session + strict JSON + fresh (<=10 minute) same-UID ID token + `confirm:true` | Returns the versioned (`format_version` `"2"`) JSON attachment synchronously with `Cache-Control: no-store`, `Content-Disposition: attachment; filename=insteadly-export-<timestamp>.json` and `X-Content-Type-Options: nosniff`. Owner-scoped from the session only; query/body cannot select a user. Missing confirm `400`; invalid/old token `401`/`403`; pending/deleted account `401`/`403`; oversized bounded export `413`; store failure `503`. No content is stored server-side; only a content-free audit row (format/byte size/counts/state) is written. |
+| `POST /api/v1/account/exports` | owner account session + strict JSON + fresh (<=10 minute) same-UID ID token + `confirm:true` | Returns the versioned (`format_version` `"3"`) JSON attachment synchronously with `Cache-Control: no-store`, `Content-Disposition: attachment; filename=insteadly-export-<timestamp>.json` and `X-Content-Type-Options: nosniff`. Owner-scoped from the session only; query/body cannot select a user. Missing confirm `400`; invalid/old token `401`/`403`; pending/deleted account `401`/`403`; oversized bounded export `413`; store failure `503`. The document includes an `export_scope` object mirroring the approved policy choices (`include_support_audit_summaries`, `include_support_requests`, `include_third_party_speech`). In production the path requires the approved retention policy/approval gate and final legal versions. No content is stored server-side; only a content-free audit row (format/byte size/counts/state) is written. |
 
 `POST /api/v1/account/deletion-requests` keeps its Stage 2 contract (fresh token +
 `confirm:true`, provider deletion first, tombstone, session revocation, `202

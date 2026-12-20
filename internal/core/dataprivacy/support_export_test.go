@@ -38,7 +38,7 @@ func TestExportIncludesOwnSupportRequestsOnlyWhenApproved(t *testing.T) {
 	if strings.Contains(string(data), "SENTINEL_SUPPORT_EXPORT") || strings.Contains(string(data), own.ReceiptReference) {
 		t.Fatalf("default export included support request content: %s", data)
 	}
-	if !strings.Contains(string(data), `"format_version": "2"`) {
+	if !strings.Contains(string(data), `"format_version": "3"`) {
 		t.Fatalf("export format version = %s", data)
 	}
 

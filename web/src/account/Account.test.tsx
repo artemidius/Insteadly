@@ -164,6 +164,17 @@ describe('Account', () => {
     expect(screen.queryByText('Current legal versions are accepted.')).not.toBeInTheDocument()
   })
 
+  it('renders an unavailable support state when support intake is not configured', async () => {
+    renderAccount(
+      user({ phone_verified: true, phone_number: '+99900000000' }),
+      () => json({}),
+      { ...baseConfig, operations: { account_export: true, account_deletion: true, support_intake: false } },
+    )
+    expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument()
+    expect(screen.getByText('Support is not available for this account.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Support requests' })).not.toBeInTheDocument()
+  })
+
   it('shows the phone quota failure without substituting a test marker', async () => {
     mocks.currentFirebaseUser.mockReturnValue(firebaseUser)
     mocks.sendPhoneLinkCode.mockRejectedValueOnce({ code: 'auth/quota-exceeded' })

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/dataprivacy"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/core/support"
 )
 
 const httpTestRetentionPolicy = `{
@@ -104,7 +106,7 @@ func TestAccountExportRequiresFreshReauthAndConfirm(t *testing.T) {
 		t.Errorf("content-disposition = %q", got)
 	}
 	body := readBody(t, resp)
-	if !strings.Contains(body, `"format_version": "2"`) || !strings.Contains(body, "export@example.test") {
+	if !strings.Contains(body, `"format_version": "3"`) || !strings.Contains(body, "export@example.test") {
 		t.Fatalf("export body = %s", body)
 	}
 	for _, forbidden := range []string{"other-export@example.test", "request-other", "fresh-export", "uid-export"} {
@@ -171,5 +173,37 @@ func TestAccountExportIsRateLimitedAndLogsNoContent(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "fresh-limit") || strings.Contains(logs.String(), "limit@example.test") {
 		t.Error("logs leaked token or email")
+	}
+}
+
+func TestClientConfigReportsConfiguredAccountOperations(t *testing.T) {
+	ts, a, _, _, store := newFirebaseServer(t, nil)
+	decode := func() clientOperationsConfig {
+		t.Helper()
+		resp, err := ts.Client().Get(ts.URL + "/api/v1/public/client-config")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("client-config status = %d", resp.StatusCode)
+		}
+		var body clientConfigResponse
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Operations
+	}
+	operations := decode()
+	if operations.AccountExport || !operations.AccountDeletion || operations.SupportIntake {
+		t.Fatalf("default operations = %+v, want export/support unavailable and provider-first deletion configured", operations)
+	}
+	wirePrivacyService(t, a, store)
+	if operations = decode(); !operations.AccountExport {
+		t.Fatalf("configured privacy service did not enable export: %+v", operations)
+	}
+	a.Support = &support.Service{Store: store, Users: store, MaxGrantTTL: time.Hour}
+	if operations = decode(); !operations.SupportIntake {
+		t.Fatalf("configured support service did not enable intake: %+v", operations)
 	}
 }

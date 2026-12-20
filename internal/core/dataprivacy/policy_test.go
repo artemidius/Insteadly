@@ -21,6 +21,16 @@ const validPolicyJSON = `{
   "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
 }`
 
+func TestParsePolicyAcceptsExplicitSupportRequestAccountDeletionChoice(t *testing.T) {
+	policy, err := ParsePolicy([]byte(strings.Replace(validPolicyJSON, `"support_request": {"retain": true}`, `"support_request": {"retain": false}`, 1)))
+	if err != nil {
+		t.Fatalf("ParsePolicy: %v", err)
+	}
+	if policy.Retention.SupportRequestsRetain {
+		t.Fatal("explicit support_request.retain=false was not preserved")
+	}
+}
+
 func TestParsePolicyValid(t *testing.T) {
 	policy, err := ParsePolicy([]byte(validPolicyJSON))
 	if err != nil {
@@ -43,8 +53,8 @@ func TestParsePolicyFailsClosed(t *testing.T) {
 		"bad mode":        func(s string) string { return strings.Replace(s, `"record_expiry"`, `"delete_now"`, 1) },
 		"bad deletion":    func(s string) string { return strings.Replace(s, `"delete"`, `"maybe"`, 1) },
 		"financial purge": func(s string) string { return strings.Replace(s, `"purge": false`, `"purge": true`, 1) },
-		"support requests delete": func(s string) string {
-			return strings.Replace(s, `"support_request": {"retain": true}`, `"support_request": {"retain": false}`, 1)
+		"support requests missing retain": func(s string) string {
+			return strings.Replace(s, `"support_request": {"retain": true}`, `"support_request": {}`, 1)
 		},
 		"missing support requests": func(s string) string {
 			return strings.Replace(s, "    \"support_request\": {\"retain\": true},\n", "", 1)

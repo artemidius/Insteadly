@@ -134,9 +134,8 @@ func ParsePolicy(data []byte) (Policy, error) {
 	policy := Policy{
 		Version: strings.TrimSpace(*raw.Version),
 		Retention: RetentionPolicy{
-			SupportRequestsRetain: true,
-			SupportAuditRetain:    true,
-			FinancialPurge:        false,
+			SupportAuditRetain: true,
+			FinancialPurge:     false,
 		},
 	}
 	periods := []struct {
@@ -176,9 +175,10 @@ func ParsePolicy(data []byte) (Policy, error) {
 	if raw.Retention.SupportRequests == nil || raw.Retention.SupportRequests.Retain == nil {
 		return Policy{}, fmt.Errorf("%w: support_request.retain is required", errInvalidPolicy)
 	}
-	if !*raw.Retention.SupportRequests.Retain {
-		return Policy{}, fmt.Errorf("%w: support_request is retained in this stage; retain must be true", errInvalidPolicy)
-	}
+	// The explicit bool is the account-deletion choice until a support-request period
+	// is approved. false permits removal on account deletion; scheduled retention has
+	// no period for this class. No default is supplied here.
+	policy.Retention.SupportRequestsRetain = *raw.Retention.SupportRequests.Retain
 	if raw.Retention.SupportAudit == nil || raw.Retention.SupportAudit.Retain == nil {
 		return Policy{}, fmt.Errorf("%w: support_audit.retain is required", errInvalidPolicy)
 	}

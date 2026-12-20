@@ -148,3 +148,80 @@ typecheck/165 tests/build and Playwright 131 were rerun after these fixes.
 | Escalation/SLA, message-access approvers, refund/credit correction authority | **BLOCKED** — no contact, threshold or authority invented |
 | Final support-request retention period, on-account-deletion choice, export scope and legal holds | **BLOCKED** — class is retained without an invented period; export defaults off |
 | 7A final legal gate and production support enablement | **BLOCKED** — unchanged fail-closed refusal |
+
+---
+
+# Stage 7E PR3 — retention, export and deletion enablement evidence
+
+**Scope:** Stage 7E PR3 code only. Production retention/export/deletion remain
+**fail-closed** behind absent owner/counsel inputs; the 7A legal gate is unchanged and
+still runs first. No real email, provider call, production host operation, production
+database access or destructive production run was performed.
+
+## What is implemented (code, not approval)
+
+- The blanket production retention refusal is replaced by a strict approval gate:
+  `INSTEADLY_RETENTION_APPROVAL_FILE` names an owner/counsel record with
+  `policy_version`, `terms_version`, `privacy_version`, `deletion_confirmation`,
+  `approved_by` and `approved_at`. The composition root matches the policy version and
+  the final 7A terms/privacy versions; missing, provisional, malformed, unknown-field or
+  mismatched inputs fail startup. A configuration flag alone opens nothing. Development
+  test fixtures keep their explicit non-production behavior.
+- The approval record records the deletion-confirmation decision. Only
+  `deletion_confirmation: "none"` (no post-deletion email) is implemented; pre-deletion
+  receipt and short-lived encrypted-recipient designs are refused as not implemented
+  because no approved template/trigger or copy is committed. The provider-first deletion
+  never sends a completion email and does not depend on email availability.
+- The approved support-request class follows the explicit `support_request.retain`
+  boolean for account deletion: `true` retains with proof, `false` deletes only the
+  owner's request rows, while support-request events and operator audit remain retained
+  `support_audit` and are still counted/exported per the explicit audit-summary scope.
+  Scheduled retention still has no support-request period. No period, export scope or
+  on-deletion choice was invented.
+- Owner export format version is `3`; it records the explicit reviewed `export_scope`
+  booleans used for the document. The synchronous, bounded, fresh-reauth, owner-only
+  export and no server-side copy behavior is unchanged. Support requests remain included
+  only when `include_support_requests` is explicitly true.
+- The `insteadly-retention` CLI applies the same production approval and 7A legal gate
+  before planning/running/deletion status. Preflight reports approval-file presence and
+  approval policy version only (no content). The account privacy UI renders export and
+  deletion controls only when the server reports the operation configured, otherwise a
+  safe unavailable state without a dead button; the account support link does the same.
+  Client config reports presence-only `operations` flags.
+- Gate refusals use synthetic fixtures; no policy, approval record, final period, legal
+  notice, confirmation copy or production credential is committed. No new migration was
+  needed for this PR.
+
+## Local verification (observed on this host, 2026-12-20)
+
+| Command | Result |
+|---|---|
+| `gofmt -l .` | clean |
+| `go vet ./...` | pass |
+| `go test -count=1 ./...` | pass |
+| `go test -race -count=1 ./...` | pass |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; all packages) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 167 tests; Vite build pass) |
+| `cd web && npx playwright test` | pass (131 tests, loopback fixtures only) |
+| `CGO_ENABLED=0 go build ./...` and `CGO_ENABLED=0 go build -tags webembed -trimpath -o bin/insteadly ./cmd/insteadly` | pass |
+| `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
+
+`make` itself is unavailable on this host because the Xcode 16.2 command-line shim
+breaks the `make` binary; the equivalent commands above were run directly.
+
+New regression coverage: approval JSON strictness; missing/provisional/mismatched
+policy, legal, approver and timestamp refusals; unsupported deletion-confirmation
+designs refusing the gate; service operations refusing a mismatched gate; support-request
+account-deletion deletion vs retention with surviving audit proof (local and Postgres);
+export scope metadata and version `3`; client-config operation presence; account/privacy
+unavailable states; CLI/preflight approval handling.
+
+## Blocked owner/counsel inputs
+
+| Required input / exit item | Status |
+|---|---|
+| Final versioned retention policy, periods, legal-acceptance deletion choice and export scope | **BLOCKED** — no final policy or approval record committed |
+| Final 7A terms/privacy versions and counsel sign-off | **BLOCKED** — shipped legal content remains provisional |
+| Deletion-confirmation legal decision / approved receipt design and copy | **BLOCKED** — only the safe no-post-deletion-email decision is implemented |
+| Production retention/export enabled path and any destructive production drill | **BLOCKED** — no production credentials, host access or data touched |

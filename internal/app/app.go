@@ -202,8 +202,12 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Support.Enabled && cfg.Auth.Mode != "firebase" {
 		return nil, fmt.Errorf("support: auth.mode=firebase is required")
 	}
-	if cfg.Environment == "production" && cfg.Retention.Enabled {
-		return nil, fmt.Errorf("retention/account-deletion workers are refused in production; owner deployment/legal gates remain open")
+	if strings.TrimSpace(cfg.Retention.ApprovalFile) != "" && strings.TrimSpace(cfg.Retention.PolicyFile) == "" {
+		return nil, fmt.Errorf("retention: approval_file requires retention.policy_file")
+	}
+	if cfg.Environment == "production" && (cfg.Retention.Enabled || strings.TrimSpace(cfg.Retention.PolicyFile) != "") &&
+		strings.TrimSpace(cfg.Retention.ApprovalFile) == "" {
+		return nil, fmt.Errorf("retention: an approved approval file is required in production")
 	}
 	if cfg.Metrics.Enabled && !loopbackAddr(cfg.Metrics.Addr) {
 		return nil, fmt.Errorf("metrics: loopback address is required")
@@ -721,6 +725,41 @@ func New(cfg config.Config) (*App, error) {
 	} else if cfg.Retention.Enabled {
 		return nil, fmt.Errorf("retention: policy file is required when enabled")
 	}
+	// Production export and retention/deletion require the final versioned policy, an
+	// explicit approval record matched to the final 7A legal versions and an explicit
+	// deletion-confirmation decision. The 7A legal gate above has already run; this
+	// gate never replaces or bypasses it. Development/test fixtures keep their
+	// previous behavior and no approval record is invented.
+	var retentionGate *dataprivacy.ProductionGate
+	if cfg.Environment == "production" && privacyPolicy.Version != "" {
+		if strings.TrimSpace(cfg.Retention.ApprovalFile) == "" {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("retention: an approved approval file is required in production")
+		}
+		approval, err := dataprivacy.LoadApproval(cfg.Retention.ApprovalFile)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("retention: %w", err)
+		}
+		locale := publicSite.DefaultLocaleCode()
+		terms := publicSite.FinalLegalDocument(locale, "terms")
+		privacy := publicSite.FinalLegalDocument(locale, "privacy")
+		gate, err := dataprivacy.NewProductionGate(privacyPolicy, approval, dataprivacy.LegalStatus{
+			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
+			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,
+		})
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("retention: %w", err)
+		}
+		retentionGate = gate
+	}
 	var privacyAuthorizer dataprivacy.PrivacyAdminAuthorizer
 	if supportService != nil {
 		privacyAuthorizer = supportService
@@ -732,7 +771,7 @@ func New(cfg config.Config) (*App, error) {
 	var dataPrivacy *dataprivacy.Service
 	if privacyStore != nil && privacyPolicy.Version != "" {
 		dataPrivacy = &dataprivacy.Service{
-			Store: privacyStore, Policy: privacyPolicy, Notifications: notificationStore,
+			Store: privacyStore, Policy: privacyPolicy, Gate: retentionGate, Notifications: notificationStore,
 			Calls: callsService, Support: supportStore, Authorizer: privacyAuthorizer,
 			Auth: authStore, Identity: identityStore,
 			CardStore: callCardStore, CallStore: callsService.Store, Transcript: transcriptStore,

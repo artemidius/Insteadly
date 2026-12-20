@@ -6,13 +6,38 @@ Retention and account-deletion jobs are off unless **all** of these hold:
 
 1. `INSTEADLY_RETENTION_ENABLED=true` and `INSTEADLY_RETENTION_POLICY_FILE` names an
    owner/counsel-reviewed JSON file. No reviewed period is committed; a missing period,
-   missing version, unknown key, unsupported ISO-8601 unit, `support_request.retain=false`,
-   `support_audit.retain=false`, `financial_records.purge=true` or missing explicit
-   export-scope booleans fails startup.
+   missing version, unknown key, unsupported ISO-8601 unit, missing
+   `support_request.retain`/`support_audit.retain`, `support_audit.retain=false`,
+   `financial_records.purge=true` or missing explicit export-scope booleans fails
+   startup.
    The only committed policy artifact is provisional and not owner-reviewed (see below).
 2. The policy's `transcript_segments.mode` is `record_expiry`; transcript deletion uses
    the existing reviewed `retention_expires_at` clock, not a second period.
 3. Holds are honored. `*` is only a hold wildcard, never a period.
+4. In production, `INSTEADLY_RETENTION_APPROVAL_FILE` must name an explicit
+   owner/counsel approval record and the 7A legal gate must be open. The startup
+   composition matches the approval against the loaded policy version and the final
+   published terms/privacy versions. Missing, provisional, malformed or mismatched
+   records fail startup; a configuration flag alone never opens the path.
+
+The approval record is strict JSON with no unknown fields:
+
+```json
+{
+  "policy_version": "<exact policy version>",
+  "terms_version": "<final published terms version>",
+  "privacy_version": "<final published privacy version>",
+  "deletion_confirmation": "none",
+  "approved_by": "<owner/counsel>",
+  "approved_at": "<RFC3339 instant>"
+}
+```
+
+`deletion_confirmation` is the recorded legal decision from 7E Decision 5. This stage
+implements only `none` (no post-deletion email); a pre-deletion receipt or a
+short-lived encrypted recipient design is refused as not implemented until an approved
+template/trigger exists. No approval record, final policy, period or legal decision is
+committed to the repository.
 
 Supported policy duration units: weeks, days, hours, minutes, seconds (`P30D`, `PT24H`).
 Calendar months/years are refused (no fixed duration). The export section is explicit:
@@ -29,8 +54,10 @@ provisional fixture. `include_third_party_speech` controls practice-spoken trans
 segments.
 
 Config: `INSTEADLY_RETENTION_TICK`, `INSTEADLY_RETENTION_BATCH`,
-`INSTEADLY_ACCOUNT_DELETION_TICK`. Retention/deletion are refused in production while the
-deployment and legal gates remain open.
+`INSTEADLY_ACCOUNT_DELETION_TICK`, `INSTEADLY_RETENTION_APPROVAL_FILE`. Production
+export and retention/deletion stay unconfigured (or fail startup when a policy is
+configured without an approval) until the approved policy, approval record and final
+legal versions exist. See the approval shape above; no production approval is shipped.
 
 ## Provisional export-only policy (Stage 6C)
 
@@ -40,12 +67,14 @@ placeholders, all export scope choices are explicitly `false`, and
 `legal_acceptances.on_account_deletion` is conservatively `retain`; none of this is
 owner/counsel-reviewed retention or legal text.
 
-Setting `INSTEADLY_RETENTION_POLICY_FILE` to the deployed copy of that artifact while
-`INSTEADLY_RETENTION_ENABLED=false` loads the policy and wires `DataPrivacy`, so the
-owner-scoped `POST /api/v1/account/exports` route can return the export instead of
-`503 export_unavailable`. It does **not** start the retention or account-deletion data
-workers; keep them off until the owner/counsel policy review is complete. If the policy
-path is missing or invalid, startup still fails closed.
+In development/test, setting `INSTEADLY_RETENTION_POLICY_FILE` to the deployed copy of
+that artifact while `INSTEADLY_RETENTION_ENABLED=false` loads the policy and wires
+`DataPrivacy`, so the owner-scoped `POST /api/v1/account/exports` route can return the
+export instead of `503 export_unavailable`. It does **not** start the retention or
+account-deletion data workers; keep them off until the owner/counsel policy review is
+complete. If the policy path is missing or invalid, startup still fails closed. In
+production this export-only composition additionally requires the approval record and
+final legal versions; the provisional artifact cannot open it.
 
 ## Plan and apply
 
@@ -72,15 +101,23 @@ preferences, outbox); email_suppressions (keyed hash only); legal_acceptances (p
 and explicit account-deletion retain/delete choice); data_rights_records (completed
 export audit rows; deletion proof is retained while the request exists); identity_session
 (operational expiry cleanup of sessions and identity-token uses; no policy period);
-support_request, support_audit and financial_records are retained in this stage; the
-support-request class has no approved period or account-deletion choice yet. Support-request
-event history is counted under support_audit in the deletion proof (and its
+support_request, support_audit and financial_records. The support-request class has no
+approved retention period, so scheduled retention keeps it; its explicit
+`support_request.retain` boolean is the account-deletion choice (`true` retains, `false`
+deletes the owner's request rows while the event history survives). Support-request event
+history is counted under support_audit in the deletion proof (and its
 `include_support_audit_summaries` export remains content-free). Operator audit for a
 support request remains owner-resolvable after a request row is deleted via the retained
-event history's request/user mapping. Financial purge is
-code-disabled. Account deletion retains email_suppressions on purpose (keyed hashes only;
-no per-user hold/block) and records a retained proof step; scheduled retention still
-applies their reviewed period.
+event history's request/user mapping. Support audit is always retained. Financial purge
+is code-disabled. Account deletion retains email_suppressions on purpose (keyed hashes
+only; no per-user hold/block) and records a retained proof step; scheduled retention
+still applies their reviewed period.
+
+The owner export is format version `3`. Its `export_scope` object records the exact
+reviewed scope choices that controlled inclusion (`include_support_audit_summaries`,
+`include_support_requests`, `include_third_party_speech`). The export is still the
+synchronous, bounded, fresh-reauth owner download and stores no server-side copy; see
+[api.md](../api.md).
 
 ## Holds
 
@@ -130,7 +167,9 @@ version, attempts, and per-step `state=done|blocked|retained|failed` with
   per-class counts.
 - Stale leases expire after two minutes and are reclaimed; a stranded run is visible via
   `retention_runs`.
-- To stop activity: set `INSTEADLY_RETENTION_ENABLED=false` (or stop the process), keep
-  the schema/binary, and follow [backup-restore.md](backup-restore.md) if restoration is
-  approved. Do not roll back to an older binary after deletions began without a
-  compatibility review; do not delete financial/audit records to ease rollback.
+- To stop activity: set `INSTEADLY_RETENTION_ENABLED=false` (or stop the process) and
+  remove or keep the approval artifact only as the owner directs, keep the schema/binary,
+  and follow [backup-restore.md](backup-restore.md) if restoration is approved. Do not
+  roll back to an older binary after deletions began without a compatibility review; do
+  not delete financial/audit records to ease rollback. The operator CLI applies the same
+  production approval/legal gate as the service, so `plan`/`run` cannot bypass it.

@@ -80,8 +80,9 @@ func TestStage5BDefaultsAreOffAndPolicyIsRequired(t *testing.T) {
 	cfg.Metrics = config.Metrics{}
 	cfg.Environment = "production"
 	cfg.Retention.Enabled = true
-	if _, err := New(cfg); err == nil {
-		t.Fatal("production retention was accepted")
+	if _, err := New(cfg); err == nil ||
+		!strings.Contains(err.Error(), "retention: an approved approval file is required in production") {
+		t.Fatalf("production retention without approval error = %v", err)
 	}
 }
 

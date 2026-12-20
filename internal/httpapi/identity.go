@@ -51,13 +51,23 @@ type clientDemoConfig struct {
 	Mode string `json:"mode"`
 }
 
+// clientOperationsConfig tells the SPA which account operations are actually wired in
+// this composition, so an unavailable operation renders an unavailable state instead
+// of a dead control. Values are presence only; no configuration or secret is exposed.
+type clientOperationsConfig struct {
+	AccountExport   bool `json:"account_export"`
+	AccountDeletion bool `json:"account_deletion"`
+	SupportIntake   bool `json:"support_intake"`
+}
+
 type clientConfigResponse struct {
-	Locales       []clientLocale        `json:"locales"`
-	DefaultLocale string                `json:"default_locale"`
-	Auth          clientAuthConfig      `json:"auth"`
-	Legal         clientLegalConfig     `json:"legal"`
-	Analytics     clientAnalyticsConfig `json:"analytics"`
-	Demo          clientDemoConfig      `json:"demo"`
+	Locales       []clientLocale         `json:"locales"`
+	DefaultLocale string                 `json:"default_locale"`
+	Auth          clientAuthConfig       `json:"auth"`
+	Legal         clientLegalConfig      `json:"legal"`
+	Analytics     clientAnalyticsConfig  `json:"analytics"`
+	Demo          clientDemoConfig       `json:"demo"`
+	Operations    clientOperationsConfig `json:"operations"`
 }
 
 type exchangeRequest struct {
@@ -117,6 +127,16 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 		Legal:     clientLegalConfig{Ready: false, Required: []domain.LegalDocumentVersion{}},
 		Analytics: clientAnalyticsConfig{Provider: "off", MeasurementID: ""},
 		Demo:      clientDemoConfig{Mode: "off"},
+	}
+	if a.app != nil {
+		// The export needs the privacy service (which in production requires the
+		// approved retention policy/approval gate); deletion is the provider-first
+		// Stage 2 path; support intake exists only when the support service is wired.
+		config.Operations = clientOperationsConfig{
+			AccountExport:   a.app.DataPrivacy != nil && a.app.Identity != nil,
+			AccountDeletion: a.app.Identity != nil,
+			SupportIntake:   a.app.Support != nil,
+		}
 	}
 	if cfg.Demo.Mode == "mock" && cfg.Environment != "production" {
 		config.Demo = clientDemoConfig{Mode: "mock"}

@@ -812,8 +812,9 @@ The compiled release now includes `0015`–`0018`; production's verified baselin
 Stage 5B adds `internal/core/dataprivacy` and migration `0011_retention_deletion.sql`
 (applied set `{1,2,4,5,6,7,8,9,10,11}`; version 3 absent). `app.New` builds the privacy
 service only when a valid owner/counsel policy file is configured (export then exists);
-retention and account-deletion workers additionally require `retention.enabled` and are
-refused in production. `App.Start` runs the leased retention/deletion loops and the
+retention and account-deletion workers additionally require `retention.enabled`; in
+production the workers and owner export require the explicit policy approval record
+matched to the final legal versions, while the 7A legal gate runs first. `App.Start` runs the leased retention/deletion loops and the
 optional loopback metrics listener; `App.Close` stops them. The Stage 2 provider-first
 deletion boundary is unchanged and the data worker never calls the provider. Financial
 rows stay with `request_id` detached; support audit/proof are content-free. HTTP rate

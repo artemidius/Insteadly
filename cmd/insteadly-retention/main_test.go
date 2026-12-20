@@ -206,3 +206,42 @@ func TestRetentionHoldRequiresActiveAllowlistedPrivacyAdminAndNotSelf(t *testing
 		t.Fatalf("admin hold release: %v", err)
 	}
 }
+
+func TestRetentionCLIRequiresProductionApproval(t *testing.T) {
+	policyPath := filepath.Join(t.TempDir(), "synthetic-retention-policy.json")
+	body := `{
+	  "version": "synthetic-cli-production-1",
+	  "retention": {
+	    "transcript_segments": {"mode": "record_expiry"},
+	    "call_health": {"period": "P30D"},
+	    "notifications": {"period": "P30D"},
+	    "email_suppressions": {"period": "P30D"},
+	    "legal_acceptances": {"period": "P365D", "on_account_deletion": "delete"},
+	    "data_rights_records": {"period": "P365D"},
+	    "support_request": {"retain": true},
+	    "support_audit": {"retain": true},
+	    "financial_records": {"purge": false}
+	  },
+	  "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
+	}`
+	if err := os.WriteFile(policyPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INSTEADLY_ENVIRONMENT", "production")
+	t.Setenv("INSTEADLY_STORAGE_LOCAL_DIR", t.TempDir())
+	t.Setenv("INSTEADLY_RETENTION_POLICY_FILE", policyPath)
+	t.Setenv("INSTEADLY_RETENTION_APPROVAL_FILE", "")
+	t.Setenv("INSTEADLY_AUTH_MODE", "firebase")
+	t.Setenv("INSTEADLY_FIREBASE_PROJECT_ID", "demo")
+	t.Setenv("INSTEADLY_FIREBASE_API_KEY", "public-test-key")
+	t.Setenv("INSTEADLY_FIREBASE_AUTH_DOMAIN", "demo.example.test")
+	t.Setenv("INSTEADLY_FIREBASE_APP_ID", "app-id")
+	t.Setenv("INSTEADLY_STORAGE_PROVIDER", "postgres")
+	t.Setenv("INSTEADLY_POSTGRES_DSN", "postgres://synthetic:synthetic@127.0.0.1:5432/insteadly?sslmode=disable")
+	t.Setenv("INSTEADLY_HTTP_PUBLIC_URL", "https://app.example.test")
+	var out, errBuf bytes.Buffer
+	err := run([]string{"plan"}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "retention.approval_file") {
+		t.Fatalf("production CLI without approval error = %v", err)
+	}
+}

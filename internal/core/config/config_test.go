@@ -230,7 +230,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"call_transcript.enabled", "call_transcript.retention",
 		"translator.provider", "translator.health_data_approved",
 		"translator.timeout", "translator.max_attempts",
-		"retention.enabled", "retention.policy_file_configured", "retention.tick",
+		"retention.enabled", "retention.policy_file_configured", "retention.approval_file_configured", "retention.tick",
 		"retention.batch", "retention.account_deletion_tick",
 		"metrics.enabled", "metrics.addr",
 		"rate_limits.enabled", "rate_limits.overrides_configured",
@@ -1060,8 +1060,20 @@ func TestStage5BConfigDefaultsAndFailClosed(t *testing.T) {
 	if !cfg.Retention.Enabled || !cfg.Metrics.Enabled || !cfg.RateLimits.Enabled {
 		t.Fatalf("5B enabled flags not applied: %+v", cfg)
 	}
+	if _, err := load("", []string{
+		"INSTEADLY_RETENTION_APPROVAL_FILE=/synthetic/approval.json",
+	}); err == nil ||
+		!strings.Contains(err.Error(), "retention.approval_file requires retention.policy_file") {
+		t.Fatalf("approval without a policy file error = %v", err)
+	}
 	cfg.Environment = "production"
-	if err := cfg.validateStage5B(); err == nil {
-		t.Fatal("production retention was accepted by validation")
+	cfg.Retention.ApprovalFile = ""
+	if err := cfg.validateStage5B(); err == nil ||
+		!strings.Contains(err.Error(), "retention.approval_file: required for production") {
+		t.Fatalf("production retention without approval error = %v", err)
+	}
+	cfg.Retention.ApprovalFile = "/synthetic/approval.json"
+	if err := cfg.validateStage5B(); err != nil {
+		t.Fatalf("production retention with approval config rejected: %v", err)
 	}
 }
