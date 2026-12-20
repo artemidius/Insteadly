@@ -68,7 +68,12 @@ func openStore() (ports.NotificationStore, ports.SupportStore, io.Closer, error)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if err := store.Migrate(ctx); err != nil {
+		if cfg.Environment == "production" {
+			if err := store.VerifyProductionReady(ctx); err != nil {
+				_ = store.Close()
+				return nil, nil, nil, err
+			}
+		} else if err := store.Migrate(ctx); err != nil {
 			_ = store.Close()
 			return nil, nil, nil, err
 		}

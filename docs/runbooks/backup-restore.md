@@ -38,16 +38,19 @@ credential or destination value:
 
 | Variable | Owner-supplied command contract |
 |---|---|
-| `INSTEADLY_BACKUP_CRYPT_CMD` | `encrypt <plaintext-file> <encrypted-file>` or `decrypt <encrypted-file> <plaintext-file>`. The command owns the chosen encryption method and key custody; it must read key material from its own protected custody, never argv/logs. |
+| `INSTEADLY_BACKUP_CRYPT_CMD` | `encrypt <plaintext-file> <encrypted-file>`, `verify <encrypted-file>`, or `decrypt <encrypted-file> <plaintext-file>`. Encryption must be authenticated (AEAD, or encrypt-then-MAC/verified MAC bound to the ciphertext). `verify` must authenticate the artifact and exit non-zero on tamper, wrong key or missing key without writing plaintext. The command owns the chosen encryption method and key custody; it must read key material from its own protected custody, never argv/logs. |
 | `INSTEADLY_BACKUP_OFFSITE_CMD` | `put <local-file> <label>` or `get <label> <local-file>`. The command owns the off-site destination and credentials. |
 
 The backup wrapper runs the existing plain backup into a private temporary directory,
-encrypts it, places the encrypted local copy at `--file`, then copies that encrypted
-artifact off-site. The plaintext temp is removed on every exit path; the local encrypted
-copy may remain only if owner retention allows it. The restore wrapper always fetches the
-encrypted artifact **from off-site** by label, decrypts it into a private temporary
-directory and restores with `--require-empty` into a fresh target. Neither wrapper prints
-the DSN, keys, destination or other secret values.
+encrypts it, calls the crypt command's `verify` mode on the ciphertext, places the
+authenticated encrypted local copy at `--file`, then copies that artifact off-site. The
+plaintext temp is removed on every exit path; the local encrypted copy may remain only if
+owner retention allows it. The restore wrapper always fetches the encrypted artifact
+**from off-site** by label, verifies its authentication before decrypting, decrypts it
+into a private temporary directory and restores with `--require-empty` into a fresh
+target. A tampered artifact, wrong key or missing key fails closed before restore and
+leaves no temporary plaintext. Neither wrapper prints the DSN, keys, destination or other
+secret values.
 
 ```bash
 # Environment includes the service/owner secret store; the commands own keys/destination.
@@ -84,9 +87,11 @@ exercises the encrypted/off-site wrapper with fake owner-supplied encryption and
 destination commands, removes the local encrypted copy before restore, restores from the
 off-site encrypted artifact into a fresh target, verifies the exact set/table count/rows,
 and proves the wrapper refuses a non-empty target and missing owner commands. It also
-checks that restore without `--confirm` is refused, a missing env DSN fails closed, and no
-script output contains the DSN/password/key. It uses no production credentials or data and
-is still local synthetic evidence, not the production drill.
+checks that restore without `--confirm` is refused, a missing env DSN fails closed,
+tampered ciphertext, wrong-key and missing-key restores fail before touching the target
+or leaving temporary plaintext, and no script output contains the DSN/password/key. It
+uses no production credentials or data and is still local synthetic evidence, not the
+production drill.
 
 ## Postgres 18 production restore drill recipe (owner-authorized)
 

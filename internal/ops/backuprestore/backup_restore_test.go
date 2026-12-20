@@ -272,14 +272,65 @@ func TestEncryptedOffsiteBackupRestoreDrill(t *testing.T) {
 	}
 	_ = conn.Close(ctx)
 
-	cryptCmd := writeTestExecutable(t, "fake-crypt.sh", `#!/usr/bin/env bash
-set -euo pipefail
-mode="$1"; in="$2"; out="$3"
-case "$mode" in
-  encrypt) openssl enc -aes-256-cbc -salt -pbkdf2 -pass env:INSTEADLY_TEST_BACKUP_KEY -in "$in" -out "$out" ;;
-  decrypt) openssl enc -d -aes-256-cbc -pbkdf2 -pass env:INSTEADLY_TEST_BACKUP_KEY -in "$in" -out "$out" ;;
-  *) echo "fake-crypt: unknown mode" >&2; exit 2 ;;
-esac
+	cryptCmd := writeTestExecutable(t, "fake-crypt.py", `#!/usr/bin/env python3
+import hashlib
+import hmac
+import os
+import subprocess
+import sys
+
+TAG = 32
+
+
+def key():
+    value = os.environ.get("INSTEADLY_TEST_BACKUP_KEY", "")
+    if not value:
+        print("fake-crypt: missing key", file=sys.stderr)
+        sys.exit(2)
+    return value.encode()
+
+
+def mac(key_bytes, data):
+    return hmac.new(key_bytes, data, hashlib.sha256).digest()
+
+
+def verify(path, key_bytes):
+    data = open(path, "rb").read()
+    return len(data) > TAG and hmac.compare_digest(data[:TAG], mac(key_bytes, data[TAG:]))
+
+
+mode = sys.argv[1]
+key_bytes = key()
+if mode == "encrypt":
+    plain, out = sys.argv[2], sys.argv[3]
+    cipher = out + ".cipher"
+    subprocess.run(["openssl", "enc", "-aes-256-cbc", "-salt", "-pbkdf2",
+                    "-pass", "env:INSTEADLY_TEST_BACKUP_KEY", "-in", plain, "-out", cipher], check=True)
+    data = open(cipher, "rb").read()
+    os.remove(cipher)
+    with open(out, "wb") as handle:
+        handle.write(mac(key_bytes, data) + data)
+elif mode == "verify":
+    sys.exit(0 if verify(sys.argv[2], key_bytes) else 1)
+elif mode == "decrypt":
+    source, out = sys.argv[2], sys.argv[3]
+    if not verify(source, key_bytes):
+        sys.exit(1)
+    data = open(source, "rb").read()[TAG:]
+    cipher = out + ".cipher"
+    with open(cipher, "wb") as handle:
+        handle.write(data)
+    result = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2",
+                             "-pass", "env:INSTEADLY_TEST_BACKUP_KEY", "-in", cipher, "-out", out])
+    os.remove(cipher)
+    if result.returncode != 0:
+        try:
+            os.remove(out)
+        except FileNotFoundError:
+            pass
+        sys.exit(1)
+else:
+    sys.exit(2)
 `)
 	offsiteCmd := writeTestExecutable(t, "fake-offsite.sh", `#!/usr/bin/env bash
 set -euo pipefail
@@ -354,23 +405,86 @@ esac
 	if _, statErr := os.Stat(missingFile); statErr == nil {
 		t.Fatal("failed off-site backup left a file behind")
 	}
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_TEST_BACKUP_DSN":    sourceDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
+		"INSTEADLY_TEST_BACKUP_KEY":    "",
+	}, "pg-backup-encrypted.sh", "--file", missingFile, "--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_BACKUP_DSN")
+	if err == nil {
+		t.Fatalf("encrypted backup without a key succeeded: %s", out)
+	}
+	if _, statErr := os.Stat(missingFile); statErr == nil {
+		t.Fatal("missing-key backup left a file behind")
+	}
 
+	restoreTmp := t.TempDir()
 	restoreEnv := map[string]string{
 		"INSTEADLY_TEST_RESTORE_DSN":   encryptedDSN,
 		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
 		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
 		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
 		"INSTEADLY_TEST_BACKUP_KEY":    key,
+		"TMPDIR":                       restoreTmp,
 	}
 	out, err = runScript(t, restoreEnv, "pg-restore-encrypted.sh",
 		"--offsite-label", label, "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
 	if err == nil {
 		t.Fatalf("encrypted restore without --confirm succeeded: %s", out)
 	}
+
+	// Authenticated encryption must fail closed on tamper, wrong key and missing key:
+	// no restore, no temporary plaintext left behind and no secret in output.
+	offsiteFile := filepath.Join(offsiteDir, label)
+	tampered := append([]byte(nil), encryptedBytes...)
+	tampered[len(tampered)/2] ^= 0xff
+	if err := os.WriteFile(offsiteFile, tampered, 0o600); err != nil {
+		t.Fatalf("write tampered artifact: %v", err)
+	}
+	out, err = runScript(t, restoreEnv, "pg-restore-encrypted.sh",
+		"--offsite-label", label, "--confirm", "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
+	if err == nil {
+		t.Fatalf("encrypted restore accepted tampered ciphertext: %s", out)
+	}
+	assertRestoreRefused(t, ctx, encryptedDSN, restoreTmp, out, key, encryptedDSN)
+
+	if err := os.WriteFile(offsiteFile, encryptedBytes, 0o600); err != nil {
+		t.Fatalf("restore original artifact: %v", err)
+	}
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_TEST_RESTORE_DSN":   encryptedDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
+		"INSTEADLY_TEST_BACKUP_KEY":    "synthetic-wrong-key",
+		"TMPDIR":                       restoreTmp,
+	}, "pg-restore-encrypted.sh", "--offsite-label", label, "--confirm", "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
+	if err == nil {
+		t.Fatalf("encrypted restore accepted the wrong key: %s", out)
+	}
+	assertRestoreRefused(t, ctx, encryptedDSN, restoreTmp, out, "synthetic-wrong-key", encryptedDSN)
+
+	out, err = runScript(t, map[string]string{
+		"INSTEADLY_TEST_RESTORE_DSN":   encryptedDSN,
+		"INSTEADLY_BACKUP_CRYPT_CMD":   cryptCmd,
+		"INSTEADLY_BACKUP_OFFSITE_CMD": offsiteCmd,
+		"INSTEADLY_TEST_OFFSITE_DIR":   offsiteDir,
+		"INSTEADLY_TEST_BACKUP_KEY":    "",
+		"TMPDIR":                       restoreTmp,
+	}, "pg-restore-encrypted.sh", "--offsite-label", label, "--confirm", "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
+	if err == nil {
+		t.Fatalf("encrypted restore without a key succeeded: %s", out)
+	}
+	assertRestoreRefused(t, ctx, encryptedDSN, restoreTmp, out, "", encryptedDSN)
+
 	out, err = runScript(t, restoreEnv, "pg-restore-encrypted.sh",
 		"--offsite-label", label, "--confirm", "--dsn-env", "INSTEADLY_TEST_RESTORE_DSN")
 	if err != nil {
 		t.Fatalf("encrypted restore failed: %v: %s", err, out)
+	}
+	if entries, err := os.ReadDir(restoreTmp); err != nil || len(entries) != 0 {
+		t.Fatalf("successful restore left temp entries: %v, %v", entries, err)
 	}
 	if strings.Contains(out, encryptedDSN) || strings.Contains(out, "synthetic-local-password") || strings.Contains(out, key) {
 		t.Fatalf("encrypted restore output leaked a secret: %s", out)
@@ -435,5 +549,35 @@ esac
 	}
 	if after != before {
 		t.Fatalf("refused encrypted restore changed users: %d -> %d", before, after)
+	}
+}
+
+func assertRestoreRefused(t *testing.T, ctx context.Context, dsn, tmpDir, output, secret, targetDSN string) {
+	t.Helper()
+	var tables int
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect refused target: %v", err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
+		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`).Scan(&tables); err != nil {
+		_ = conn.Close(ctx)
+		t.Fatalf("refused target table count: %v", err)
+	}
+	_ = conn.Close(ctx)
+	if tables != 0 {
+		t.Fatalf("failed restore changed the target: %d tables", tables)
+	}
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatalf("read restore temp dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed restore left temporary plaintext: %v", entries)
+	}
+	for _, forbidden := range []string{dsn, secret, targetDSN} {
+		if forbidden != "" && strings.Contains(output, forbidden) {
+			t.Fatalf("failed restore output leaked a secret: %s", output)
+		}
 	}
 }

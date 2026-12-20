@@ -20,6 +20,14 @@ Version 3 stays reserved and absent. Do not edit or reapply merged/applied migra
 `insteadly-migrate` requires `storage.provider=postgres`. It opens the configured
 Postgres store and never prints row data, DSNs or secrets.
 
+**Production startup and operator CLIs do not auto-migrate.** The service and the
+Postgres operator CLIs (`insteadly-retention`, `insteadly-support`, `insteadly-notify`,
+`insteadly-calls`, `insteadly-credits`, `insteadly-directory-import`) verify the exact
+compiled migration set, table count and clean-store state and refuse when anything
+differs; only `insteadly-migrate --apply` mutates migrations in production. The service
+runs the 7A legal gate before opening storage, so provisional legal content cannot cause a
+production schema mutation. Development/test storage keeps its startup migration behavior.
+
 | Command | Behavior |
 |---|---|
 | `insteadly-migrate --check` | Read-only. Requires the exact compiled migration set and table count, the reserved version 3 absent, and a clean store. Prints versions/counts and exits non-zero on drift. |
@@ -58,7 +66,8 @@ never delete data without a backup and explicit approval.
 
 1. Confirm the owner authorization, migration window and the verified encrypted/off-site
    backup taken before migration ([backup-restore.md](backup-restore.md)). Do not start
-   without a verified backup.
+   without a verified backup. Production startup/CLIs will refuse the old baseline until
+   this controlled step succeeds; they never apply pending migrations themselves.
 2. Apply only the release's pending migrations with the explicit flag:
 
    ```bash

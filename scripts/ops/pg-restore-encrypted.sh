@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Stage 7E PR4 encrypted/off-site restore wrapper. It always fetches the encrypted
-# artifact from the owner-supplied off-site command, decrypts it into a private
-# temporary directory and restores into a fresh empty target only. The owner supplies
-# INSTEADLY_BACKUP_CRYPT_CMD / INSTEADLY_BACKUP_OFFSITE_CMD; method, key custody,
-# destination and restore approval remain owner/ops gates. No DSN or key material is
-# echoed.
+# Stage 7E PR4 authenticated encrypted/off-site restore wrapper. It always fetches the
+# encrypted artifact from the owner-supplied off-site command, authenticates it with the
+# crypt command's "verify" mode (AEAD tag or MAC bound to the ciphertext), decrypts it
+# into a private temporary directory and restores into a fresh empty target only. The
+# owner supplies INSTEADLY_BACKUP_CRYPT_CMD / INSTEADLY_BACKUP_OFFSITE_CMD; method, key
+# custody, destination and restore approval remain owner/ops gates. No DSN or key
+# material is echoed or put in argv.
 set -euo pipefail
 
 usage() {
@@ -58,6 +59,10 @@ if ! "$offsite_cmd" get "$label" "$encrypted"; then
 fi
 if [ ! -s "$encrypted" ]; then
   echo "pg-restore-encrypted: fetched artifact is missing or empty" >&2
+  exit 1
+fi
+if ! "$crypt_cmd" verify "$encrypted"; then
+  echo "pg-restore-encrypted: authenticated encryption verification failed; refusing to decrypt or restore" >&2
   exit 1
 fi
 if ! "$crypt_cmd" decrypt "$encrypted" "$plain"; then

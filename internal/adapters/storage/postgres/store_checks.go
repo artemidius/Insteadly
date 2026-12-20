@@ -112,6 +112,43 @@ func (s *Store) CleanStoreCounts(ctx context.Context) (CleanStoreCounts, error) 
 	return counts, nil
 }
 
+// VerifyProductionReady enforces the controlled production migration contract without
+// mutating the database. Production startup and operator CLIs call it instead of
+// Migrate: pending migrations are applied only by cmd/insteadly-migrate --apply after
+// an approved backup, baseline confirmation and clean-store check.
+func (s *Store) VerifyProductionReady(ctx context.Context) error {
+	expected, err := ExpectedMigrationVersions()
+	if err != nil {
+		return fmt.Errorf("postgres: expected migrations: %w", err)
+	}
+	expectedTables, err := ExpectedTableCount()
+	if err != nil {
+		return fmt.Errorf("postgres: expected table count: %w", err)
+	}
+	applied, err := s.AppliedMigrationVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("migrations: schema_migrations is missing or unreadable; production startup does not auto-migrate; use insteadly-migrate --apply after an approved backup")
+	}
+	if migrationSetKey(applied) != migrationSetKey(expected) {
+		return fmt.Errorf("migrations: applied set %s does not match compiled set %s; production startup does not auto-migrate; use insteadly-migrate --apply after an approved backup", migrationSetKey(applied), migrationSetKey(expected))
+	}
+	tables, err := s.TableCount(ctx)
+	if err != nil {
+		return fmt.Errorf("migrations: table count is unreadable: %w", err)
+	}
+	if tables != expectedTables {
+		return fmt.Errorf("migrations: table count %d does not match expected compiled count %d; production startup does not migrate", tables, expectedTables)
+	}
+	counts, err := s.CleanStoreCounts(ctx)
+	if err != nil {
+		return fmt.Errorf("clean-store: counts are unreadable: %w", err)
+	}
+	if !counts.Clean() {
+		return fmt.Errorf("clean-store: production store contains demo/test data; stop and let the owner decide")
+	}
+	return nil
+}
+
 // TableCount returns the number of public base tables, including schema_migrations.
 func (s *Store) TableCount(ctx context.Context) (int, error) {
 	var count int

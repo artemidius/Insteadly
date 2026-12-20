@@ -82,18 +82,21 @@ gate — not a production claim.
   ([insteadly-migrate](../../cmd/insteadly-migrate/main.go)) with read-only `--check` and
   `--clean-store` plus explicit `--apply`, exact compiled migration-set and table-count
   verification, and a count-only clean-store refusal for demo/test data. It does not run
-  a production migration. `insteadly-preflight` remains read-only and now reports the
-  applied/expected table count and clean-store state.
+  a production migration. Production service startup and Postgres operator CLIs no longer
+  auto-migrate; they verify the exact compiled set/table count/clean store and refuse
+  otherwise, and the 7A legal gate runs before storage is opened. `insteadly-preflight`
+  remains read-only and now reports the applied/expected table count and clean-store
+  state.
 - **Operations:** migration `0011` provided the loopback metrics registry and in-process
   rate-limit middleware; both are off by default. `/healthz` is a liveness/provider
   summary, not a storage/migration readiness check. Rate-limit keys come from the session
   user or `RemoteAddr`; behind the host reverse proxy anonymous requests can share the
   proxy address. The existing plain backup/restore scripts ([backup](../../scripts/ops/pg-backup.sh),
   [restore](../../scripts/ops/pg-restore.sh)) remain interim local support; Stage 7E PR4
-  adds the owner-supplied encryption/off-site wrapper capability
+  adds the owner-supplied authenticated encryption/off-site wrapper capability
   ([encrypted backup](../../scripts/ops/pg-backup-encrypted.sh),
-  [encrypted restore](../../scripts/ops/pg-restore-encrypted.sh)) and a synthetic local
-  encrypted restore drill. The production Postgres 18 restore recipe is documented but
+  [encrypted restore](../../scripts/ops/pg-restore-encrypted.sh)) with ciphertext
+  verification before upload/decrypt and a synthetic local authenticated restore drill. The production Postgres 18 restore recipe is documented but
   not executed, and encryption method/key custody, off-site destination, final retention
   and restore approval remain open owner/ops gates. The host facts above are the real
   production state.

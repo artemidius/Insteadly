@@ -813,6 +813,10 @@ controlled operator path `cmd/insteadly-migrate` (`--check`, `--clean-store`, ex
 base tables including `schema_migrations`), refuses unknown baselines and runs a
 read-only clean-store count check covering demo/test accounts, test-mode purchases,
 demo-seeded credits/requests/appointments/notifications and synthetic directory rows.
+Production app startup and the Postgres operator CLIs no longer call `Migrate`: they
+verify the exact compiled migration set, table count and clean-store state and refuse
+otherwise, with the 7A legal gate running before storage is opened. Only
+`insteadly-migrate --apply` applies pending migrations in production.
 `insteadly-preflight` reports the same expected/applied table count and clean-store
 state and fails on drift. Existing plain local backup/restore scripts remain interim;
 `pg-backup-encrypted.sh`/`pg-restore-encrypted.sh` add owner-supplied encryption and

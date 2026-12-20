@@ -21,9 +21,11 @@ printed. This file lists names and safe presence checks only; no values.
 - `INSTEADLY_PG_BACKUP_DSN` / `INSTEADLY_PG_RESTORE_DSN` (owner-provided backup/restore
   connection env names; scripts never echo them)
 - `INSTEADLY_BACKUP_CRYPT_CMD` / `INSTEADLY_BACKUP_OFFSITE_CMD` (Stage 7E PR4
-  owner-supplied executable paths for the encrypted/off-site backup wrapper; the
-  encryption method, key custody and off-site destination belong to those owner commands,
-  not this repository. They are configuration paths, not key values, and remain gated)
+  owner-supplied executable paths for the authenticated encrypted/off-site backup
+  wrapper; the crypt command must provide `encrypt`/`verify`/`decrypt` with authenticated
+  ciphertext (AEAD or verified MAC bound to the ciphertext). The encryption method, key
+  custody and off-site destination belong to those owner commands, not this repository.
+  They are configuration paths, not key values, and remain gated)
 - The migration command uses the same `INSTEADLY_STORAGE_PROVIDER=postgres` and
   `INSTEADLY_POSTGRES_DSN` as the service; see
   [production-migration.md](production-migration.md). The migration command never needs a
@@ -95,8 +97,10 @@ result outside git. The repository only names variables and checks presence.
   custody, off-site destination/credentials and final retention are owner/ops gates. Keys,
   passphrases, destination credentials and wrapped backup artifacts are never in code,
   logs, command arguments, evidence or git. The crypt command must read its key material
-  from protected custody; the off-site command owns destination credentials. Rotate by
-  the owner process and re-run the Postgres 18 restore drill in
+  from protected custody and authenticate the ciphertext; tampered, wrong-key or
+  missing-key restores fail before decryption and leave no temporary plaintext. The
+  off-site command owns destination credentials. Rotate by the owner process and re-run
+  the Postgres 18 restore drill in
   [backup-restore.md](backup-restore.md) after key/destination changes.
 - **Notification/email:** `INSTEADLY_RESEND_API_KEY`,
   `INSTEADLY_RESEND_WEBHOOK_SECRET` and `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` stay

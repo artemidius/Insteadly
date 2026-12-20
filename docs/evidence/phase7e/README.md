@@ -269,22 +269,34 @@ artifacts.
   the exact compiled and production-baseline sets; `insteadly-preflight` now reports the
   expected/applied table count and clean-store state and fails on set, table-count or
   clean-store drift.
-- `pg-backup-encrypted.sh` / `pg-restore-encrypted.sh` add owner-supplied encryption and
-  off-site command capability. The owner supplies `INSTEADLY_BACKUP_CRYPT_CMD` and
-  `INSTEADLY_BACKUP_OFFSITE_CMD`; encryption method/key custody, destination, final
-  retention and restore approval remain owner/ops gates and no value is invented. Plain
-  local backup/restore scripts remain as interim support and are not claimed as the
+- Production app startup and Postgres operator CLIs no longer auto-migrate. The 7A legal
+  gate runs before storage is opened; production then calls the read-only
+  `Store.VerifyProductionReady` (exact compiled set, table count and clean-store markers)
+  and refuses otherwise. Development/test keeps startup migration behavior. Tests cover
+  production app startup and all Postgres CLI open paths against the 1-16/44 baseline
+  (refuse without applying), the compiled clean store (start/open), a dirty store, table
+  count drift and the legal gate preceding storage.
+- `pg-backup-encrypted.sh` / `pg-restore-encrypted.sh` add owner-supplied authenticated
+  encryption and off-site command capability. The owner supplies
+  `INSTEADLY_BACKUP_CRYPT_CMD` and `INSTEADLY_BACKUP_OFFSITE_CMD`; the crypt command must
+  provide `encrypt`/`verify`/`decrypt` with authenticated ciphertext (AEAD or a verified
+  MAC bound to the ciphertext). The wrappers verify the ciphertext before upload and
+  before decrypt/restore; tampered, wrong-key and missing-key restores fail closed with no
+  target change and no temporary plaintext. Encryption method/key custody, destination,
+  final retention and restore approval remain owner/ops gates and no value is invented.
+  Plain local backup/restore scripts remain as interim support and are not claimed as the
   production exit. `pg-restore.sh` adds `--require-empty`; the encrypted wrapper always
-  fetches from off-site, decrypts into a private temp directory and restores only into a
-  fresh empty target.
+  fetches from off-site, verifies, decrypts into a private temp directory and restores
+  only into a fresh empty target.
 - Production runbooks updated: [production-migration.md](../../runbooks/production-migration.md)
   (controlled checks and order), [backup-restore.md](../../runbooks/backup-restore.md)
   (plain interim vs encrypted/off-site capability plus the Postgres 18 production restore
   drill recipe), [secrets.md](../../runbooks/secrets.md) (ownership, presence/verification
   and rotation without values), plus pilot/auth/cleanup expected-set references.
 - Local backup/restore tests now target genuinely separate fresh databases (the prior DSN
-  helper could silently reuse the source database) and verify the encrypted/off-site path
-  including missing-command, non-empty-target and no-secret-output refusals.
+  helper could silently reuse the source database) and verify the authenticated
+  encrypted/off-site path including tamper, wrong-key, missing-key, missing-command,
+  non-empty-target and no-secret-output refusals.
 
 ## Local verification (all observed on this host, 2026-12-20)
 
@@ -294,20 +306,22 @@ artifacts.
 | `go vet ./...` | pass |
 | `go test -count=1 ./...` | pass |
 | `go test -race -count=1 ./...` | pass |
-| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; Postgres 16 test image) |
-| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass (Postgres 16 local test image; plain and encrypted/off-site restore drills) |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; includes Postgres 18 production startup/CLI migration-guard tests) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass (Postgres 16 local test image; plain and authenticated encrypted/off-site restore drills plus tamper/wrong-key/missing-key refusals) |
 | `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 168 tests; Vite build pass) |
 | `cd web && npx playwright test` | pass (131 tests, loopback fixtures only) |
 | `CGO_ENABLED=0 go build ./...` and `-tags webembed` binary build | pass |
 | `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
 
-Local synthetic Postgres 18 migration check (temporary container, no production
-credentials or data; also automated by `TestStage7EControlledMigrationApplyAndCleanStoreRefusal`
-in `cmd/insteadly-migrate`): applying migrations 1–16 and `schema_migrations` confirmed 44
-tables; `insteadly-migrate --apply` moved the set to 1–18 with 47 tables and zero
-clean-store counts; `--check` returned `migration_check=ok`. A seeded demo/test account
-made `--clean-store`, `--check` and `--apply` refuse. This is local synthetic evidence, not
-the production migration.
+Local synthetic Postgres 18 migration checks (temporary containers, no production
+credentials or data; automated by `cmd/insteadly-migrate`, `internal/app` and the CLI
+packages): applying migrations 1–16 and `schema_migrations` confirmed 44 tables;
+`insteadly-migrate --apply` moved the set to 1–18 with 47 tables and zero clean-store
+counts; `--check` returned `migration_check=ok`. A seeded demo/test account made
+`--clean-store`, `--check` and `--apply` refuse. Production app startup and every Postgres
+CLI open path refused the 1–16/44 baseline without applying migrations, opened the clean
+1–18/47 store, and refused the dirty store and table-count drift; the legal gate ran before
+storage. This is local synthetic evidence, not the production migration.
 
 The local host's `pg_dump` is Postgres 16, so the local backuprestore harness uses a
 Postgres 16 container; the production restore recipe in

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Stage 7E PR4 encrypted/off-site backup wrapper. The owner supplies the encryption and
-# off-site commands (see INSTEADLY_BACKUP_CRYPT_CMD / INSTEADLY_BACKUP_OFFSITE_CMD);
-# method, key custody, destination and final retention remain owner/ops gates. The
-# plain pg-backup.sh output exists only in a private temporary directory and is removed
-# on every exit path. The DSN and any key material are never echoed.
+# Stage 7E PR4 authenticated encrypted/off-site backup wrapper. The owner supplies the
+# encryption and off-site commands (see INSTEADLY_BACKUP_CRYPT_CMD /
+# INSTEADLY_BACKUP_OFFSITE_CMD); method, key custody, destination and final retention
+# remain owner/ops gates. The crypt command must provide authenticated encryption and a
+# "verify" mode that authenticates the ciphertext (AEAD tag or MAC) without writing
+# plaintext; the wrapper verifies before it moves or uploads the artifact. The plain
+# pg-backup.sh output exists only in a private temporary directory and is removed on
+# every exit path. The DSN and any key material are never echoed or put in argv.
 set -euo pipefail
 
 usage() {
@@ -71,6 +74,10 @@ if ! "$crypt_cmd" encrypt "$plain" "$encrypted"; then
 fi
 if [ ! -s "$encrypted" ]; then
   echo "pg-backup-encrypted: encrypted backup is missing or empty" >&2
+  exit 1
+fi
+if ! "$crypt_cmd" verify "$encrypted"; then
+  echo "pg-backup-encrypted: authenticated encryption verification failed" >&2
   exit 1
 fi
 if ! mv "$encrypted" "$file"; then

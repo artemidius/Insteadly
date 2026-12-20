@@ -145,7 +145,12 @@ func openService(cfg config.Config) (*credits.Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := store.Migrate(ctx); err != nil {
+		if cfg.Environment == "production" {
+			if err := store.VerifyProductionReady(ctx); err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+		} else if err := store.Migrate(ctx); err != nil {
 			_ = store.Close()
 			return nil, err
 		}
@@ -631,7 +636,12 @@ func runReport(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := pg.Migrate(ctx); err != nil {
+		if cfg.Environment == "production" {
+			if err := pg.VerifyProductionReady(ctx); err != nil {
+				_ = pg.Close()
+				return err
+			}
+		} else if err := pg.Migrate(ctx); err != nil {
 			_ = pg.Close()
 			return err
 		}
