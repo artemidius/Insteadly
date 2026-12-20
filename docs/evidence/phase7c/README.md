@@ -102,6 +102,37 @@ requests. The full Go race suite, Postgres-tagged tests, backuprestore tests, we
 typecheck/tests (26 files, 155 tests), web build, `gofmt -l .` and `go vet ./...` were rerun
 after these fixes and passed. No new provider call or legal/live gate was enabled.
 
+### Second independent review follow-up (2026-12-20)
+
+Four remaining findings were fixed on this branch with tests:
+
+1. **Final `closed_no_refund` is enforced server-side.** `createWithdrawal` now conflicts on
+   both terminal final outcomes, `refunded` and `closed_no_refund`, so a repeated request
+   cannot create a second receipt/refund. `rejected` remains the one documented
+   re-requestable terminal case and the UI shows the action only for it (consistent with
+   `docs/credits.md` and the runbook). Tests: a core expired-lot approval closes
+   `closed_no_refund` and a fresh-key resubmission conflicts with one receipt; a rejected
+   request can be re-requested; a direct HTTP API test with a fresh key after
+   `closed_no_refund` returns `409 withdrawal_conflict` and the list still has one receipt.
+2. **Migration 0015 in-place edit confirmed safe for this unmerged PR.** PR2 was never
+   merged; the production Postgres was checked at PR1 with applied set `1–14`; no durable
+   store is known to have applied the earlier 0015 branch revision (all migrations in this
+   work ran in ephemeral testcontainers). If any durable store is found to have applied the
+   earlier 0015 revision, add a follow-up migration instead of editing 0015 again. This
+   confirmation is recorded here.
+3. **Postgres idempotency regression assertion.** The Postgres withdrawal test now replays
+   an approve with the same key, rejects reuse for another action and rejects reuse on a
+   second request, exercising the SQL event lookup and unique index.
+4. **No-op decisions consume their keys.** A no-op approve/reject on an already-decided
+   request now writes an append-only `approved_noop`/`rejected_noop` audit event with the
+   supplied key. Every successful operator decision (transition or no-op) records and
+   consumes its key; reuse for another request/action conflicts. Calls that return a state
+   or blocked error do not consume a key. Core tests cover both no-op paths and key reuse.
+
+The full Go race suite, Postgres-tagged tests, backuprestore-tagged tests, web
+typecheck/tests (26 files, 155 tests), web build, `gofmt -l .` and `go vet ./...` were run
+after these fixes and passed. No legal/live gate or provider refund execution was enabled.
+
 ### Blocked inputs (not supplied, not invented, not simulated in production)
 
 | Missing input | Status and consequence in this PR |

@@ -169,3 +169,68 @@ func TestWithdrawalHTTPRequiresFreshReauthAndOwnership(t *testing.T) {
 		t.Fatalf("owner list = %+v", ownerList)
 	}
 }
+
+func TestWithdrawalClosedNoRefundRefusesDirectAPIReRequest(t *testing.T) {
+	h := newCreditsStage(t, func(cfg *config.Config) { cfg.Withdrawals.Enabled = true })
+	uid := "uid-withdrawal-closed"
+	cookie := signInCredits(t, h, uid, "withdrawal-closed-final@example.test", "+43123456789")
+	ctx := context.Background()
+	user, err := h.store.GetUserByEmail(ctx, "withdrawal-closed-final@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := h.credits.Checkout(ctx, corecredits.CheckoutInput{
+		UserID: user.ID, OfferID: "calls-5", MarketID: "at-vienna", IdempotencyKey: "closed-no-refund-http",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	purchase, err := h.credits.Purchase(ctx, user.ID, checkout.PurchaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subtotal, tax, total := purchase.PriceMinor, int64(0), purchase.PriceMinor
+	// A payment old enough that the included lot has already expired: approval then closes
+	// the request with closed_no_refund and no provider refund.
+	if err := h.credits.ApplyPaymentEvent(ctx, domain.PackPaymentEvent{
+		EventID: "evt_http_closed_no_refund", Type: "checkout.session.completed",
+		PurchaseID: &purchase.ID, SessionID: purchase.StripeCheckoutSessionID,
+		PaymentIntentID: "pi_http_closed_no_refund", Paid: true, PaymentStatus: "paid",
+		AmountSubtotalMinor: &subtotal, AmountTaxMinor: &tax, AmountTotalMinor: &total,
+		Currency: "EUR", OccurredAt: time.Now().UTC().AddDate(0, -2, 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request, _, err := h.credits.SubmitWithdrawal(ctx, corecredits.WithdrawalRequestInput{
+		UserID: user.ID, PurchaseID: purchase.ID, IdempotencyKey: "closed-no-refund-http-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := h.credits.ApproveWithdrawal(ctx, corecredits.WithdrawalDecisionInput{
+		UserID: user.ID, RequestID: request.ID, Actor: "operator-1", Reason: "expired lot",
+		IdempotencyKey: "closed-no-refund-http-approve",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.Status != domain.WithdrawalClosedNoRefund || closed.RefundAmountMinor != 0 {
+		t.Fatalf("closed request = %+v", closed)
+	}
+	path := "/api/v1/credits/purchases/" + string(purchase.ID) + "/withdrawal-requests"
+	resp := creditsRequest(t, h, http.MethodPost, path,
+		`{"idempotency_key":"closed-no-refund-http-2","id_token":"fake-id-token-`+uid+`"}`, cookie)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("direct API re-request after closed_no_refund status = %d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	_ = resp.Body.Close()
+	resp = creditsRequest(t, h, http.MethodGet, "/api/v1/credits/withdrawal-requests", "", cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d", resp.StatusCode)
+	}
+	var list []creditWithdrawalView
+	decodeCreditsBody(t, resp, &list)
+	if len(list) != 1 || list[0].ReceiptReference != closed.ReceiptReference {
+		t.Fatalf("closed_no_refund created a second receipt: %+v", list)
+	}
+}

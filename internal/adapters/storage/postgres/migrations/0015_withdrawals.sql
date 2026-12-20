@@ -2,7 +2,9 @@
 -- receipts, their append-only audit trail, and individual provider refund records.
 -- Additive; no existing table is changed and no rows are seeded. No card or health data
 -- is stored here. The request hold is a status-based availability flag, not a ledger
--- mutation; provider refund execution is PR3.
+-- mutation; provider refund execution is PR3. This migration is unreleased (PR2 unmerged);
+-- no durable store is known to have applied an earlier branch revision. If one is found,
+-- add a follow-up migration instead of editing this file again.
 
 CREATE TABLE withdrawal_requests (
     id                    text PRIMARY KEY,

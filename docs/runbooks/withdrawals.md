@@ -56,11 +56,14 @@ evidence. It is not a substitute for the account function.
   conflict.
 - Approval materializes due expiry, requires no open reservation, refuses
   `needs_review`/open/chargeback-lost/refunded purchases, records the inputs and closes a
-  zero-amount request with `closed_no_refund` without a provider refund.
+  zero-amount request with `closed_no_refund` without a provider refund. `refunded` and
+  `closed_no_refund` are final for that purchase (a repeated request is a conflict, never a
+  second receipt); only a `rejected` request may be re-requested with a new key.
 - A reject/abandon is refused while a provider refund is pending or succeeded; only a
   failed/canceled refund can be explicitly closed, releasing the hold without cancelling
-  credits. Approve/reject idempotency keys are audited and deduped; reusing one for another
-  request/action is a conflict.
+  credits. Approve/reject idempotency keys are audited and deduped; every successful
+  decision, including a no-op on an already-decided request, consumes the key, and reusing
+  it for another request/action is a conflict. A state-error call does not consume a key.
 - The account UI hides the request action for a non-rejected (active/refunded/closed)
   request, shows "Pending approval" rather than €0.00 before approval, and uses a fresh
   idempotency key after a terminal rejection. Each action has a purchase-specific

@@ -606,6 +606,47 @@ func TestWithdrawalPendingProviderRefundBlocksAbandonment(t *testing.T) {
 	}
 }
 
+func TestWithdrawalClosedNoRefundIsFinalAndRejectedCanBeReRequested(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	expired := f.paidPurchase(t, "closed-no-refund")
+	req := submitWithdrawal(t, f, expired.ID, "closed-no-refund")
+	f.advance(40 * 24 * time.Hour)
+	closed := approveWithdrawal(t, f, req.ID)
+	if closed.Status != domain.WithdrawalClosedNoRefund {
+		t.Fatalf("expired request status = %q, want closed_no_refund", closed.Status)
+	}
+	if _, _, err := f.svc.SubmitWithdrawal(ctx, WithdrawalRequestInput{
+		UserID: f.user, PurchaseID: expired.ID, IdempotencyKey: "closed-no-refund-new-key",
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("new request after closed_no_refund err = %v", err)
+	}
+	requests, err := f.svc.WithdrawalRequests(ctx, f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 1 || requests[0].ID != req.ID {
+		t.Fatalf("closed_no_refund created a second receipt: %+v", requests)
+	}
+
+	// A rejected request is the documented re-requestable terminal case.
+	rejectedPurchase := f.paidPurchase(t, "rejected-re-request")
+	rejectedReq := submitWithdrawal(t, f, rejectedPurchase.ID, "rejected-re-request")
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: rejectedReq.ID, Actor: "operator-1", Reason: "rejected",
+		IdempotencyKey: "reject-re-request",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again, duplicate, err := f.svc.SubmitWithdrawal(ctx, WithdrawalRequestInput{
+		UserID: f.user, PurchaseID: rejectedPurchase.ID, IdempotencyKey: "rejected-re-request-new-key",
+	})
+	if err != nil || duplicate || again.ID == rejectedReq.ID {
+		t.Fatalf("re-request after rejected = %+v duplicate=%v err=%v", again, duplicate, err)
+	}
+}
+
 func TestWithdrawalOperatorDecisionIdempotencyIsDurableAndAuditable(t *testing.T) {
 	f := newFixture(t, "at-vienna")
 	ctx := context.Background()
@@ -634,6 +675,13 @@ func TestWithdrawalOperatorDecisionIdempotencyIsDurableAndAuditable(t *testing.T
 	}); !errors.Is(err, ports.ErrConflict) {
 		t.Fatalf("same key for reject err = %v", err)
 	}
+	// A successful no-op approve on an already-approved request still consumes its key.
+	if _, err := f.svc.ApproveWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "no-op approve",
+		IdempotencyKey: "approve-noop-key",
+	}); err != nil {
+		t.Fatalf("no-op approve: %v", err)
+	}
 	// The same key cannot be applied to another request.
 	other := f.paidPurchase(t, "operator-idempotency-other")
 	otherReq := submitWithdrawal(t, f, other.ID, "operator-idempotency-other")
@@ -642,6 +690,12 @@ func TestWithdrawalOperatorDecisionIdempotencyIsDurableAndAuditable(t *testing.T
 		IdempotencyKey: key,
 	}); !errors.Is(err, ports.ErrConflict) {
 		t.Fatalf("same key for another request err = %v", err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: otherReq.ID, Actor: "operator-1", Reason: "no-op key reuse",
+		IdempotencyKey: "approve-noop-key",
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("no-op key reused on another request err = %v", err)
 	}
 	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
 		UserID: f.user, RequestID: otherReq.ID, Actor: "operator-1", Reason: "rejected",
@@ -654,6 +708,19 @@ func TestWithdrawalOperatorDecisionIdempotencyIsDurableAndAuditable(t *testing.T
 		IdempotencyKey: "reject-key-1",
 	}); err != nil {
 		t.Fatalf("reject replay: %v", err)
+	}
+	// A successful no-op reject also consumes its key.
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: otherReq.ID, Actor: "operator-1", Reason: "no-op reject",
+		IdempotencyKey: "reject-noop-key",
+	}); err != nil {
+		t.Fatalf("no-op reject: %v", err)
+	}
+	if _, err := f.svc.ApproveWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-1", Reason: "no-op reject key reuse",
+		IdempotencyKey: "reject-noop-key",
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("no-op reject key reused on another request err = %v", err)
 	}
 	events, err := f.svc.WithdrawalEvents(ctx, f.user)
 	if err != nil {

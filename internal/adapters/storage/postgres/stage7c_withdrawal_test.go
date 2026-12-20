@@ -87,6 +87,53 @@ func TestStage7CWithdrawalRecordsHoldsAndProviderResultParity(t *testing.T) {
 	if approved.Status != domain.WithdrawalApproved || approved.RefundAmountMinor != 399 {
 		t.Fatalf("approved = %+v", approved)
 	}
+	// The operator idempotency key is stored on the Postgres audit event: the same key
+	// replays the approval, while reuse for another action or request conflicts.
+	replayed, err := svc.ApproveWithdrawal(ctx, credits.WithdrawalDecisionInput{
+		UserID: user.ID, RequestID: req.ID, Actor: "pg-operator", Reason: "approved",
+		IdempotencyKey: "pg-approve",
+	})
+	if err != nil || replayed.ID != approved.ID || replayed.Status != approved.Status {
+		t.Fatalf("approve replay = %+v err=%v", replayed, err)
+	}
+	if _, err := svc.RejectWithdrawal(ctx, credits.WithdrawalDecisionInput{
+		UserID: user.ID, RequestID: req.ID, Actor: "pg-operator", Reason: "wrong action",
+		IdempotencyKey: "pg-approve",
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("same key for reject err = %v", err)
+	}
+	secondCheckout, err := svc.Checkout(ctx, credits.CheckoutInput{
+		UserID: user.ID, OfferID: "calls-5", MarketID: "at-vienna", IdempotencyKey: "pg-withdrawal-second",
+	})
+	if err != nil {
+		t.Fatalf("second Checkout: %v", err)
+	}
+	secondPurchase, err := svc.Purchase(ctx, user.ID, secondCheckout.PurchaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondSubtotal, secondTax, secondTotal := secondPurchase.PriceMinor, int64(0), secondPurchase.PriceMinor
+	if err := svc.ApplyPaymentEvent(ctx, domain.PackPaymentEvent{
+		EventID: "evt_pg_withdrawal_second_paid", Type: "checkout.session.completed",
+		PurchaseID: &secondPurchase.ID, SessionID: secondPurchase.StripeCheckoutSessionID,
+		PaymentIntentID: "pi_pg_withdrawal_second", Paid: true, PaymentStatus: "paid",
+		AmountSubtotalMinor: &secondSubtotal, AmountTaxMinor: &secondTax,
+		AmountTotalMinor: &secondTotal, Currency: "EUR", OccurredAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secondReq, _, err := svc.SubmitWithdrawal(ctx, credits.WithdrawalRequestInput{
+		UserID: user.ID, PurchaseID: secondPurchase.ID, IdempotencyKey: "pg-withdrawal-second-request",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApproveWithdrawal(ctx, credits.WithdrawalDecisionInput{
+		UserID: user.ID, RequestID: secondReq.ID, Actor: "pg-operator", Reason: "wrong request",
+		IdempotencyKey: "pg-approve",
+	}); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("same key for another request err = %v", err)
+	}
 	settled, err := svc.RecordProviderRefund(ctx, credits.ProviderRefundInput{
 		UserID: user.ID, RequestID: req.ID, ProviderRefundID: "re_pg_1", AmountMinor: 399,
 		Currency: "EUR", Status: "succeeded", Actor: "pg-operator", Reason: "provider confirmed",
@@ -119,12 +166,17 @@ func TestStage7CWithdrawalRecordsHoldsAndProviderResultParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 4 {
-		t.Fatalf("events = %+v, want requested/approved/provider result/refunded", events)
-	}
+	firstEvents := 0
 	actions := map[string]int{}
 	for _, event := range events {
+		if event.RequestID != req.ID {
+			continue
+		}
+		firstEvents++
 		actions[event.Action]++
+	}
+	if firstEvents != 4 {
+		t.Fatalf("first request events = %+v, want requested/approved/provider result/refunded", events)
 	}
 	if actions["requested"] != 1 || actions["approved"] != 1 || actions["provider_refund_recorded"] != 1 || actions["refunded"] != 1 {
 		t.Fatalf("event actions = %+v", actions)
@@ -133,8 +185,17 @@ func TestStage7CWithdrawalRecordsHoldsAndProviderResultParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(requests) != 1 || requests[0].Status != domain.WithdrawalRefunded {
-		t.Fatalf("requests = %+v", requests)
+	if len(requests) != 2 {
+		t.Fatalf("requests = %+v, want the refunded request and the second active request", requests)
+	}
+	foundRefunded := false
+	for _, request := range requests {
+		if request.ID == req.ID {
+			foundRefunded = request.Status == domain.WithdrawalRefunded
+		}
+	}
+	if !foundRefunded {
+		t.Fatalf("requests = %+v, want first refunded", requests)
 	}
 
 	// The financial audit trail is append-only at the database level, not just by

@@ -174,7 +174,10 @@ func (s *Service) createWithdrawal(ctx context.Context, in withdrawalCreateInput
 			if req.Status.Active() {
 				return ports.ErrConflict
 			}
-			if req.Status == domain.WithdrawalRefunded {
+			// Refunded and closed_no_refund are final decisions: a repeated request must not
+			// create a second receipt/refund. A rejected request may be re-requested with a
+			// new client idempotency key (the UI shows the action only for that case).
+			if req.Status == domain.WithdrawalRefunded || req.Status == domain.WithdrawalClosedNoRefund {
 				return ports.ErrConflict
 			}
 		}
@@ -407,13 +410,23 @@ func (s *Service) ApproveWithdrawal(ctx context.Context, in WithdrawalDecisionIn
 		if !s.modeVisible(purchase) {
 			return ports.ErrNotFound
 		}
-		if replay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, req, in.Actor, "approved", "closed_no_refund"); err != nil {
+		if replay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, req, in.Actor, "approved", "closed_no_refund", "approved_noop"); err != nil {
 			return err
 		} else if replay {
 			out = req
 			return nil
 		}
 		if req.Status == domain.WithdrawalApproved || req.Status == domain.WithdrawalRefunded {
+			// A successful no-op decision still consumes its idempotency key so it cannot be
+			// reused on another request/action.
+			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+				ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
+				Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "approved_noop",
+				Reason:         "already " + string(req.Status) + ": " + strings.TrimSpace(in.Reason),
+				IdempotencyKey: in.IdempotencyKey, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
 			out = req
 			return nil
 		}
@@ -538,13 +551,22 @@ func (s *Service) RejectWithdrawal(ctx context.Context, in WithdrawalDecisionInp
 		if !s.modeVisible(purchase) {
 			return ports.ErrNotFound
 		}
-		if replay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, req, in.Actor, "rejected"); err != nil {
+		if replay, err := s.operatorIdempotencyReplay(tx, in.IdempotencyKey, req, in.Actor, "rejected", "rejected_noop"); err != nil {
 			return err
 		} else if replay {
 			out = req
 			return nil
 		}
 		if req.Status == domain.WithdrawalRejected {
+			// A successful no-op reject likewise consumes its idempotency key.
+			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+				ID: domain.NewWithdrawalRequestEventID(), RequestID: req.ID, UserID: in.UserID,
+				Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "rejected_noop",
+				Reason:         "already rejected: " + strings.TrimSpace(in.Reason),
+				IdempotencyKey: in.IdempotencyKey, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
 			out = req
 			return nil
 		}

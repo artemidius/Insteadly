@@ -282,6 +282,10 @@ Lifecycle:
    `calculation_version=pro-rata-floor-v1`; tax rates/registrations are never synthesized.
    A zero amount closes the request with `closed_no_refund` and releases the hold. Approval
    never calls a provider and never cancels credits.
+   `refunded` and `closed_no_refund` are final: a later request for that purchase is a
+   conflict and creates no second receipt. A `rejected` request is the only terminal case
+   that may be re-requested with a new client idempotency key (the UI shows the action only
+   for that case).
 4. **Provider-confirmed result (PR3 seam).** Only a recorded provider-success result for the
    approved amount/currency closes the request as `refunded` and appends one idempotent
    `refund` ledger entry for the unused credits (capped by still-available credits, keyed
@@ -291,9 +295,11 @@ Lifecycle:
    the hold. Full-refund/lost-chargeback webhook revocation and this cancellation are
    idempotent in either order. PR2 exposes no Stripe Refund call or CLI refund command.
    Operator approve/reject idempotency keys are stored on the append-only audit event and
-   deduped durably (same key/request/actor/action replays; any other reuse conflicts).
-   Every operator/provider lifecycle path enforces the active purchase mode before early
-   returns or mutations.
+   deduped durably. Every successful operator decision—including a no-op approve/reject on
+   an already-decided request—records and consumes its key; the same key/request/actor/action
+   replays, and reuse for another request/action conflicts. A call that returns a state or
+   blocked error does not consume a key. Every operator/provider lifecycle path enforces the
+   active purchase mode before early returns or mutations.
 
 Operator CLI: `withdrawal-inspect`, `withdrawal-intake`, `withdrawal-approve` and
 `withdrawal-reject`, all requiring the enabled gate. No amount is accepted from the CLI.
