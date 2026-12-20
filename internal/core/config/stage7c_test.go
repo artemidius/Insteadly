@@ -8,6 +8,8 @@ import (
 func livePackEnv() []string {
 	return []string{
 		"INSTEADLY_ENVIRONMENT=production",
+		"INSTEADLY_WITHDRAWALS_ENABLED=true",
+		"INSTEADLY_WITHDRAWALS_APPROVAL_FILE=/synthetic/withdrawals-approval.json",
 		"INSTEADLY_STORAGE_PROVIDER=postgres",
 		"INSTEADLY_POSTGRES_DSN=postgres://user:pass@example.test/db",
 		"INSTEADLY_CALL_PACKS_MODE=live",
@@ -124,6 +126,7 @@ func TestLivePackConfigRejectsInvalidCrossCombinations(t *testing.T) {
 		"missing tax display":          withoutEnv(base, "INSTEADLY_CALL_PACKS_TAX_DISPLAY"),
 		"test mode with live inputs":   setTestEnv(setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"), "INSTEADLY_CALL_PACKS_MODE", "test"),
 		"disabled with live inputs":    setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "disabled"),
+		"live without withdrawal gate": withoutEnv(base, "INSTEADLY_WITHDRAWALS_ENABLED"),
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -140,6 +143,20 @@ func TestLivePackConfigRejectsInvalidCrossCombinations(t *testing.T) {
 		"INSTEADLY_HTTP_PUBLIC_URL=https://example.test",
 	}); err != nil {
 		t.Fatalf("test-mode config regressed: %v", err)
+	}
+	// Withdrawals are fail-closed: enabling requires an approval record, and an
+	// approval path without enablement is refused rather than silently ignored.
+	if _, err := load("", []string{"INSTEADLY_WITHDRAWALS_ENABLED=true"}); err == nil {
+		t.Fatal("withdrawals enabled without an approval file was accepted")
+	}
+	if _, err := load("", []string{"INSTEADLY_WITHDRAWALS_APPROVAL_FILE=/tmp/approval.json"}); err == nil {
+		t.Fatal("withdrawal approval file without enablement was accepted")
+	}
+	if _, err := load("", []string{
+		"INSTEADLY_WITHDRAWALS_ENABLED=true",
+		"INSTEADLY_WITHDRAWALS_APPROVAL_FILE=/synthetic/withdrawals-approval.json",
+	}); err != nil {
+		t.Fatalf("valid disabled-checkout withdrawal config rejected: %v", err)
 	}
 	if _, err := load("", []string{
 		"INSTEADLY_CATALOGUE_MODE=payment_test",

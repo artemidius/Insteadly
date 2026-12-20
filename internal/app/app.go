@@ -271,6 +271,35 @@ func New(cfg config.Config) (*App, error) {
 			return nil, err
 		}
 	}
+	// The consumer withdrawal function has its own legal gate: an explicit approval
+	// record matched against the final published policy and terms. The disabled default
+	// leaves the route, UI and operator workflow closed; a live composition without the
+	// approved gate is refused so a live key/Price setup alone cannot expose checkout.
+	var withdrawalGate *corecredits.WithdrawalGate
+	if cfg.Withdrawals.Enabled {
+		approval, err := corecredits.LoadWithdrawalApproval(cfg.Withdrawals.ApprovalFile)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("withdrawals: %w", err)
+		}
+		status := publicSite.WithdrawalPolicyStatus(publicSite.DefaultLocaleCode())
+		gate, err := corecredits.NewWithdrawalGate(approval, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("withdrawals: %w", err)
+		}
+		withdrawalGate = gate
+	}
+	if packMode == "live" && withdrawalGate == nil {
+		if storageCloser != nil {
+			_ = storageCloser.Close()
+		}
+		return nil, fmt.Errorf("call_packs mode live requires an approved withdrawal gate")
+	}
 	reviewedLocales := []string{"en"}
 	if site := publicSite; site != nil {
 		locales := site.ReviewedLocales()
@@ -324,6 +353,7 @@ func New(cfg config.Config) (*App, error) {
 	creditsService := &corecredits.Service{
 		Store: creditStore, Catalogue: catalogueSource, Requests: callCardStore,
 		Mode: domain.PaymentMode(packMode), TaxDisplay: cfg.CallPacks.TaxDisplay,
+		Withdrawals: withdrawalGate,
 	}
 	if privacyStore != nil {
 		creditsService.Restrictions = privacyStore

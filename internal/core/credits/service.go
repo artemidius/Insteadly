@@ -132,9 +132,10 @@ type Service struct {
 	Metrics      *metrics.Registry
 	// Mode is the explicit payment mode. disabled means no checkout, while test/live
 	// isolate purchases, owner reads and reconciliation.
-	Mode       domain.PaymentMode
-	TaxDisplay string
-	Now        func() time.Time
+	Mode        domain.PaymentMode
+	TaxDisplay  string
+	Withdrawals *WithdrawalGate
+	Now         func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -561,6 +562,11 @@ func (s *Service) Balance(ctx context.Context, userID domain.UserID) (domain.Cre
 			byPurchase[p.ID] = p
 		}
 		byLot := entriesByLot(entries)
+		withdrawalRequests, err := tx.ListWithdrawalRequests(userID)
+		if err != nil {
+			return err
+		}
+		heldPurchases := activeWithdrawalPurchases(withdrawalRequests)
 		sort.Slice(lots, func(i, j int) bool {
 			if !lots[i].ExpiresAt.Equal(lots[j].ExpiresAt) {
 				return lots[i].ExpiresAt.Before(lots[j].ExpiresAt)
@@ -576,11 +582,17 @@ func (s *Service) Balance(ctx context.Context, userID domain.UserID) (domain.Cre
 				}
 			}
 			available, reserved, state := lotState(lot, purchase, byLot[lot.ID], now)
+			held := 0
+			if state == "active" {
+				held = withdrawalHeld(lot, heldPurchases, available)
+				available -= held
+			}
 			out.Available += available
 			out.Reserved += reserved
+			out.Held += held
 			out.Lots = append(out.Lots, domain.CreditLotBalance{
 				Lot: lot, CreditsGranted: lot.CreditsGranted,
-				Available: available, Reserved: reserved, State: state,
+				Available: available, Reserved: reserved, Held: held, State: state,
 			})
 		}
 		return nil
@@ -734,6 +746,11 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 			byPurchase[p.ID] = p
 		}
 		byLot := entriesByLot(entries)
+		withdrawalRequests, err := tx.ListWithdrawalRequests(in.UserID)
+		if err != nil {
+			return err
+		}
+		heldPurchases := activeWithdrawalPurchases(withdrawalRequests)
 		sort.Slice(lots, func(i, j int) bool {
 			if !lots[i].ExpiresAt.Equal(lots[j].ExpiresAt) {
 				return lots[i].ExpiresAt.Before(lots[j].ExpiresAt)
@@ -745,6 +762,9 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 		})
 		for _, lot := range lots {
 			if lot.MarketID != req.MarketID {
+				continue
+			}
+			if lot.PurchaseID != nil && heldPurchases[*lot.PurchaseID] {
 				continue
 			}
 			var purchase *domain.Purchase

@@ -1,10 +1,20 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AuthProvider } from '../auth/AuthProvider'
 import { I18nProvider } from '../i18n'
 import { RouterProvider } from '../router'
 import { CreditsPage } from './CreditsPage'
+
+vi.mock('../auth/firebase', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../auth/firebase')>()
+  return {
+    ...actual,
+    currentFirebaseUser: () =>
+      ({ uid: 'user1' }) as unknown as ReturnType<typeof actual.currentFirebaseUser>,
+    freshFirebaseIDToken: async () => 'fresh-id-token',
+  }
+})
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -81,6 +91,9 @@ function installFetch(
     testMode?: boolean
     taxDisplay?: string
     invoiceURL?: string
+    withdrawalsAvailable?: boolean
+    withdrawals?: Record<string, unknown>[]
+    purchases?: (typeof purchase)[]
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -112,9 +125,19 @@ function installFetch(
         ...(options.taxDisplay ? { tax_display: options.taxDisplay } : {}),
       })
     }
-    if (url.endsWith('/api/v1/credits/balance')) return json(balance)
+    if (url.endsWith('/api/v1/credits/balance')) {
+      return json({
+        ...balance,
+        held: 0,
+        withdrawals_available: options.withdrawalsAvailable ?? false,
+      })
+    }
+    if (url.endsWith('/api/v1/credits/withdrawal-requests')) {
+      return json(options.withdrawals ?? [])
+    }
     if (url.endsWith('/api/v1/credits/ledger')) return json(ledger)
     if (url.endsWith('/api/v1/credits/purchases')) {
+      if (options.purchases) return json(options.purchases)
       return json([options.invoiceURL ? { ...purchase, invoice_url: options.invoiceURL } : purchase])
     }
     if (url.includes('/api/v1/credits/purchases/')) {
@@ -267,6 +290,174 @@ describe('CreditsPage', () => {
     renderCredits()
     await screen.findByRole('heading', { name: 'Call credits' })
     expect(screen.queryByRole('link', { name: 'View invoice' })).not.toBeInTheDocument()
+  })
+
+  it('does not render or fetch withdrawal UI while the legal gate is closed', async () => {
+    const fetchMock = installFetch()
+    renderCredits()
+    await screen.findByRole('heading', { name: 'Call credits' })
+    await screen.findByText('Paid')
+    expect(screen.queryByRole('heading', { name: 'Withdrawal requests' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request withdrawal' })).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/credits/withdrawal-requests')),
+    ).toBe(false)
+  })
+
+  it('renders a distinct accessible request action per purchase only when the gate is open', async () => {
+    const second = { ...purchase, id: 'pur-2', offer_id: 'second-pack' }
+    installFetch({ withdrawalsAvailable: true, withdrawals: [], purchases: [purchase, second] })
+    renderCredits()
+    expect(
+      await screen.findByRole('button', { name: 'Request withdrawal for server-pack pur-1' }),
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Request withdrawal for second-pack pur-2' }),
+    ).toBeEnabled()
+  })
+
+  it('renders durable withdrawal receipts and the request action only behind the server gate', async () => {
+    const withdrawals = [
+      {
+        id: 'wr-1',
+        receipt_reference: 'WR-receipt-1',
+        purchase_id: 'pur-1',
+        status: 'received',
+        source: 'account',
+        currency: 'EUR',
+        policy_version: 'policy-final-1',
+        terms_version: 'terms-final-1',
+        calculation_version: 'pro-rata-floor-v1',
+        granted_credits: 7,
+        unused_credits: 0,
+        consumed_credits: 0,
+        expired_credits: 0,
+        captured_gross_minor: 0,
+        prior_refunded_minor: 0,
+        refund_amount_minor: 0,
+        requested_at: '2026-12-19T09:10:00Z',
+      },
+    ]
+    installFetch({ withdrawalsAvailable: true, withdrawals })
+    renderCredits()
+    expect(await screen.findByRole('heading', { name: 'Withdrawal requests' })).toBeInTheDocument()
+    const receipt = await screen.findByText('WR-receipt-1')
+    expect(receipt).toBeInTheDocument()
+    expect(screen.getByText('policy-final-1')).toBeInTheDocument()
+    expect(screen.getByText('Received')).toBeInTheDocument()
+    const row = receipt.closest('tr')
+    expect(row).not.toBeNull()
+    expect(row).toHaveTextContent('Pending approval')
+    expect(row).not.toHaveTextContent('€0.00')
+    expect(
+      screen.queryByRole('button', { name: 'Request withdrawal for server-pack pur-1' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not offer a new request after a terminal refunded receipt', async () => {
+    const withdrawals = [
+      {
+        id: 'wr-refunded',
+        receipt_reference: 'WR-refunded-1',
+        purchase_id: 'pur-1',
+        status: 'refunded',
+        source: 'account',
+        currency: 'EUR',
+        policy_version: 'policy-final-1',
+        terms_version: 'terms-final-1',
+        calculation_version: 'pro-rata-floor-v1',
+        granted_credits: 7,
+        unused_credits: 0,
+        consumed_credits: 7,
+        expired_credits: 0,
+        captured_gross_minor: 1234,
+        prior_refunded_minor: 0,
+        refund_amount_minor: 0,
+        requested_at: '2026-12-19T09:10:00Z',
+      },
+    ]
+    installFetch({ withdrawalsAvailable: true, withdrawals })
+    renderCredits()
+    expect(await screen.findByText('WR-refunded-1')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Request withdrawal for server-pack pur-1' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('uses a fresh idempotency key for a new request after a rejected receipt', async () => {
+    const posted: string[] = []
+    let submitted = false
+    const rejected = {
+      id: 'wr-rejected',
+      receipt_reference: 'WR-rejected-1',
+      purchase_id: 'pur-1',
+      status: 'rejected',
+      source: 'account',
+      currency: 'EUR',
+      policy_version: 'policy-final-1',
+      terms_version: 'terms-final-1',
+      calculation_version: 'pro-rata-floor-v1',
+      granted_credits: 7,
+      unused_credits: 0,
+      consumed_credits: 0,
+      expired_credits: 0,
+      captured_gross_minor: 0,
+      prior_refunded_minor: 0,
+      refund_amount_minor: 0,
+      requested_at: '2026-12-19T09:10:00Z',
+    }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/v1/public/client-config')) {
+        return json({
+          locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
+          default_locale: 'en',
+          auth: { mode: 'firebase', available: true, methods: ['password'], firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
+          legal: { ready: false, required: [] },
+          analytics: { provider: 'off', measurement_id: '' },
+        })
+      }
+      if (url.endsWith('/api/v1/auth/me')) {
+        return json({ user: { id: 'user1', email: 'user@example.test', email_verified: true, phone_verified: true, phone_number: '+43123456789', created_at: '2026-12-18T09:00:00Z' } })
+      }
+      if (url.endsWith('/api/v1/public/markets')) {
+        return json({ markets: [{ id: 'at-vienna', country_code: 'AT', city: 'Vienna', city_slug: 'at-vienna', timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de'], available: true }] })
+      }
+      if (url.includes('/api/v1/credits/packs')) {
+        return json({ packs: [serverPack], test_mode: true, checkout_available: true })
+      }
+      if (url.endsWith('/api/v1/credits/balance')) {
+        return json({ ...balance, held: 0, withdrawals_available: true })
+      }
+      if (url.endsWith('/api/v1/credits/ledger')) return json(ledger)
+      if (url.endsWith('/api/v1/credits/purchases')) return json([purchase])
+      if (url.endsWith('/withdrawal-requests') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { idempotency_key: string }
+        posted.push(body.idempotency_key)
+        submitted = true
+        return json({ ...rejected, status: 'received' }, 201)
+      }
+      if (url.endsWith('/api/v1/credits/withdrawal-requests')) {
+        return json(submitted ? [rejected] : [])
+      }
+      if (url.includes('/api/v1/credits/purchases/')) return json(purchase)
+      return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderCredits()
+    const first = await screen.findByRole('button', {
+      name: 'Request withdrawal for server-pack pur-1',
+    })
+    fireEvent.click(first)
+    await waitFor(() => expect(posted).toHaveLength(1))
+    await screen.findByText('WR-rejected-1')
+    const second = await screen.findByRole('button', {
+      name: 'Request withdrawal for server-pack pur-1',
+    })
+    await waitFor(() => expect(second).toBeEnabled())
+    fireEvent.click(second)
+    await waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[0]).not.toBe(posted[1])
   })
 
   it('shows the disabled state when pack checkout is unavailable', async () => {

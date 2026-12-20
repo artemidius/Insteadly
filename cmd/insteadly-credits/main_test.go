@@ -352,3 +352,32 @@ func TestCLIReconcileTestModeScopesReadsAndLiveModeGuardsTestStore(t *testing.T)
 		t.Fatalf("live reconcile over a test store err = %v", err)
 	}
 }
+
+func TestCLIWithdrawalCommandsStayClosedWithoutTheLegalGate(t *testing.T) {
+	cliEnv(t)
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"withdrawal-inspect", "-user", "11111111111111111111111111111111"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "withdrawals are not approved") {
+		t.Fatalf("withdrawal-inspect err = %v", err)
+	}
+	err = run([]string{"withdrawal-approve", "-user", "11111111111111111111111111111111",
+		"-request", "missing", "-actor", "op", "-reason", "test", "-idempotency-key", "k"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "withdrawals are not approved") {
+		t.Fatalf("withdrawal-approve err = %v", err)
+	}
+}
+
+func TestCLIWithdrawalGateRefusesProvisionalEmbeddedPolicy(t *testing.T) {
+	dir := cliEnv(t)
+	approval := filepath.Join(dir, "withdrawal-approval.json")
+	if err := os.WriteFile(approval, []byte(`{"policy_version":"phase7-provisional-1","terms_version":"phase7-provisional-1","calculation_version":"pro-rata-floor-v1","withdrawal_window_days":14,"approved_by":"synthetic","approved_at":"2026-12-20T10:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INSTEADLY_WITHDRAWALS_ENABLED", "true")
+	t.Setenv("INSTEADLY_WITHDRAWALS_APPROVAL_FILE", approval)
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"withdrawal-inspect", "-user", "11111111111111111111111111111111"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "not final") {
+		t.Fatalf("withdrawal-inspect err = %v", err)
+	}
+}

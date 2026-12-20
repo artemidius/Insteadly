@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
+import { currentFirebaseUser, freshFirebaseIDToken } from '../auth/firebase'
 import { phoneRequirementMet } from '../auth/phoneGate'
 import { useI18n } from '../i18n'
 import { useRouter } from '../router'
@@ -12,6 +13,7 @@ import type {
   CreditPack,
   CreditPurchase,
   CreditsPacksResponse,
+  CreditWithdrawalRequest,
   PublicMarket,
 } from '../types'
 
@@ -60,6 +62,9 @@ export function CreditsPage() {
   const [ledger, setLedger] = useState<CreditLedgerEntry[]>([])
   const [ledgerCursor, setLedgerCursor] = useState('')
   const [purchases, setPurchases] = useState<CreditPurchase[]>([])
+  const [withdrawals, setWithdrawals] = useState<CreditWithdrawalRequest[]>([])
+  const [withdrawing, setWithdrawing] = useState<string | null>(null)
+  const [withdrawalError, setWithdrawalError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [buying, setBuying] = useState<string | null>(null)
@@ -87,6 +92,11 @@ export function CreditsPage() {
       setLedger(loadedLedger.entries ?? [])
       setLedgerCursor(loadedLedger.next_cursor ?? '')
       setPurchases(loadedPurchases)
+      if (loadedBalance.withdrawals_available) {
+        setWithdrawals(await api.creditWithdrawals())
+      } else {
+        setWithdrawals([])
+      }
       setLoadError(null)
     } catch (err) {
       setLoadError(errorMessage(err))
@@ -237,6 +247,38 @@ export function CreditsPage() {
     }
   }
 
+  async function handleWithdrawal(purchase: CreditPurchase) {
+    setWithdrawing(purchase.id)
+    setWithdrawalError(null)
+    try {
+      const firebaseUser = currentFirebaseUser()
+      if (!firebaseUser) {
+        setWithdrawalError(t('credits_withdrawal_reauth_error'))
+        return
+      }
+      const token = await freshFirebaseIDToken(firebaseUser)
+      const slot = `withdrawal:${purchase.id}`
+      let key = idempotencyKeys.current.get(slot)
+      if (!key) {
+        key = newIdempotencyKey()
+        idempotencyKeys.current.set(slot, key)
+      }
+      await api.requestCreditWithdrawal(purchase.id, token, key)
+      // A successful submission consumed this logical request; a later request after a
+      // terminal rejection must use a fresh key, not the cached rejected receipt.
+      idempotencyKeys.current.delete(slot)
+      await loadCredits()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'reauth_required') {
+        setWithdrawalError(t('credits_withdrawal_reauth_error'))
+      } else {
+        setWithdrawalError(`${t('credits_withdrawal_request_error')} ${errorMessage(err)}`)
+      }
+    } finally {
+      setWithdrawing(null)
+    }
+  }
+
   async function handleMoreLedger() {
     if (!ledgerCursor) return
     try {
@@ -267,6 +309,22 @@ export function CreditsPage() {
     const key = `credits_ledger_${kind}`
     const label = t(key)
     return label === key ? kind : label
+  }
+
+  function withdrawalStatusLabel(status: string): string {
+    const key = `credits_withdrawal_status_${status}`
+    const label = t(key)
+    return label === key ? status : label
+  }
+
+  function withdrawalAmountLabel(request: CreditWithdrawalRequest): string {
+    if (request.status === 'approved' || request.status === 'refunded') {
+      return formatMoney(locale, request.refund_amount_minor, request.currency)
+    }
+    if (request.status === 'closed_no_refund' || request.status === 'rejected') {
+      return t('credits_withdrawal_no_refund')
+    }
+    return t('credits_withdrawal_amount_pending')
   }
 
   function sourceLabel(source: string): string {
@@ -458,6 +516,8 @@ export function CreditsPage() {
             <dd>{balance?.available ?? 0}</dd>
             <dt>{t('credits_reserved')}</dt>
             <dd>{balance?.reserved ?? 0}</dd>
+            <dt>{t('credits_held')}</dt>
+            <dd>{balance?.held ?? 0}</dd>
           </dl>
           <h3>{t('credits_lots_title')}</h3>
           {balance && balance.lots.length === 0 && <p className="muted">{t('credits_lots_empty')}</p>}
@@ -471,6 +531,7 @@ export function CreditsPage() {
                     <th scope="col">{t('credits_lot_granted')}</th>
                     <th scope="col">{t('credits_lot_available')}</th>
                     <th scope="col">{t('credits_lot_reserved')}</th>
+                    <th scope="col">{t('credits_held')}</th>
                     <th scope="col">{t('credits_lot_expiry')}</th>
                     <th scope="col">{t('credits_lot_state')}</th>
                   </tr>
@@ -482,6 +543,7 @@ export function CreditsPage() {
                       <td>{lot.credits_granted}</td>
                       <td>{lot.available}</td>
                       <td>{lot.reserved}</td>
+                      <td>{lot.held ?? 0}</td>
                       <td>{formatInZone(locale, lot.expires_at, lot.market_timezone)}</td>
                       <td>{lotStateLabel(lot.state)}</td>
                     </tr>
@@ -557,6 +619,74 @@ export function CreditsPage() {
             </div>
           )}
         </section>
+
+        {balance?.withdrawals_available && (
+          <section aria-labelledby="credits-withdrawals-heading">
+            <h2 id="credits-withdrawals-heading">{t('credits_withdrawal_title')}</h2>
+            {withdrawalError && (
+              <p role="alert" className="error">
+                {withdrawalError}
+              </p>
+            )}
+            {withdrawals.length === 0 && <p className="muted">{t('credits_withdrawal_empty')}</p>}
+            {withdrawals.length > 0 && (
+              <div className="credits-table-wrap">
+                <table className="credits-table">
+                  <caption>{t('credits_withdrawal_title')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('credits_withdrawal_reference')}</th>
+                      <th scope="col">{t('credits_withdrawal_purchase')}</th>
+                      <th scope="col">{t('credits_withdrawal_status')}</th>
+                      <th scope="col">{t('credits_withdrawal_amount')}</th>
+                      <th scope="col">{t('credits_withdrawal_requested')}</th>
+                      <th scope="col">{t('credits_withdrawal_policy')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {withdrawals.map((request) => (
+                      <tr key={request.id}>
+                        <td>{request.receipt_reference}</td>
+                        <td>{request.purchase_id}</td>
+                        <td>{withdrawalStatusLabel(request.status)}</td>
+                        <td>{withdrawalAmountLabel(request)}</td>
+                        <td>{formatDateTime(request.requested_at)}</td>
+                        <td>{request.policy_version}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {purchases
+              .filter(
+                (purchase) =>
+                  (purchase.status === 'paid' || purchase.status === 'partially_refunded') &&
+                  !withdrawals.some(
+                    (request) =>
+                      request.purchase_id === purchase.id && request.status !== 'rejected',
+                  ),
+              )
+              .map((purchase) => (
+                <p key={`withdrawal-${purchase.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => void handleWithdrawal(purchase)}
+                    disabled={withdrawing !== null}
+                    aria-label={t('credits_withdrawal_request_for', {
+                      offer: purchase.offer_id,
+                      purchase: purchase.id,
+                    })}
+                  >
+                    {withdrawing === purchase.id
+                      ? t('credits_withdrawal_requesting')
+                      : t('credits_withdrawal_request')}
+                  </button>{' '}
+                  {purchase.offer_id}
+                </p>
+              ))}
+          </section>
+        )}
 
         <section aria-labelledby="credits-ledger-heading">
           <h2 id="credits-ledger-heading">{t('credits_ledger_title')}</h2>

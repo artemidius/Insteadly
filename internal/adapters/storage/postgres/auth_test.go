@@ -168,8 +168,8 @@ func TestMigrationIdempotenceAndVersions(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("migration rows: %v", err)
 	}
-	if len(applied) != 13 || applied[0] != 1 || applied[1] != 2 || applied[2] != 4 || applied[3] != 5 || applied[4] != 6 || applied[5] != 7 || applied[6] != 8 || applied[7] != 9 || applied[8] != 10 || applied[9] != 11 || applied[10] != 12 || applied[11] != 13 || applied[12] != 14 {
-		t.Errorf("applied migrations = %v, want [1 2 4 5 6 7 8 9 10 11 12 13 14]", applied)
+	if len(applied) != 14 || applied[0] != 1 || applied[1] != 2 || applied[2] != 4 || applied[3] != 5 || applied[4] != 6 || applied[5] != 7 || applied[6] != 8 || applied[7] != 9 || applied[8] != 10 || applied[9] != 11 || applied[10] != 12 || applied[11] != 13 || applied[12] != 14 || applied[13] != 15 {
+		t.Errorf("applied migrations = %v, want [1 2 4 5 6 7 8 9 10 11 12 13 14 15]", applied)
 	}
 	for _, column := range []string{"user_id", "paid_at", "payment_reference"} {
 		var exists bool

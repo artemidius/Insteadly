@@ -25,6 +25,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/ports"
+	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
 func main() {
@@ -36,7 +37,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report|live-check> [flags]")
+		return errors.New("usage: insteadly-credits <grant|adjust|inspect|expire|reserve|consume|release|reconcile|report|live-check|withdrawal-inspect|withdrawal-intake|withdrawal-approve|withdrawal-reject> [flags]")
 	}
 	switch args[0] {
 	case "grant":
@@ -59,6 +60,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runReport(args[1:], stdout, stderr)
 	case "live-check":
 		return runLiveCheck(args[1:], stdout, stderr)
+	case "withdrawal-inspect":
+		return runWithdrawalInspect(args[1:], stdout, stderr)
+	case "withdrawal-intake":
+		return runWithdrawalIntake(args[1:], stdout, stderr)
+	case "withdrawal-approve":
+		return runWithdrawalApprove(args[1:], stdout, stderr)
+	case "withdrawal-reject":
+		return runWithdrawalReject(args[1:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -145,6 +154,22 @@ func openService(cfg config.Config) (*credits.Service, error) {
 	svc := &credits.Service{
 		Store: creditStore, Catalogue: catalogue, Requests: requestStore,
 		Mode: packMode(cfg), TaxDisplay: cfg.CallPacks.TaxDisplay,
+	}
+	if cfg.Withdrawals.Enabled {
+		site, err := publicsite.New(cfg.PublicSite, catalogue)
+		if err != nil {
+			return nil, fmt.Errorf("withdrawal policy: %w", err)
+		}
+		approval, err := credits.LoadWithdrawalApproval(cfg.Withdrawals.ApprovalFile)
+		if err != nil {
+			return nil, err
+		}
+		status := site.WithdrawalPolicyStatus(site.DefaultLocaleCode())
+		gate, err := credits.NewWithdrawalGate(approval, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
+		if err != nil {
+			return nil, err
+		}
+		svc.Withdrawals = gate
 	}
 	if svc.Mode == domain.PaymentModeLive {
 		if err := svc.ValidateLiveStore(ctx); err != nil {
@@ -698,4 +723,175 @@ func sortedKeys(in map[string]int) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+type withdrawalInspectReport struct {
+	Requests []domain.WithdrawalRequest      `json:"requests"`
+	Events   []domain.WithdrawalRequestEvent `json:"events"`
+	Refunds  []domain.ProviderRefundRecord   `json:"provider_refunds"`
+}
+
+func runWithdrawalInspect(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("withdrawal-inspect", stderr)
+	user := fs.String("user", "", "owner user id (required)")
+	requestID := fs.String("request", "", "optional withdrawal request id")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*user) == "" {
+		return errors.New("-user is required")
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	svc, err := openService(cfg)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	userID := domain.UserID(strings.TrimSpace(*user))
+	requests, err := svc.WithdrawalRequests(ctx, userID)
+	if err != nil {
+		return err
+	}
+	events, err := svc.WithdrawalEvents(ctx, userID)
+	if err != nil {
+		return err
+	}
+	refunds, err := svc.WithdrawalRefunds(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*requestID) != "" {
+		id := domain.WithdrawalRequestID(strings.TrimSpace(*requestID))
+		filtered := requests[:0]
+		for _, req := range requests {
+			if req.ID == id {
+				filtered = append(filtered, req)
+			}
+		}
+		requests = filtered
+		filteredEvents := events[:0]
+		for _, event := range events {
+			if event.RequestID == id {
+				filteredEvents = append(filteredEvents, event)
+			}
+		}
+		events = filteredEvents
+		filteredRefunds := refunds[:0]
+		for _, refund := range refunds {
+			if refund.RequestID == id {
+				filteredRefunds = append(filteredRefunds, refund)
+			}
+		}
+		refunds = filteredRefunds
+	}
+	report := withdrawalInspectReport{Requests: requests, Events: events, Refunds: refunds}
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, string(data))
+	return nil
+}
+
+func runWithdrawalIntake(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("withdrawal-intake", stderr)
+	user := fs.String("user", "", "owner user id (required)")
+	purchase := fs.String("purchase", "", "purchase id (required)")
+	source := fs.String("source", "", "request channel: email or post (required)")
+	evidence := fs.String("evidence", "", "operator evidence reference (required)")
+	actor := fs.String("actor", "", "operator actor (required)")
+	reason := fs.String("reason", "", "audit reason (required)")
+	idem := fs.String("idempotency-key", "", "unique idempotency key (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	svc, err := openService(cfg)
+	if err != nil {
+		return err
+	}
+	request, duplicate, err := svc.RecordOperatorWithdrawal(context.Background(), credits.OperatorWithdrawalInput{
+		UserID: domain.UserID(strings.TrimSpace(*user)), PurchaseID: domain.PurchaseID(strings.TrimSpace(*purchase)),
+		Source: domain.WithdrawalSource(strings.TrimSpace(*source)), Evidence: *evidence,
+		Actor: *actor, Reason: *reason, IdempotencyKey: *idem,
+	})
+	if err != nil {
+		return err
+	}
+	printWithdrawal(stdout, "recorded", request, duplicate)
+	return nil
+}
+
+func runWithdrawalApprove(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("withdrawal-approve", stderr)
+	user := fs.String("user", "", "owner user id (required)")
+	requestID := fs.String("request", "", "withdrawal request id (required)")
+	actor := fs.String("actor", "", "operator actor (required)")
+	reason := fs.String("reason", "", "audit reason (required)")
+	idem := fs.String("idempotency-key", "", "unique operator action key (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	svc, err := openService(cfg)
+	if err != nil {
+		return err
+	}
+	request, err := svc.ApproveWithdrawal(context.Background(), credits.WithdrawalDecisionInput{
+		UserID: domain.UserID(strings.TrimSpace(*user)), RequestID: domain.WithdrawalRequestID(strings.TrimSpace(*requestID)),
+		Actor: *actor, Reason: *reason, IdempotencyKey: *idem,
+	})
+	if err != nil {
+		return err
+	}
+	printWithdrawal(stdout, "approved", request, false)
+	return nil
+}
+
+func runWithdrawalReject(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("withdrawal-reject", stderr)
+	user := fs.String("user", "", "owner user id (required)")
+	requestID := fs.String("request", "", "withdrawal request id (required)")
+	actor := fs.String("actor", "", "operator actor (required)")
+	reason := fs.String("reason", "", "audit reason (required)")
+	idem := fs.String("idempotency-key", "", "unique operator action key (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	svc, err := openService(cfg)
+	if err != nil {
+		return err
+	}
+	request, err := svc.RejectWithdrawal(context.Background(), credits.WithdrawalDecisionInput{
+		UserID: domain.UserID(strings.TrimSpace(*user)), RequestID: domain.WithdrawalRequestID(strings.TrimSpace(*requestID)),
+		Actor: *actor, Reason: *reason, IdempotencyKey: *idem,
+	})
+	if err != nil {
+		return err
+	}
+	printWithdrawal(stdout, "rejected", request, false)
+	return nil
+}
+
+func printWithdrawal(stdout io.Writer, action string, request domain.WithdrawalRequest, duplicate bool) {
+	note := ""
+	if duplicate {
+		note = " (duplicate: same receipt)"
+	}
+	fmt.Fprintf(stdout, "%s withdrawal %s receipt=%s purchase=%s status=%s amount=%d %s unused=%d granted=%d%s\n",
+		action, request.ID, request.ReceiptReference, request.PurchaseID, request.Status,
+		request.RefundAmountMinor, request.Currency, request.UnusedCredits, request.GrantedCredits, note)
 }

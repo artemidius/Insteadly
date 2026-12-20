@@ -78,7 +78,7 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 	want := map[string]string{
 		"storage.provider":                   "local",
 		"storage.reachable":                  "true",
-		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12,13,14",
+		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12,13,14,15",
 		"migrations.applied":                 "not-applicable-local",
 		"migrations.version3_present":        "false",
 		"notifications.enabled":              "false",
@@ -304,7 +304,7 @@ func TestPreflightFailsClosedOnMissingOrInvalidLocalPrerequisites(t *testing.T) 
 }
 
 func TestCheckMigrationSetRejectsGapMismatchAndVersion3(t *testing.T) {
-	expected := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
+	expected := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 	if err := checkMigrationSet(expected, expected); err != nil {
 		t.Fatalf("exact expected set rejected: %v", err)
 	}
