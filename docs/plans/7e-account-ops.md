@@ -5,6 +5,10 @@ notifications, support, retention/deletion, the Postgres store, backups, monitor
 rate limits, and it records no legal/counsel approval. The 7E exit gate is open.
 **Branch/base:** `phase7/production-ops` from `origin/main` `df8d007` (after merged
 7A/7B/7C). Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
+**Host update (2026-12-20):** production Postgres 18 `insteadly_prod` now has migrations
+0015 and 0016 applied (verified applied set 1–16, 44 tables). The live service still runs
+the old 6F demo/local store; backups remain local plain 14-day with a verified restore;
+Resend remains staged. The plan reflects this baseline.
 **Inputs:** [Phase 7 production plan](mvp-phase7-production.md) §5.5–§5.6 and the 7E exit
 gate; [7A](7a-legal-decisions.md), [7B](7b-firebase-auth.md), [7C](7c-stripe-live.md);
 [notifications](../notifications.md); [internal retention policy](../legal/data-retention-policy.md);
@@ -17,7 +21,7 @@ before any operation; they are not code state and not production acceptance evid
 
 | Fact | Consequence for 7E |
 |---|---|
-| Production Postgres 18 is active with database `insteadly_prod`. The last verified production applied migration set is **1–14**; the release migrations through `0016` are **not yet applied** there. | 7E must take a backup, apply the remaining migrations with the release, and verify the exact set. Do not claim 0015/0016 are deployed. The database is not yet serving production traffic. |
+| Production Postgres 18 is active with database `insteadly_prod`. The verified production applied migration set is **1–16** with **44 tables** (migrations 0015/0016 are applied). The live service does not use it yet. | 7E must take a backup, confirm the 1–16/44-table baseline, apply only subsequent 7E migrations with the release, and verify the exact compiled set. Do not reapply or edit 0015/0016. The database is not yet serving production traffic. |
 | A daily backup timer writes **local plain** dumps under `/var/backups/insteadly`, retains 14 days, and one restore drill has been verified. It is **not encrypted at rest and not off-site**. | The current arrangement does not meet the production backup requirement. The 14-day period is an owner setting, not an approved legal backup period. Do not describe these backups as encrypted or off-site. |
 | The Resend API key is installed in the root-only `/etc/insteadly/secrets.env`. | Presence only. It does not prove the production sender/domain, SPF/DKIM/DMARC, a webhook signing secret, or owner-approved notification copy. |
 | The live host still runs the old 6F demo/local-store service. | The production Postgres store is not live. Do not copy the demo/local store into production or point demo mode at `insteadly_prod`. Switching the host is the coherent production launch, not a 7E feature flag. |
@@ -71,9 +75,9 @@ gate — not a production claim.
   committed.
 - **Store/migrations:** Postgres auth/sessions and the production Postgres/HTTPS gates
   exist from 7B. Migrations are embedded and applied in filename order; the compiled
-  release includes through `0016` (7C's withdrawal/refund-attempt migrations). The
-  live host is still on local storage. `insteadly-preflight` is read-only and reports the
-  applied migration set.
+  release includes through `0016` (7C's withdrawal/refund-attempt migrations), which the
+  production database now has applied (1–16, 44 tables). The live host is still on local
+  storage. `insteadly-preflight` is read-only and reports the applied migration set.
 - **Operations:** migration `0011` provided the loopback metrics registry and in-process
   rate-limit middleware; both are off by default. `/healthz` is a liveness/provider
   summary, not a storage/migration readiness check. Rate-limit keys come from the session
@@ -256,20 +260,22 @@ gate — not a production claim.
   Print only safe migration versions/status. Keep migrations transactional, serialized and
   idempotent. `insteadly-preflight` remains read-only.
 - **Order of operations.** With owner authorization: take a verified backup; confirm the
-  applied set is 1–14; apply the release migrations (0015/0016 and any 7E migrations) with
-  the exact release; verify the applied set matches the compiled set; run the clean-store
-  and preflight checks. Do not serve traffic or switch the host in this step.
+  applied set is 1–16 and the 44-table baseline; apply only the release's subsequent 7E
+  migrations (0015/0016 are already applied); verify the applied set and expected table
+  count match the compiled release; run the clean-store and preflight checks. Do not apply
+  0015/0016 again, serve traffic or switch the host in this step.
 - **Clean store.** Add a read-only clean-store check (counts only, no content) for
   production: zero demo/test accounts, zero test-mode purchases, zero demo-seeded
   requests/appointments/notifications/credits and no synthetic/test data. The 7C live-mode
   store guard remains a second defense. If the database is not clean, stop and let the
   owner choose a fresh database; do not delete data without backup and approval. Never
   copy `/var/lib/insteadly` data into production.
-- **Migration history.** 0015/0016 are merged 7C migrations and were never applied to the
-  production set last verified at 1–14. If a durable store is found to have applied an
-  earlier revision, add a follow-up migration instead of editing a merged/applied file.
-  Assign new 7E migrations the next available versions and update the migration-gap,
-  expected-set, preflight and backup/restore tests; keep reserved version 3 absent.
+- **Migration history.** 0015/0016 are merged 7C migrations and are already applied to
+  production (verified set 1–16, 44 tables); they must not be edited or reapplied. Assign
+  new 7E migrations the next available versions and update the migration-gap,
+  expected-set, preflight and backup/restore tests; keep reserved version 3 absent. If a
+  revision mismatch is found, add a follow-up migration instead of editing a merged/applied
+  file.
 - **Compatibility.** The production host is Postgres 18. At minimum verify migrations and
   a restore drill on that major version; local testcontainers do not substitute for the
   production-version drill. Keep the 7B production Postgres/HTTPS gates and do not add a
@@ -424,11 +430,12 @@ synthetic fixtures are mandatory.
    the final 7A legal gate is open, with no provisional legal pages, policies or
    templates; the coherent production launch is authorized. Production is not enabled
    piecemeal on the demo host.
-2. `insteadly_prod` is the production service store (Postgres/HTTPS gates from 7B); a
-   verified backup was taken before migrations; the applied set exactly matches the
-   release's compiled set including 0015/0016 and 7E migrations; a read-only clean-store
-   check shows no demo/test accounts, test-mode purchases, demo credits or seeded data;
-   the demo/local store was not copied.
+2. `insteadly_prod` is the production service store (Postgres/HTTPS gates from 7B),
+   starting from the verified 1–16/44-table 0015/0016 baseline; a verified backup exists
+   before any subsequent 7E migration or cutover; the applied set and table count exactly
+   match the release's compiled set including 0015/0016 and 7E migrations; a read-only
+   clean-store check shows no demo/test accounts, test-mode purchases, demo credits or
+   seeded data; the demo/local store was not copied.
 3. A real production email is delivered through Resend to an owner-controlled verified
    address from the approved sender, with observed SPF/DKIM/DMARC and sender-domain
    verification. A real signed bounce/complaint webhook event is accepted and suppresses
