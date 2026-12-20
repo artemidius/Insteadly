@@ -480,8 +480,8 @@ func TestIndexabilityGate(t *testing.T) {
 				t.Errorf("%s has stale draft wording", path)
 			}
 			for _, needle := range []string{
-				`href="` + path + `"`, "Insteadly S.r.l.", "phase7-provisional-1",
-				"2026-12-19", "ds-legal-banner", "The operator identity is owner-confirmed",
+				`href="` + path + `"`, "Insteadly S.r.l.", "phase7-temporary-1",
+				"2026-12-20", "ds-legal-banner", "The operator identity is owner-confirmed",
 			} {
 				if !strings.Contains(body, needle) {
 					t.Errorf("%s missing %q", path, needle)
@@ -683,7 +683,7 @@ func TestPublicPagesResolvePlaceholdersWithoutDraftCopy(t *testing.T) {
 		}
 		if strings.HasPrefix(path, "/en/legal/") {
 			for _, needle := range []string{
-				"Insteadly S.r.l.", "phase7-provisional-1", "2026-12-19",
+				"Insteadly S.r.l.", "phase7-temporary-1", "2026-12-20",
 				"The operator identity is owner-confirmed",
 				"ds-legal__meta", "ds-badge--warning",
 			} {

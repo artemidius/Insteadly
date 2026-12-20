@@ -7,9 +7,9 @@
   "description": "Provisional refund and withdrawal policy for Insteadly call packs. Counsel review and the withdrawal-function decision are still pending; this is not final legal or compliance approval.",
   "reviewed": true,
   "provisional": true,
-  "updated": "2026-12-19",
-  "version": "phase7-provisional-1",
-  "effective_date": "2026-12-19",
+  "updated": "2026-12-20",
+  "version": "phase7-temporary-1",
+  "effective_date": "2026-12-20",
   "withdrawal_window_days": 14,
   "actions": [
     {

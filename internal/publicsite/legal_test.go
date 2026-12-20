@@ -73,7 +73,7 @@ func TestShippedProvisionalLegalDocsAreRequiredAndReady(t *testing.T) {
 		t.Fatalf("docs = %+v, want privacy and terms", docs)
 	}
 	for _, doc := range docs {
-		if doc.Version != "phase7-provisional-1" || doc.EffectiveDate != "2026-12-19" {
+		if doc.Version != "phase7-temporary-1" || doc.EffectiveDate != "2026-12-20" {
 			t.Errorf("provisional legal metadata = %+v", doc)
 		}
 		if !strings.Contains(doc.Title, "provisional") {
@@ -118,7 +118,7 @@ func TestShippedProvisionalLegalDocsAreRequiredAndReady(t *testing.T) {
 		if page.Nav != nil {
 			t.Errorf("legal page %q must not be in primary navigation", id)
 		}
-		if page.Version != "phase7-provisional-1" || page.EffectiveDate != "2026-12-19" {
+		if page.Version != "phase7-temporary-1" || page.EffectiveDate != "2026-12-20" {
 			t.Errorf("legal page %q metadata = %q / %q", id, page.Version, page.EffectiveDate)
 		}
 		if !strings.HasSuffix(page.Title, " (provisional)") {
@@ -283,7 +283,7 @@ func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
 		if docs[i].ID != id {
 			t.Errorf("call consent doc[%d] = %q, want %q", i, docs[i].ID, id)
 		}
-		if docs[i].Version != "phase7-provisional-1" || docs[i].EffectiveDate != "2026-12-19" ||
+		if docs[i].Version != "phase7-temporary-1" || docs[i].EffectiveDate != "2026-12-20" ||
 			docs[i].Path == "" || docs[i].Title == "" || !strings.Contains(docs[i].Title, "provisional") {
 			t.Errorf("call consent metadata = %+v", docs[i])
 		}
@@ -322,7 +322,7 @@ func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
 		body := bodyOf(rec)
 		for _, needle := range []string{
 			`<meta name="robots" content="noindex,nofollow">`, "Insteadly S.r.l.",
-			"phase7-provisional-1", "2026-12-19", "ds-legal-banner",
+			"phase7-temporary-1", "2026-12-20", "ds-legal-banner",
 			"The operator identity is owner-confirmed",
 			`href="` + path + `"`,
 		} {

@@ -42,9 +42,11 @@ retains that wording as history.
 
 The Phase 7A implementation ported the public policy bodies from this pack, section by
 section, into the public-site content model. All nine public legal pages remain
-**provisional and noindex**: version `phase7-provisional-1`, effective date
-2026-12-19, with the provisional banner. This mapping records engineering work only; it
-is not legal approval, counsel review or an acceptance record for final terms.
+**internally provisional and noindex**: temporary published version
+`phase7-temporary-1`, effective date 2026-12-20. Under the owner's 7F temporary
+publication authorization the provisional banner and label are suppressed; the source
+content remains provisional. This mapping records engineering work only; it is not legal
+approval, counsel review or an acceptance record for final terms.
 
 | Pack file | Site page ID / path | Status |
 |---|---|---|

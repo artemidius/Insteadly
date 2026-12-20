@@ -138,7 +138,7 @@ func TestAuthorizedTemporaryPublicationHidesOnlyPresentationLabels(t *testing.T)
 		for _, absent := range []string{
 			"(provisional)", "ds-legal-banner", "This is a provisional legal document",
 			"ds-badge--warning", "counsel review is still pending",
-			"not final legal or compliance approval", "phase7-provisional-1",
+			"not final legal or compliance approval", "phase7-temporary-1",
 		} {
 			if strings.Contains(body, absent) {
 				t.Errorf("%s still shows presentation label %q", id, absent)
