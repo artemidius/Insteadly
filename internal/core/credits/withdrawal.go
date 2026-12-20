@@ -963,9 +963,10 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 		return domain.WithdrawalRequest{}, ports.ErrPaymentsUnavailable
 	}
 	var (
-		attempt domain.WithdrawalRefundAttempt
-		out     domain.WithdrawalRequest
-		replay  bool
+		attempt       domain.WithdrawalRefundAttempt
+		out           domain.WithdrawalRequest
+		replay        bool
+		reusedAttempt bool
 	)
 	// Phase 1: validate and durably reserve/reuse the attempt before any provider call.
 	err := s.Store.WithUserLock(ctx, in.UserID, func(tx ports.CreditTx) error {
@@ -1019,7 +1020,7 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 			}
 			switch keyed.State {
 			case domain.RefundAttemptInProgress, domain.RefundAttemptSubmitted:
-				attempt, reuseAttempt = keyed, true
+				attempt, reuseAttempt, reusedAttempt = keyed, true, true
 			case domain.RefundAttemptFailed, domain.RefundAttemptCanceled:
 				// Repeating the same operator key replays the terminal attempt outcome; it
 				// never starts a second provider attempt. A new explicit attempt requires a
@@ -1039,7 +1040,12 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 			case domain.RefundAttemptSucceeded:
 				return ports.ErrWithdrawalState
 			case domain.RefundAttemptInProgress, domain.RefundAttemptSubmitted:
-				attempt, reuseAttempt = latest, true
+				if latest.OperatorIdempotencyKey != "" && latest.OperatorIdempotencyKey != strings.TrimSpace(in.IdempotencyKey) {
+					// Uncertain retries reuse the same attempt and provider key; a new
+					// operator key would otherwise be unrecorded if this retry later failed.
+					return ports.ErrConflict
+				}
+				attempt, reuseAttempt, reusedAttempt = latest, true, true
 			}
 		}
 		for _, record := range records {
@@ -1146,6 +1152,25 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 			return nil
 		}
 		if withdrawalPurchaseBlocksRefund(p) || strings.TrimSpace(p.StripePaymentIntentID) == "" {
+			if reusedAttempt {
+				// This attempt may already have had a provider call (in flight or an earlier
+				// ambiguous timeout). A pre-call block on a retry cannot prove no refund exists
+				// on that earlier call, so retain the in-progress/submitted attempt.
+				attempt.Reason = "purchase state blocked a retry of an unresolved provider attempt; attempt retained"
+				attempt.UpdatedAt = now
+				if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+					return err
+				}
+				if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+					ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+					Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_attempt_blocked",
+					Reason: attempt.Reason, CreatedAt: now,
+				}); err != nil {
+					return err
+				}
+				postErr = ports.ErrWithdrawalBlocked
+				return nil
+			}
 			return failBeforeCall("purchase state blocked the provider refund before the call", ports.ErrWithdrawalBlocked)
 		}
 		result, callErr := s.Refunder.CreatePackRefund(ctx, domain.PackRefundInput{
@@ -1155,9 +1180,29 @@ func (s *Service) ExecuteWithdrawalRefund(ctx context.Context, in WithdrawalRefu
 		})
 		if callErr != nil {
 			if errors.Is(callErr, ports.ErrRefundNotSubmitted) {
-				// Definitive pre-create validation/permission failure: no provider refund
-				// create call was sent. Mark the attempt terminal failed so a corrected
-				// explicit attempt or rejection/abandonment is possible.
+				if reusedAttempt {
+					// This retry did not send a create call, but the reused attempt may have
+					// had an earlier timed-out/5xx call for the same provider key. A 4xx on a
+					// same-key retry can also mean the original is still processing. Keep the
+					// attempt unresolved; only a later provider result may settle or fail it.
+					attempt.Reason = "provider refund retry not submitted; prior provider attempt retained: " + callErr.Error()
+					attempt.UpdatedAt = now
+					if err := tx.UpdateWithdrawalRefundAttempt(attempt); err != nil {
+						return err
+					}
+					if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+						ID: domain.NewWithdrawalRequestEventID(), RequestID: current.ID, UserID: in.UserID,
+						Actor: strings.TrimSpace(in.Actor), ActorKind: "operator", Action: "refund_execution_failed",
+						Reason: attempt.Reason, CreatedAt: now,
+					}); err != nil {
+						return err
+					}
+					postErr = callErr
+					return nil
+				}
+				// Definitive pre-create validation/permission failure on a fresh attempt: no
+				// provider refund create call was sent. Mark the attempt terminal failed so a
+				// corrected explicit attempt or rejection/abandonment is possible.
 				attempt.State = domain.RefundAttemptFailed
 				attempt.Reason = "provider refund not submitted: " + callErr.Error()
 				attempt.UpdatedAt = now

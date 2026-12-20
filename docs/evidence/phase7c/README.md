@@ -158,6 +158,32 @@ backuprestore-tagged tests, preflight tests, web typecheck/tests (26 files, 156 
 `gofmt`, `go vet` and Go/webembed builds all passed again. No live provider call, live
 refund or legal/live gate was enabled.
 
+### Third re-review follow-up (2026-12-20)
+
+- **[blocker] Reused ambiguous attempts keep their unresolved state.** Phase 1 carries the
+  `reusedAttempt` flag into Phase 2. A definitive pre-create failure (or pre-call
+  purchase-state block) on a reused `in_progress`/`submitted` attempt no longer marks it
+  failed, because the earlier same-key provider call may have succeeded; the attempt stays
+  blocking release until a provider result or signed success. Regression tests cover
+  ambiguous-error-then-definitive-failure with a later signed success, and a blocked retry
+  of a reused ambiguous attempt.
+- **[major] Operator key on uncertain retry.** Reusing an uncertain attempt requires the
+  same operator idempotency key; a differing key is a conflict and never reaches the
+  provider or gets left unrecorded. Tests cover the differing-key conflict and the
+  same-key reuse path.
+- **Submitted-attempt reconciliation test.** Core test inserts a submitted attempt with a
+  provider refund id but no provider row and asserts
+  `withdrawal_refund_attempt_provider_missing:<id>`.
+- **Migration 0016 in-place edits.** PR #54 has never been merged or deployed; no durable
+  store is known to have applied any prior 0016 revision. The production Postgres was last
+  checked at applied set 1–14 before PR2/PR3, and all 0016 test runs used ephemeral
+  testcontainers. If any durable store is found to have applied an earlier 0016 revision,
+  add a follow-up migration (0017) instead of editing 0016 again.
+
+Full Go race/Web/Postgres/backuprestore/preflight tests, `gofmt`, `go vet` and builds were
+rerun after these fixes and passed. No real provider call, live refund or legal/live gate
+was enabled.
+
 ### Blocked inputs (not supplied, not invented, not simulated in production)
 
 | Missing input | Status and consequence in this PR |

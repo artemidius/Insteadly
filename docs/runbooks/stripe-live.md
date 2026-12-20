@@ -123,9 +123,11 @@ With the gate open and the owner-approved inputs above:
    the hold until a signed refund event settles it. An ambiguous API error/timeout keeps
    the attempt in progress and blocks abandonment; retry the same attempt/key or let a
    signed success settle it. Definitive pre-create validation/permission/4xx failures mark
-   the attempt failed (no refund was sent), so a corrected attempt or reject is possible.
-   Repeating the same operator key replays/conflicts rather than starting another provider
-   attempt. The provider call is bounded by the 30s command timeout; verify Postgres
+   a fresh attempt failed (no refund was sent), so a corrected attempt or reject is
+   possible; on a reused in-progress/submitted attempt they do not release the hold because
+   an earlier same-key call may have succeeded. Repeating the same operator key
+   replays/conflicts rather than starting another provider attempt; an uncertain retry
+   must reuse the same operator key. The provider call is bounded by the 30s command timeout; verify Postgres
    `statement_timeout` and `idle_in_transaction_session_timeout` are disabled or above 30s
    before live use. `-confirm` is required and the command refuses a test/live mismatch.
 4. **Confirm** from signed refund events and `insteadly-credits withdrawal-inspect`; the

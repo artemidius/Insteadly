@@ -369,12 +369,22 @@ func TestWithdrawalRefundAmbiguousProviderErrorBlocksRejectAndLaterSuccessSettle
 		t.Fatalf("ambiguous error released hold: %+v", got)
 	}
 	attempt := attempts[0]
-	// A retry of the uncertain attempt reuses the same attempt/key instead of minting a
-	// second provider refund identity.
+	if attempt.OperatorIdempotencyKey != "ambiguous-attempt" {
+		t.Fatalf("ambiguous attempt operator key = %q", attempt.OperatorIdempotencyKey)
+	}
+	// An uncertain retry must reuse the same operator key: a differing key is rejected
+	// rather than silently left unrecorded if the retry later becomes terminal.
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-other-key"); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("uncertain retry with a different operator key err = %v", err)
+	}
+	if refunder.callCount() != 1 {
+		t.Fatalf("different operator key reached provider: %d", refunder.callCount())
+	}
+	// Repeating the same operator key reuses the same attempt/provider key.
 	refunder.mu.Lock()
 	refunder.errs = nil
 	refunder.mu.Unlock()
-	if _, err := executeRefund(t, f, req.ID, "ambiguous-retry"); err != nil {
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-attempt"); err != nil {
 		t.Fatalf("retry uncertain attempt: %v", err)
 	}
 	calls := refunder.callsSnapshot()
@@ -389,6 +399,96 @@ func TestWithdrawalRefundAmbiguousProviderErrorBlocksRejectAndLaterSuccessSettle
 	}
 	if entries := ledgerRefundsForPurchase(t, f, purchase.ID); len(entries) != 1 {
 		t.Fatalf("refund ledger = %+v", entries)
+	}
+}
+
+func TestWithdrawalRefundReusedAmbiguousAttemptRetainsOnDefinitiveRetryFailure(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-ambiguous-definitive")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-ambiguous-definitive")
+	refunder := &fakeRefunder{errs: []error{
+		errors.New("provider timeout"),
+		fmt.Errorf("%w: retry validation rejected", ports.ErrRefundNotSubmitted),
+	}}
+	f.svc.Refunder = refunder
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-then-definitive"); err == nil ||
+		!strings.Contains(err.Error(), "provider timeout") {
+		t.Fatalf("first ambiguous error = %v", err)
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptInProgress {
+		t.Fatalf("attempt after first ambiguous error = %+v err=%v", attempts, err)
+	}
+	attemptID := attempts[0].ID
+	// The same attempt is reused, but this retry's definitive pre-create failure does NOT
+	// prove the earlier timed-out call did not succeed. It must not mark the attempt failed.
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-then-definitive"); err == nil ||
+		!errors.Is(err, ports.ErrRefundNotSubmitted) {
+		t.Fatalf("retry definitive error = %v", err)
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptInProgress {
+		t.Fatalf("reused attempt after definitive retry = %+v err=%v", attempts, err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-2", Reason: "abandon unresolved retry",
+		IdempotencyKey: "reject-unresolved-retry",
+	}); !errors.Is(err, ports.ErrWithdrawalBlocked) {
+		t.Fatalf("reject after unresolved retry err = %v", err)
+	}
+	if got := balanceFor(t, f.svc, f.user); got.Held != 5 || got.Available != 0 {
+		t.Fatalf("unresolved retry released hold: %+v", got)
+	}
+	// A later signed provider success still resolves the attempt and cancels credits.
+	event := providerRefundEvent(purchase, req.ID, "evt_reused_late_success", "re_reused_late_success", "succeeded", req.RefundAmountMinor, "EUR")
+	event.WithdrawalRefundAttemptID = &attemptID
+	if err := f.svc.ApplyPaymentEvent(ctx, event); err != nil {
+		t.Fatalf("late signed success: %v", err)
+	}
+	current, err := f.svc.WithdrawalRequest(ctx, f.user, req.ID)
+	if err != nil || current.Status != domain.WithdrawalRefunded {
+		t.Fatalf("request after late signed success = %+v err=%v", current, err)
+	}
+	if entries := ledgerRefundsForPurchase(t, f, purchase.ID); len(entries) != 1 {
+		t.Fatalf("late signed success ledger = %+v", entries)
+	}
+	attempts, err = f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptSucceeded {
+		t.Fatalf("attempt after late signed success = %+v err=%v", attempts, err)
+	}
+}
+
+func TestWithdrawalRefundReusedAmbiguousAttemptRemainsOnBlockedRetry(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "refund-ambiguous-blocked")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "refund-ambiguous-blocked")
+	f.svc.Refunder = &fakeRefunder{errs: []error{errors.New("provider timeout")}}
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-blocked"); err == nil {
+		t.Fatal("ambiguous provider error reported as success")
+	}
+	if err := f.svc.ApplyPaymentEvent(ctx, domain.PackPaymentEvent{
+		EventID: "evt_ambiguous_blocked_dispute", Type: eventChargeDisputeCreated, PurchaseID: &purchase.ID,
+		PaymentIntentID: purchase.StripePaymentIntentID, DisputeID: "dp_ambiguous_blocked",
+		DisputeStatus: "needs_response", Currency: "EUR", OccurredAt: *f.now,
+	}); err != nil {
+		t.Fatalf("open dispute: %v", err)
+	}
+	if _, err := executeRefund(t, f, req.ID, "ambiguous-blocked"); !errors.Is(err, ports.ErrWithdrawalBlocked) {
+		t.Fatalf("blocked reused retry err = %v", err)
+	}
+	attempts, err := f.svc.WithdrawalRefundAttempts(ctx, f.user)
+	if err != nil || len(attempts) != 1 || attempts[0].State != domain.RefundAttemptInProgress {
+		t.Fatalf("attempt after blocked reused retry = %+v err=%v", attempts, err)
+	}
+	if _, err := f.svc.RejectWithdrawal(ctx, WithdrawalDecisionInput{
+		UserID: f.user, RequestID: req.ID, Actor: "operator-2", Reason: "abandon blocked reused retry",
+		IdempotencyKey: "reject-blocked-reused-retry",
+	}); !errors.Is(err, ports.ErrWithdrawalBlocked) {
+		t.Fatalf("reject after blocked reused retry err = %v", err)
 	}
 }
 
@@ -995,6 +1095,37 @@ func TestReconcileReportsInProgressRefundAttempt(t *testing.T) {
 	want := "withdrawal_refund_attempt_in_progress:" + string(attempts[0].ID)
 	if !strings.Contains(strings.Join(items[0].Mismatches, ","), want) {
 		t.Fatalf("mismatches = %v, want %q", items[0].Mismatches, want)
+	}
+}
+
+func TestReconcileReportsSubmittedAttemptWithoutProviderRow(t *testing.T) {
+	f := newFixture(t, "at-vienna")
+	ctx := context.Background()
+	openWithdrawalGate(f)
+	purchase := f.paidPurchase(t, "reconcile-attempt-submitted")
+	req := submitApprovedWithdrawal(t, f, purchase.ID, "reconcile-attempt-submitted")
+	attempt := domain.WithdrawalRefundAttempt{
+		ID: domain.NewWithdrawalRefundAttemptID(), RequestID: req.ID, PurchaseID: purchase.ID,
+		UserID: f.user, AttemptNumber: 1, ProviderIdempotencyKey: providerRefundIdempotencyKey(req.ID, 1),
+		OperatorIdempotencyKey: "reconcile-submitted", State: domain.RefundAttemptSubmitted,
+		ProviderRefundID: "re_missing_provider_row", Actor: "operator-1", Reason: "submitted test",
+		CreatedAt: *f.now, UpdatedAt: *f.now,
+	}
+	if err := f.store.WithUserLock(ctx, f.user, func(tx ports.CreditTx) error {
+		return tx.InsertWithdrawalRefundAttempt(attempt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Reconciler = &fakeReconciler{inspection: domain.PackPaymentInspection{
+		PaymentStatus: "paid", Currency: "EUR", AmountTotalMinor: purchase.PriceMinor,
+	}}
+	items, err := f.svc.Reconcile(ctx, &f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "withdrawal_refund_attempt_provider_missing:" + string(attempt.ID)
+	if len(items) != 1 || !strings.Contains(strings.Join(items[0].Mismatches, ","), want) {
+		t.Fatalf("mismatches = %v, want %q", items, want)
 	}
 }
 

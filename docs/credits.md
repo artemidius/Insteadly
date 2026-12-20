@@ -338,9 +338,13 @@ customer route can execute a refund, and live mode never auto-refunds.
   returns the stored result, so a failed refund is never retried with the old key.
   Definitive pre-create failures (local validation/PaymentIntent read or a provider 4xx
   rejection before a refund is created) are distinguishable via
-  `ports.ErrRefundNotSubmitted`; they mark the attempt failed so a corrected attempt or
-  rejection is possible. Network/timeout and post-create failures remain ambiguous and
-  retain the attempt.
+  `ports.ErrRefundNotSubmitted`; on a fresh attempt they mark the attempt failed so a
+  corrected attempt or rejection is possible. On a reused `in_progress`/`submitted` attempt
+  the definitive-failure shortcut is never applied: an earlier timed-out/5xx same-key call
+  may have succeeded (and a same-key retry can receive a 4xx while the original is still
+  processing), so the attempt stays unresolved until a provider result/signed event
+  resolves it. Network/timeout and post-create failures remain ambiguous and retain the
+  attempt.
 - **Signed refund events.** The pack webhook normalizes `refund.created`, `refund.updated`
   and `refund.failed` (provider refund id, amount, currency, status, PaymentIntent and
   purchase/request metadata). Live mode requires the live secret and a live event; a
@@ -363,7 +367,9 @@ customer route can execute a refund, and live mode never auto-refunds.
   `failed`/`canceled` result is terminal and permits an explicit new attempt (new provider
   key) or abandonment. Each new attempt stores its operator idempotency key: repeating the
   same `withdrawal-refund -idempotency-key` replays/conflicts instead of starting another
-  provider attempt, so a new explicit attempt requires a new operator key. Provider refund
+  provider attempt, so a new explicit attempt requires a new operator key. An uncertain
+  retry of an `in_progress`/`submitted` attempt must reuse the same operator key; a
+  differing key is a conflict rather than being silently left unrecorded. Provider refund
   rows are also terminal-status sticky: a late unordered `pending`/`refund.created` event
   after a terminal failed/canceled row never reopens it; only a provider-confirmed success
   may prevail over a terminal failure. The CLI bounds the execution call with a 30-second

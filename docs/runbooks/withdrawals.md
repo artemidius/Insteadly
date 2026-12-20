@@ -93,12 +93,16 @@ evidence. It is not a substitute for the account function.
   yet); retry the same attempt or let a signed refund event resolve it. A provider success
   event settles the request and cancels unused credits even after an ambiguous call.
   Definitive pre-create failures (local validation, PaymentIntent read, or a provider 4xx
-  rejection before any refund is created) mark the attempt failed instead, so a corrected
-  new attempt or rejection/abandonment is possible. Provider refund rows are terminal-status
-  sticky: a late unordered `pending` event after a terminal failed/canceled row never
-  reopens it. The operator idempotency key is stored on each new attempt: repeating the same
+  rejection before any refund is created) mark a FRESH attempt failed instead, so a
+  corrected new attempt or rejection/abandonment is possible. On a reused
+  `in_progress`/`submitted` attempt the same error is not proof that the earlier same-key
+  call failed; the attempt stays unresolved and blocks release until a provider result or
+  signed event resolves it. Provider refund rows are terminal-status sticky: a late
+  unordered `pending` event after a terminal failed/canceled row never reopens it. The
+  operator idempotency key is stored on each new attempt: repeating the same
   `-idempotency-key` replays/conflicts rather than starting another provider attempt; a new
-  explicit attempt requires a new operator key.
+  explicit attempt requires a new operator key. An uncertain retry of an in-progress or
+  submitted attempt must reuse the same operator key; a differing key conflicts.
 - **Provider result.** A provider-confirmed `succeeded` refund closes the request as
   `refunded` and appends one idempotent `refund` ledger entry for the unused credits.
   `pending`/`failed`/`canceled` keeps the hold and cancels no credits. A provider API error
