@@ -330,7 +330,7 @@ func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
 				t.Errorf("%s missing %q", path, needle)
 			}
 		}
-		for _, stale := range []string{"Dohn Doe", "Foobar GmbH", "phase6-placeholder-1", "placeholder operator details", "registration details", "{{legal."} {
+		for _, stale := range []string{"Dohn Doe", "Foobar GmbH", "phase6-placeholder-1", "placeholder operator details", "registration details", "Data Protection Officer", "Data protection contact", "DPO", "{{legal."} {
 			if strings.Contains(body, stale) {
 				t.Errorf("%s contains stale content %q", path, stale)
 			}

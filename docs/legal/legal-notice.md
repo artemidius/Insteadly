@@ -3,8 +3,11 @@
 **Status:** production draft v1.0 — not yet published. The bracketed registration fields
 remain in this drafting pack as history; **owner decision (2026-12-20):** the public site
 does not display VAT, tax code, REA number/court, share capital, PEC, legal representative
-or DPO, and the production legal gate no longer requires them. Counsel should confirm the
-legal effect of omitting them, and counsel approval is still required before publication.
+or DPO, and the production legal gate no longer requires them. The same decision removed
+the public privacy page's DPO-appointment sentence and redundant "Data protection contact"
+line; the drafting-pack privacy policy retains that wording as history. Counsel should
+confirm the legal effect of omitting these fields, and counsel approval is still required
+before publication.
 See [README.md](README.md). Last updated: 20 December 2026.
 
 Information about the provider of the website and Service, provided under applicable

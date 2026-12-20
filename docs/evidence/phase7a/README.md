@@ -103,6 +103,9 @@ Implemented in this follow-up:
   pending.
 - DPO was not in the identity model; the owner decision is recorded in
   `docs/legal/README.md`, `docs/legal/compliance-checklist.md` and `docs/plans/README.md`.
+  The public privacy page's DPO-appointment sentence and redundant "Data protection
+  contact" line were removed; the drafting-pack privacy policy retains that wording as
+  history.
 - All legal pages remain provisional, reviewed, versioned, effective-dated and noindex;
   no legal page was made final or counsel-approved, and production was not enabled.
 

@@ -17,6 +17,9 @@ identity model and the production legal gate require only `entity_name`,
 `registered_address` and `contact_email`. This records an owner publication instruction,
 not counsel approval: the drafting pack and its bracketed fields remain as history, and
 counsel should confirm the legal effect of omitting these fields from the public imprint.
+The same decision removed the public privacy page's DPO-appointment sentence and redundant
+"Data protection contact" line; the drafting-pack [privacy policy](privacy-policy.md)
+retains that wording as history.
 
 ## Documents
 

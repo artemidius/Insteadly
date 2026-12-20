@@ -1,8 +1,10 @@
 # Insteadly Privacy Policy
 
 **Status:** production draft v1.0 for counsel review — not yet published. Publication
-requires the missing company details, counsel approval, DPIA/DPA review and final provider
-list described in [README.md](README.md). Last updated: 19 December 2026.
+requires counsel approval, DPIA/DPA review and the final provider list described in
+[README.md](README.md). **Owner decision (2026-12-20):** the public site omits the
+DPO-appointment and redundant "Data protection contact" wording below; this drafting pack
+retains it as history. Last updated: 20 December 2026.
 
 This Privacy Policy explains how **Insteadly S.r.l.** (“Insteadly”, “we”, “us”, “our”)
 processes personal data when you visit https://insteadly.org, use the Insteadly web app or

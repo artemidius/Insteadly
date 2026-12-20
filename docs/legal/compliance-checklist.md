@@ -11,8 +11,10 @@ This is the internal companion to the public legal documents. See
 
 - [x] Owner decision (2026-12-20): the public site must not display VAT number, tax code,
   REA number/court, share capital, PEC, legal representative or DPO; the production legal
-  gate requires only the operator name, registered address and contact email. This is an
-  owner publication decision, not counsel approval.
+  gate requires only the operator name, registered address and contact email. The public
+  privacy page no longer carries DPO-appointment or data-protection-contact wording (the
+  drafting pack retains it as history). This is an owner publication decision, not
+  counsel approval.
 - [ ] Confirm the exact registered company name and address (name, registered address and
   contact email are owner-confirmed).
 - [ ] Counsel confirms the legal effect of omitting the registration fields from the public

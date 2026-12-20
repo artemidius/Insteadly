@@ -167,7 +167,9 @@ counsel should confirm the legal effect. The remaining plan text is kept as hist
   notice. The shared provisional notice keeps the provisional/no-final-approval warning
   and no longer says registration details are pending.
 - DPO was not in the identity model; the owner decision is recorded in
-  `docs/legal/README.md` and `docs/legal/compliance-checklist.md`.
+  `docs/legal/README.md` and `docs/legal/compliance-checklist.md`. The public privacy
+  page's DPO-appointment sentence and redundant "Data protection contact" line were also
+  removed; the drafting-pack privacy policy retains that wording as history.
 - No legal page was made final or reviewed; the provisional banners, noindex status and
   production startup refusal remain because the legal pages are still provisional and
   counsel-unapproved. Production was not enabled or deployed, and 7B/7C were not touched.
