@@ -85,11 +85,12 @@ func New(cfg Config) (*Sender, error) {
 // message is the fixed Resend send payload. Only the server template fields are sent;
 // there is no provider-side template or free-form metadata.
 type message struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Subject string   `json:"subject"`
-	Text    string   `json:"text"`
-	HTML    string   `json:"html,omitempty"`
+	From    string            `json:"from"`
+	To      []string          `json:"to"`
+	Subject string            `json:"subject"`
+	Text    string            `json:"text"`
+	HTML    string            `json:"html,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type response struct {
@@ -102,8 +103,13 @@ func (s *Sender) Send(ctx context.Context, msg ports.EmailMessage) (string, erro
 	if err := ctx.Err(); err != nil {
 		return "", contextDeliveryError(err)
 	}
+	headers, headersOK := allowedHeaders(msg.Headers)
+	if !headersOK {
+		return "", deliveryError("invalid_request", true)
+	}
 	body, err := json.Marshal(message{
 		From: s.from, To: []string{msg.Recipient}, Subject: msg.Subject, Text: msg.Text, HTML: msg.HTML,
+		Headers: headers,
 	})
 	if err != nil || len(body) > maxRequestBytes || !utf8.Valid(body) {
 		return "", deliveryError("invalid_request", true)
@@ -147,6 +153,26 @@ func (s *Sender) Send(ctx context.Context, msg ports.EmailMessage) (string, erro
 	class, permanent := classifyStatus(resp.StatusCode)
 	s.logger.Warn("resend email failed", "status", resp.StatusCode, "class", class, "permanent", permanent)
 	return "", deliveryError(class, permanent)
+}
+
+// allowedHeaders restricts provider headers to the fixed one-click unsubscribe pair and
+// rejects line breaks so a template or token cannot inject another header.
+func allowedHeaders(input map[string]string) (map[string]string, bool) {
+	if len(input) == 0 {
+		return nil, true
+	}
+	out := make(map[string]string, len(input))
+	for name, value := range input {
+		if name != "List-Unsubscribe" && name != "List-Unsubscribe-Post" {
+			return nil, false
+		}
+		if strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") ||
+			strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return nil, false
+		}
+		out[name] = value
+	}
+	return out, true
 }
 
 func classifyStatus(status int) (string, bool) {

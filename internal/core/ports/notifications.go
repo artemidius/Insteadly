@@ -43,10 +43,20 @@ type NotificationStore interface {
 	RecordEmailSuppression(ctx context.Context, suppression domain.EmailSuppression) error
 	FindEmailSuppression(ctx context.Context, recipientHash string) (domain.EmailSuppression, bool, error)
 	SuppressPendingEmailsByHash(ctx context.Context, recipientHash, reason string, now time.Time) (int, error)
+	SuppressPendingEmailsForUser(ctx context.Context, userID domain.UserID, reason string, now time.Time) (int, error)
+	RecordPendingEmailFeedback(ctx context.Context, providerMessageID, kind string, now time.Time) error
+	GetPendingEmailFeedback(ctx context.Context, providerMessageID string) (domain.PendingEmailFeedback, bool, error)
+	ListPendingEmailFeedback(ctx context.Context, afterProviderMessageID string, limit int) ([]domain.PendingEmailFeedback, error)
+	DeletePendingEmailFeedback(ctx context.Context, providerMessageID string) error
 
 	GetSourceWatermark(ctx context.Context, source string) (SourceWatermark, bool, error)
 	InitSourceWatermark(ctx context.Context, source string, at time.Time) error
 	SetSourceWatermark(ctx context.Context, source string, at time.Time, id string) error
+	// SyncSourceEnablement atomically records whether a trigger is enabled and, on
+	// first enablement or re-enablement after a disabled period, resets the trigger's
+	// source watermark to now so the disabled period is never backfilled. The marker is
+	// a source-state row, not user data.
+	SyncSourceEnablement(ctx context.Context, marker, source string, enabled bool, now time.Time) error
 
 	ClaimNotificationDispatchLease(ctx context.Context, owner string, now, until time.Time) (bool, error)
 	ReleaseNotificationDispatchLease(ctx context.Context, owner string) error
@@ -62,6 +72,10 @@ type NotificationSource interface {
 	ListCompletedCallOutcomeFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.CallOutcomeFact, error)
 	ListCreditExpiryFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.CreditExpiryFact, error)
 	ListCreditReminderFacts(ctx context.Context, now time.Time, lead time.Duration, limit int) ([]domain.CreditReminderFact, error)
+	// ListWithdrawalReceivedFacts and ListWithdrawalStatusFacts are the committed
+	// withdrawal confirmation triggers. They return safe ids, times and status only.
+	ListWithdrawalReceivedFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error)
+	ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error)
 }
 
 // NotificationStoreFactory is implemented by storage adapters that own notification
@@ -94,6 +108,9 @@ type EmailMessage struct {
 	Subject        string
 	Text           string
 	HTML           string
+	// Headers are the fixed RFC 8058 unsubscribe headers for an optional category.
+	// They never carry content, tracking or identifiers beyond the opaque signed link.
+	Headers map[string]string
 }
 
 // EmailDeliveryError classifies a send failure using a safe class only.

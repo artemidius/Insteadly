@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/artemidius/insteadly/internal/core/notifications"
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
@@ -28,23 +29,53 @@ type notificationsResponse struct {
 	NextCursor    string             `json:"next_cursor,omitempty"`
 }
 
+type notificationCategoryView struct {
+	Kind           string `json:"kind"`
+	Classification string `json:"classification"`
+	Email          bool   `json:"email"`
+	InApp          bool   `json:"in_app"`
+}
+
 type notificationPreferenceView struct {
-	Locale            string     `json:"locale"`
-	CallOutcomesEmail bool       `json:"call_outcomes_email"`
-	CallOutcomesInApp bool       `json:"call_outcomes_in_app"`
-	CreditExpiryEmail bool       `json:"credit_expiry_email"`
-	CreditExpiryInApp bool       `json:"credit_expiry_in_app"`
-	EmailAvailable    bool       `json:"email_available"`
-	ReviewedLocales   []string   `json:"reviewed_locales,omitempty"`
-	UpdatedAt         *time.Time `json:"updated_at,omitempty"`
+	Locale            string                     `json:"locale"`
+	CallOutcomesEmail bool                       `json:"call_outcomes_email"`
+	CallOutcomesInApp bool                       `json:"call_outcomes_in_app"`
+	CreditExpiryEmail bool                       `json:"credit_expiry_email"`
+	CreditExpiryInApp bool                       `json:"credit_expiry_in_app"`
+	EmailAvailable    bool                       `json:"email_available"`
+	ReviewedLocales   []string                   `json:"reviewed_locales,omitempty"`
+	Categories        []notificationCategoryView `json:"categories,omitempty"`
+	UpdatedAt         *time.Time                 `json:"updated_at,omitempty"`
+}
+
+func categoryViews(categories []notifications.CategoryPreference) []notificationCategoryView {
+	if len(categories) == 0 {
+		return nil
+	}
+	out := make([]notificationCategoryView, 0, len(categories))
+	for _, category := range categories {
+		out = append(out, notificationCategoryView{
+			Kind: category.Kind, Classification: category.Classification,
+			Email: category.Email, InApp: category.InApp,
+		})
+	}
+	return out
+}
+
+type notificationCategoryUpdate struct {
+	Kind           string `json:"kind"`
+	Classification string `json:"classification,omitempty"`
+	Email          bool   `json:"email"`
+	InApp          bool   `json:"in_app"`
 }
 
 type notificationPreferenceUpdate struct {
-	Locale            string `json:"locale"`
-	CallOutcomesEmail bool   `json:"call_outcomes_email"`
-	CallOutcomesInApp bool   `json:"call_outcomes_in_app"`
-	CreditExpiryEmail bool   `json:"credit_expiry_email"`
-	CreditExpiryInApp bool   `json:"credit_expiry_in_app"`
+	Locale            string                       `json:"locale"`
+	CallOutcomesEmail bool                         `json:"call_outcomes_email"`
+	CallOutcomesInApp bool                         `json:"call_outcomes_in_app"`
+	CreditExpiryEmail bool                         `json:"credit_expiry_email"`
+	CreditExpiryInApp bool                         `json:"credit_expiry_in_app"`
+	Categories        []notificationCategoryUpdate `json:"categories,omitempty"`
 }
 
 func (a *API) notificationsForRequest(w http.ResponseWriter, r *http.Request) bool {
@@ -128,7 +159,7 @@ func (a *API) getNotificationPreferences(w http.ResponseWriter, r *http.Request)
 		CreditExpiryEmail: result.Preference.CreditExpiryEmail,
 		CreditExpiryInApp: result.Preference.CreditExpiryInApp,
 		EmailAvailable:    result.EmailAvailable, ReviewedLocales: result.ReviewedLocales,
-		UpdatedAt: updatedPtr,
+		Categories: categoryViews(result.Categories), UpdatedAt: updatedPtr,
 	})
 }
 
@@ -141,13 +172,17 @@ func (a *API) updateNotificationPreferences(w http.ResponseWriter, r *http.Reque
 	if !a.decodeStrictJSONMax(w, r, &req, maxNotificationBodyBytes) {
 		return
 	}
-	pref, err := a.app.Notifications.SavePreference(r.Context(), user.ID, struct {
-		Locale            string `json:"locale"`
-		CallOutcomesEmail bool   `json:"call_outcomes_email"`
-		CallOutcomesInApp bool   `json:"call_outcomes_in_app"`
-		CreditExpiryEmail bool   `json:"credit_expiry_email"`
-		CreditExpiryInApp bool   `json:"credit_expiry_in_app"`
-	}(req))
+	categories := make([]notifications.CategoryPreferenceInput, 0, len(req.Categories))
+	for _, category := range req.Categories {
+		categories = append(categories, notifications.CategoryPreferenceInput{
+			Kind: category.Kind, Email: category.Email, InApp: category.InApp,
+		})
+	}
+	pref, err := a.app.Notifications.SavePreference(r.Context(), user.ID, notifications.SavePreferenceInput{
+		Locale: req.Locale, CallOutcomesEmail: req.CallOutcomesEmail, CallOutcomesInApp: req.CallOutcomesInApp,
+		CreditExpiryEmail: req.CreditExpiryEmail, CreditExpiryInApp: req.CreditExpiryInApp,
+		Categories: categories,
+	})
 	if err != nil {
 		a.writeNotificationsError(w, r, err)
 		return
@@ -162,7 +197,7 @@ func (a *API) updateNotificationPreferences(w http.ResponseWriter, r *http.Reque
 		Locale: pref.Locale, CallOutcomesEmail: pref.CallOutcomesEmail,
 		CallOutcomesInApp: pref.CallOutcomesInApp, CreditExpiryEmail: pref.CreditExpiryEmail,
 		CreditExpiryInApp: pref.CreditExpiryInApp, EmailAvailable: result.EmailAvailable,
-		ReviewedLocales: result.ReviewedLocales, UpdatedAt: &updated,
+		ReviewedLocales: result.ReviewedLocales, Categories: categoryViews(result.Categories), UpdatedAt: &updated,
 	})
 }
 

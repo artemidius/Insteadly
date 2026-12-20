@@ -21,8 +21,11 @@ outcomes/credits are unchanged.
 
 - **Notifications/email:** set `INSTEADLY_NOTIFICATIONS_ENABLED=false` and restart to stop
   the dispatcher/email worker; `go run ./cmd/insteadly-notify cancel --user <id> --actor
-  <a> --reason <r>` cancels one user's queued email (owner-scoped). Email is only
-  `off`/`log` in this stage; no live provider is called.
+  <a> --reason <r>` cancels one user's queued email (owner-scoped). Production email is
+  fail-closed behind the Stage 7E approval/7A legal gates and Resend webhook/API inputs;
+  do not enable it during an incident. Optional-category one-click unsubscribe remains
+  available through the signed `/unsubscribe` page. Never paste recipients, tokens,
+  provider payloads or secrets into tickets or logs.
 - **Retention/deletion:** set `INSTEADLY_RETENTION_ENABLED=false` and restart to stop
   scheduled workers (manual CLI runs still require explicit `--apply`). Place a
   `retention_holds` row before any destructive action you want to block; see

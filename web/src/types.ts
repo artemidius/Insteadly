@@ -580,13 +580,21 @@ export interface CreditPurchase {
   updated_at: string
 }
 
-export type NotificationKind = 'call_outcome' | 'credit_expiring' | 'credit_expired'
+export type NotificationKind =
+  | 'call_outcome'
+  | 'credit_expiring'
+  | 'credit_expired'
+  | 'withdrawal_received'
+  | 'withdrawal_status'
+  | 'withdrawal_refunded'
+  | 'withdrawal_rejected'
+  | 'withdrawal_closed_no_refund'
 
 export interface NotificationItem {
   id: string
   kind: NotificationKind
   outcome?: 'booked' | 'callback_needed' | 'failed' | 'aborted'
-  subject_type: 'call_request' | 'credit_lot'
+  subject_type: 'call_request' | 'credit_lot' | 'withdrawal_request'
   subject_id: string
   credit_expires_at?: string
   created_at: string
@@ -606,7 +614,15 @@ export interface NotificationPreferences {
   credit_expiry_in_app: boolean
   email_available: boolean
   reviewed_locales?: string[]
+  categories?: NotificationCategoryPreference[]
   updated_at?: string
+}
+
+export interface NotificationCategoryPreference {
+  kind: NotificationKind
+  classification: 'optional_service' | 'required_confirmation'
+  email: boolean
+  in_app: boolean
 }
 
 export interface NotificationPreferenceUpdate {
@@ -615,6 +631,7 @@ export interface NotificationPreferenceUpdate {
   call_outcomes_in_app: boolean
   credit_expiry_email: boolean
   credit_expiry_in_app: boolean
+  categories?: NotificationCategoryPreference[]
 }
 
 export interface SupportGrant {

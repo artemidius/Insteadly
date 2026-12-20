@@ -312,3 +312,41 @@ func TestNewValidatesKeyAndSenderSafely(t *testing.T) {
 		t.Errorf("default base URL = %q", sender.baseURL)
 	}
 }
+
+func TestSendUnsubscribeHeadersAreForwardedAndUnsafeHeadersRejected(t *testing.T) {
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, `{"id":"msg_headers"}`)
+	}))
+	defer server.Close()
+	var logBuf bytes.Buffer
+	sender := newTestSender(t, server.URL, &logBuf)
+	msg := testMessage()
+	msg.Headers = map[string]string{
+		"List-Unsubscribe":      "<https://app.example.test/unsubscribe?token=opaque>",
+		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+	}
+	if _, err := sender.Send(context.Background(), msg); err != nil {
+		t.Fatalf("Send with unsubscribe headers: %v", err)
+	}
+	var payload struct {
+		Headers map[string]string `json:"headers"`
+	}
+	if err := json.Unmarshal(gotBody, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Headers["List-Unsubscribe"] != msg.Headers["List-Unsubscribe"] ||
+		payload.Headers["List-Unsubscribe-Post"] != "List-Unsubscribe=One-Click" {
+		t.Fatalf("forwarded headers = %+v", payload.Headers)
+	}
+	for name, headers := range map[string]map[string]string{
+		"unknown header": {"Bcc": "other@example.test"},
+		"line break":     {"List-Unsubscribe": "<https://app.example.test/unsubscribe>\r\nBcc: other@example.test"},
+	} {
+		msg.Headers = headers
+		if _, err := sender.Send(context.Background(), msg); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

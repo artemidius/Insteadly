@@ -328,8 +328,8 @@ the non-dialling mock call runner, the real call scheduler, transcript capture w
 demo retention, the demo translator and checked-in in-app-only notifications. The 6E
 composition itself adds no email sender, Resend, real dialing, audio recording, real
 directory record or purchase; Stage 6F below can select the development Resend sender
-while production notifications stay refused. Calls complete with a `DEMO-...` confirmation
-reference and `Demo Doctor`.
+while production notifications remain fail-closed behind the Stage 7E approval/7A legal
+gates. Calls complete with a `DEMO-...` confirmation reference and `Demo Doctor`.
 
 The documented browser recipe is development-only: Firebase auth with a genuinely
 provider-verified phone (the Stage 6C test-phone fallback was removed in Stage 7B PR 1;
@@ -417,7 +417,9 @@ old strict env loader rejects the unknown variable. The generated hash key may s
 rollback, confirm `/healthz` and record the reason/config state.
 
 The live host remains `environment=development`. `resend` is a development sender only:
-notifications/email are still refused in production, no live bounce/complaint webhook is
-configured, and no production-readiness claim is made. Live send checks use only the
+production notifications/email remain fail-closed without the approved policy, approval
+record, final 7A legal gate and Resend API/webhook/hash secrets; the signed
+bounce/complaint route is implemented but no live webhook secret or production sender is
+configured here, and no production-readiness claim is made. Live send checks use only the
 owner-approved verified address (handled by the owner); normal tests and the browser
 fixtures use loopback/fake senders only.

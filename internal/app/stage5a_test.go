@@ -48,7 +48,7 @@ func TestStage5ADefaultsAreOffAndPolicyIsRequired(t *testing.T) {
 	}
 }
 
-func TestStage5AWiresNotificationsWithoutLiveEmailAndRefusesProduction(t *testing.T) {
+func TestStage5AWiresNotificationsWithoutLiveEmailAndRequiresProductionGate(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Notifications = config.Notifications{
 		Enabled: true, PolicyFile: writeSyntheticPolicy(t), Tick: time.Second, EmailProvider: "off",
@@ -80,11 +80,12 @@ func TestStage5AWiresNotificationsWithoutLiveEmailAndRefusesProduction(t *testin
 	if _, err := New(cfg); err == nil {
 		t.Fatal("fake provider must not be config-selectable")
 	}
-	// Production refuses both Stage 5A features, even with a valid policy.
+	// Production keeps the Stage 5A notification path fail-closed without its explicit
+	// approval/legal inputs; support remains refused in production.
 	cfg.Environment = "production"
 	cfg.Notifications.EmailProvider = "off"
 	if _, err := New(cfg); err == nil {
-		t.Fatal("production notifications must be refused")
+		t.Fatal("production notifications must remain gated/refused without approved inputs")
 	}
 	cfg.Notifications = config.Notifications{}
 	cfg.Support = config.Support{Enabled: true, MaxGrantTTL: time.Hour}

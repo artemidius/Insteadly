@@ -327,3 +327,65 @@ func TestLocalOutboxTerminalizesExpiredSendingAtMaxAttempts(t *testing.T) {
 		t.Fatalf("counts after max attempts = %+v", counts)
 	}
 }
+
+func TestLocalNotificationSourceWithdrawalConfirmationFacts(t *testing.T) {
+	ctx := context.Background()
+	store := newLocalTestStore(t)
+	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	closed := t0.Add(2 * time.Minute)
+	writeCreditState(t, store, func(state *creditState) {
+		state.Withdrawals["w-received"] = domain.WithdrawalRequest{
+			ID: "w-received", UserID: "u1", Status: domain.WithdrawalReceived, CreatedAt: t0.Add(time.Minute),
+		}
+		state.Withdrawals["w-rejected"] = domain.WithdrawalRequest{
+			ID: "w-rejected", UserID: "u1", Status: domain.WithdrawalRejected, CreatedAt: t0, ClosedAt: &closed,
+		}
+		state.Withdrawals["w-active"] = domain.WithdrawalRequest{
+			ID: "w-active", UserID: "u1", Status: domain.WithdrawalApproved, CreatedAt: t0.Add(3 * time.Minute),
+		}
+	})
+	received, err := store.ListWithdrawalReceivedFacts(ctx, t0, "", t0.Add(time.Hour), 100)
+	if err != nil || len(received) != 3 {
+		t.Fatalf("received facts = %+v, err=%v", received, err)
+	}
+	if received[0].RequestID != "w-rejected" || received[1].RequestID != "w-received" || received[2].RequestID != "w-active" {
+		t.Fatalf("received order = %+v", received)
+	}
+	status, err := store.ListWithdrawalStatusFacts(ctx, t0, "", t0.Add(time.Hour), 100)
+	if err != nil || len(status) != 1 || status[0].RequestID != "w-rejected" ||
+		status[0].Status != domain.WithdrawalRejected {
+		t.Fatalf("status facts = %+v, err=%v", status, err)
+	}
+}
+
+func TestLocalSyncSourceEnablementAdoptsExistingCursorAndResetsOnlyOnReenable(t *testing.T) {
+	ctx := context.Background()
+	store := newLocalTestStore(t)
+	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := store.SetSourceWatermark(ctx, "call_outcome", t0, "cursor-1"); err != nil {
+		t.Fatal(err)
+	}
+	// First deploy over an existing notifications store: the pre-existing cursor is
+	// adopted, not reset to the deployment time.
+	if err := store.SyncSourceEnablement(ctx, "enable:call_outcome", "call_outcome", true, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	wm, ok, err := store.GetSourceWatermark(ctx, "call_outcome")
+	if err != nil || !ok || !wm.At.Equal(t0) || wm.ID != "cursor-1" {
+		t.Fatalf("adopted cursor = %+v, %v, %v", wm, ok, err)
+	}
+	if marker, ok, err := store.GetSourceWatermark(ctx, "enable:call_outcome"); err != nil || !ok || marker.ID != "enabled" {
+		t.Fatalf("enablement marker = %+v, %v, %v", marker, ok, err)
+	}
+	// Disable then re-enable: this is a new approved window and must reset the cursor.
+	if err := store.SyncSourceEnablement(ctx, "enable:call_outcome", "call_outcome", false, t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	reenabled := t0.Add(3 * time.Hour)
+	if err := store.SyncSourceEnablement(ctx, "enable:call_outcome", "call_outcome", true, reenabled); err != nil {
+		t.Fatal(err)
+	}
+	if wm, ok, err := store.GetSourceWatermark(ctx, "call_outcome"); err != nil || !ok || !wm.At.Equal(reenabled) || wm.ID != "" {
+		t.Fatalf("re-enabled cursor = %+v, %v, %v", wm, ok, err)
+	}
+}

@@ -504,7 +504,9 @@ All Stage 5A routes require the existing fail-closed account session and are
 are GET-only and require an active DB allowlist entry plus a just-in-time grant; when
 support is disabled or the caller is not staff they answer `404`. No client-supplied
 user, role, outcome, grant or subject text is trusted, and no support write route exists.
-Production notifications/email/support stay off in this increment.
+Production notifications/email/support stay fail-closed without their explicit
+approval/legal gates; Stage 7E PR1 adds the token-based `/unsubscribe` page and signed
+`/webhooks/email/resend` route (both public, no session).
 
 | Method / path | Auth | Contract |
 |---|---|---|

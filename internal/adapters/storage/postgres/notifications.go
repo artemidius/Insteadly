@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -73,35 +74,53 @@ func (s *Store) EnqueueNotification(ctx context.Context, event domain.Notificati
 
 func (s *Store) GetNotificationPreference(ctx context.Context, userID domain.UserID) (domain.NotificationPreference, bool, error) {
 	var pref domain.NotificationPreference
+	var categories string
 	err := s.pool.QueryRow(ctx, `
 		SELECT user_id, locale, call_outcomes_email, call_outcomes_in_app,
-		       credit_expiry_email, credit_expiry_in_app, updated_at
+		       credit_expiry_email, credit_expiry_in_app, category_preferences, updated_at
 		FROM notification_preferences WHERE user_id=$1`, string(userID),
 	).Scan(&pref.UserID, &pref.Locale, &pref.CallOutcomesEmail, &pref.CallOutcomesInApp,
-		&pref.CreditExpiryEmail, &pref.CreditExpiryInApp, &pref.UpdatedAt)
+		&pref.CreditExpiryEmail, &pref.CreditExpiryInApp, &categories, &pref.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.NotificationPreference{}, false, nil
 	}
 	if err != nil {
 		return domain.NotificationPreference{}, false, err
 	}
+	if categories != "" {
+		if err := json.Unmarshal([]byte(categories), &pref.CategoryPreferences); err != nil {
+			return domain.NotificationPreference{}, false, errors.New("postgres notifications: invalid category preferences")
+		}
+	}
+	if pref.CategoryPreferences == nil {
+		pref.CategoryPreferences = map[string]domain.NotificationCategoryPreference{}
+	}
 	return pref, true, nil
 }
 
 func (s *Store) SaveNotificationPreference(ctx context.Context, pref domain.NotificationPreference) error {
-	_, err := s.pool.Exec(ctx, `
+	categories := pref.CategoryPreferences
+	if categories == nil {
+		categories = map[string]domain.NotificationCategoryPreference{}
+	}
+	encoded, err := json.Marshal(categories)
+	if err != nil {
+		return errors.New("postgres notifications: encode category preferences")
+	}
+	_, err = s.pool.Exec(ctx, `
 		INSERT INTO notification_preferences
-			(user_id, locale, call_outcomes_email, call_outcomes_in_app, credit_expiry_email, credit_expiry_in_app, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+			(user_id, locale, call_outcomes_email, call_outcomes_in_app, credit_expiry_email, credit_expiry_in_app, category_preferences, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 		ON CONFLICT (user_id) DO UPDATE SET
 			locale=EXCLUDED.locale,
 			call_outcomes_email=EXCLUDED.call_outcomes_email,
 			call_outcomes_in_app=EXCLUDED.call_outcomes_in_app,
 			credit_expiry_email=EXCLUDED.credit_expiry_email,
 			credit_expiry_in_app=EXCLUDED.credit_expiry_in_app,
+			category_preferences=EXCLUDED.category_preferences,
 			updated_at=EXCLUDED.updated_at`,
 		string(pref.UserID), pref.Locale, pref.CallOutcomesEmail, pref.CallOutcomesInApp,
-		pref.CreditExpiryEmail, pref.CreditExpiryInApp, pref.UpdatedAt.UTC())
+		pref.CreditExpiryEmail, pref.CreditExpiryInApp, string(encoded), pref.UpdatedAt.UTC())
 	return err
 }
 
@@ -564,4 +583,196 @@ func (s *Store) ListCreditReminderFacts(ctx context.Context, now time.Time, lead
 		facts = append(facts, fact)
 	}
 	return facts, rows.Err()
+}
+
+func (s *Store) ListWithdrawalReceivedFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, created_at, status
+		FROM withdrawal_requests
+		WHERE (created_at, id) > ($1,$2) AND created_at <= $3
+		ORDER BY created_at, id LIMIT $4`,
+		afterAt.UTC(), afterID, until.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facts := make([]domain.WithdrawalNotificationFact, 0)
+	for rows.Next() {
+		var fact domain.WithdrawalNotificationFact
+		if err := rows.Scan(&fact.RequestID, &fact.UserID, &fact.OccurredAt, &fact.Status); err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, rows.Err()
+}
+
+func (s *Store) ListWithdrawalStatusFacts(ctx context.Context, afterAt time.Time, afterID string, until time.Time, limit int) ([]domain.WithdrawalNotificationFact, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, closed_at, status
+		FROM withdrawal_requests
+		WHERE status IN ('refunded','closed_no_refund','rejected') AND closed_at IS NOT NULL
+		  AND (closed_at, id) > ($1,$2) AND closed_at <= $3
+		ORDER BY closed_at, id LIMIT $4`,
+		afterAt.UTC(), afterID, until.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facts := make([]domain.WithdrawalNotificationFact, 0)
+	for rows.Next() {
+		var fact domain.WithdrawalNotificationFact
+		if err := rows.Scan(&fact.RequestID, &fact.UserID, &fact.OccurredAt, &fact.Status); err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, rows.Err()
+}
+
+func (s *Store) SyncSourceEnablement(ctx context.Context, marker, source string, enabled bool, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	now = now.UTC()
+	// Serialize first enablement per marker even when the marker row does not exist yet.
+	// A row lock alone cannot lock an absent row; the advisory xact lock covers both
+	// concurrent process starts and the absent-row case.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, marker); err != nil {
+		return err
+	}
+	var markerID string
+	err = tx.QueryRow(ctx, `SELECT watermark_id FROM notification_source_state WHERE source=$1 FOR UPDATE`, marker).Scan(&markerID)
+	markerExists := true
+	if errors.Is(err, pgx.ErrNoRows) {
+		markerExists = false
+	} else if err != nil {
+		return err
+	}
+	var sourceExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notification_source_state WHERE source=$1)`, source).Scan(&sourceExists); err != nil {
+		return err
+	}
+	upsertMarker := func(id string) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+			VALUES ($1,$2,$3,$4)
+			ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id=EXCLUDED.watermark_id, updated_at=EXCLUDED.updated_at`,
+			marker, now, id, now)
+		return err
+	}
+	if enabled {
+		switch {
+		case !markerExists && sourceExists:
+			// Adoption: preserve the existing source cursor across upgrade.
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		case !markerExists:
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'',$3)
+				ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id='', updated_at=EXCLUDED.updated_at`,
+				source, now, now); err != nil {
+				return err
+			}
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		case markerID != "enabled":
+			// Re-enablement after a disabled period starts a fresh window.
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'',$3)
+				ON CONFLICT (source) DO UPDATE SET watermark_at=EXCLUDED.watermark_at, watermark_id='', updated_at=EXCLUDED.updated_at`,
+				source, now, now); err != nil {
+				return err
+			}
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		case !sourceExists:
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO notification_source_state (source, watermark_at, watermark_id, updated_at)
+				VALUES ($1,$2,'',$3)
+				ON CONFLICT (source) DO NOTHING`, source, now, now); err != nil {
+				return err
+			}
+			if err := upsertMarker("enabled"); err != nil {
+				return err
+			}
+		}
+	} else if !markerExists {
+		if err := upsertMarker("disabled"); err != nil {
+			return err
+		}
+	} else if markerID == "enabled" {
+		if err := upsertMarker("disabled"); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) SuppressPendingEmailsForUser(ctx context.Context, userID domain.UserID, reason string, now time.Time) (int, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE notification_email_outbox
+		SET state='suppressed', last_error_class=$2, updated_at=$3
+		WHERE user_id=$1 AND state IN ('pending','retry')`, string(userID), reason, now.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+func (s *Store) RecordPendingEmailFeedback(ctx context.Context, providerMessageID, kind string, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO email_feedback_pending (provider_message_id, kind, created_at)
+		VALUES ($1,$2,$3) ON CONFLICT (provider_message_id) DO NOTHING`,
+		providerMessageID, kind, now.UTC())
+	return err
+}
+
+func (s *Store) GetPendingEmailFeedback(ctx context.Context, providerMessageID string) (domain.PendingEmailFeedback, bool, error) {
+	var item domain.PendingEmailFeedback
+	err := s.pool.QueryRow(ctx, `
+		SELECT provider_message_id, kind, created_at FROM email_feedback_pending WHERE provider_message_id=$1`,
+		providerMessageID).Scan(&item.ProviderMessageID, &item.Kind, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.PendingEmailFeedback{}, false, nil
+	}
+	if err != nil {
+		return domain.PendingEmailFeedback{}, false, err
+	}
+	return item, true, nil
+}
+
+func (s *Store) ListPendingEmailFeedback(ctx context.Context, afterProviderMessageID string, limit int) ([]domain.PendingEmailFeedback, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT provider_message_id, kind, created_at FROM email_feedback_pending
+		WHERE provider_message_id > $1
+		ORDER BY provider_message_id LIMIT $2`, afterProviderMessageID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.PendingEmailFeedback, 0)
+	for rows.Next() {
+		var item domain.PendingEmailFeedback
+		if err := rows.Scan(&item.ProviderMessageID, &item.Kind, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeletePendingEmailFeedback(ctx context.Context, providerMessageID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM email_feedback_pending WHERE provider_message_id=$1`, providerMessageID)
+	return err
 }

@@ -179,6 +179,11 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/public/catalogue", a.publicCatalogue)
 	mux.HandleFunc("GET /api/v1/public/markets", a.publicMarkets)
 
+	// Public unsubscribe/preferences pages use an opaque authenticated token; GET never
+	// changes state and POST implements RFC 8058 one-click (and the page form).
+	mux.HandleFunc("GET /unsubscribe", noStore(a.unsubscribeGET))
+	mux.HandleFunc("POST /unsubscribe", noStore(a.unsubscribePOST))
+
 	// Provider webhooks are mounted only when the selected adapter has them. They are
 	// not part of the JSON API: Twilio posts form-encoded requests and expects TwiML.
 	if a.app != nil && a.app.Webhooks != nil {
@@ -195,6 +200,9 @@ func (a *API) routes() *http.ServeMux {
 	if a.app != nil && a.app.Credits != nil && a.app.Credits.Mode.CheckoutEnabled() && a.app.PackPayments != nil {
 		mux.HandleFunc("POST /webhooks/payments/stripe/credits", a.creditsWebhook)
 	}
+	// Resend bounce/complaint feedback is verified with the separate webhook signing
+	// secret; when notifications or the secret are absent the handler answers 404.
+	mux.HandleFunc("POST /webhooks/email/resend", a.resendEmailWebhook)
 	// An unmounted webhook path is 404, not the SPA and not a confusing 405.
 	mux.HandleFunc("GET /webhooks/", notFound)
 	mux.HandleFunc("POST /webhooks/", notFound)

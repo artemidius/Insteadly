@@ -101,7 +101,8 @@
   `deploy/phase6f/notifications-policy.provisional.json`, and notification-preference
   tests for `email_available=true`. Product sender `Insteadly <contact@insteadly.org>`;
   public contact `contact@insteadly.org` (Resend domain `insteadly.org`). The live host
-  remains `environment=development`; production notifications/email remain refused. The
+  remains `environment=development`; production notifications/email are now gated by
+  the Stage 7E approval/7A legal inputs and remain fail-closed without them. The
   owner-approved live email was delivered from `contact@insteadly.org`; the complete
   record and remaining 6C/6D/6E blockers are in
   `docs/evidence/phase6f/live-verification.md`.
@@ -441,7 +442,9 @@ account upgrade (and, for M1, controlled IVR/hold destinations).
   local/Postgres support stores and append-only audit; GET-only no-store/nosniff HTTP
   routes; owner notification routes; `cmd/insteadly-support` and `cmd/insteadly-notify`;
   notification centre/preferences, appointments view and staff support view in the SPA.
-- Notifications/email/support default off and are refused in production. No live email
+- At that stage notifications/email/support defaulted off and were refused in production;
+  Stage 7E PR1 later replaces only the notification refusal with explicit approval/7A
+  legal gates (support stays refused). No live email
   provider/domain/credential, staff account/credential, provider webhook, 5B retention/
   export/delete/ops, 5C SEO/pilot, legal/consent/retention period or hard-coded policy
   default is added. Legacy Order notify, call/credit/transcript semantics, public

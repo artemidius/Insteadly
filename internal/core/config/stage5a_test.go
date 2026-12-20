@@ -64,18 +64,18 @@ func TestStage5AFailClosedValidation(t *testing.T) {
 		"INSTEADLY_SUPPORT_ENABLED=true",
 	}
 	cases := map[string][]string{
-		"notifications without policy": {"INSTEADLY_NOTIFICATIONS_ENABLED=true"},
-		"fake provider selector":       {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=fake"},
-		"email without from":           {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=k", "INSTEADLY_PUBLIC_SITE_ORIGIN=https://app.example.test"},
-		"email without hash key":       {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_EMAIL_FROM=noreply@example.test", "INSTEADLY_PUBLIC_SITE_ORIGIN=https://app.example.test"},
-		"email without origin":         {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_EMAIL_FROM=noreply@example.test", "INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=k"},
-		"email without notifications":  {"INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_FROM=noreply@example.test", "INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=k"},
-		"support without firebase":     {"INSTEADLY_SUPPORT_ENABLED=true"},
-		"support ttl too large":        {"INSTEADLY_SUPPORT_ENABLED=true", "INSTEADLY_AUTH_MODE=firebase", "INSTEADLY_SUPPORT_MAX_GRANT_TTL=25h"},
-		"support ttl not positive":     {"INSTEADLY_SUPPORT_ENABLED=true", "INSTEADLY_AUTH_MODE=firebase", "INSTEADLY_SUPPORT_MAX_GRANT_TTL=0s"},
-		"negative expiry interval":     {"INSTEADLY_CREDIT_EXPIRY_INTERVAL=-1m"},
-		"zero tick":                    {"INSTEADLY_NOTIFICATIONS_TICK=0s"},
-		"production notifications":     append(append([]string{}, base...), "INSTEADLY_ENVIRONMENT=production"),
+		"notifications without policy":              {"INSTEADLY_NOTIFICATIONS_ENABLED=true"},
+		"fake provider selector":                    {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=fake"},
+		"email without from":                        {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=k", "INSTEADLY_PUBLIC_SITE_ORIGIN=https://app.example.test"},
+		"email without hash key":                    {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_EMAIL_FROM=noreply@example.test", "INSTEADLY_PUBLIC_SITE_ORIGIN=https://app.example.test"},
+		"email without origin":                      {"INSTEADLY_NOTIFICATIONS_ENABLED=true", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_EMAIL_FROM=noreply@example.test", "INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=k"},
+		"email without notifications":               {"INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=log", "INSTEADLY_NOTIFICATIONS_POLICY_FILE=/tmp/p.json", "INSTEADLY_NOTIFICATIONS_EMAIL_FROM=noreply@example.test", "INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY=k"},
+		"support without firebase":                  {"INSTEADLY_SUPPORT_ENABLED=true"},
+		"support ttl too large":                     {"INSTEADLY_SUPPORT_ENABLED=true", "INSTEADLY_AUTH_MODE=firebase", "INSTEADLY_SUPPORT_MAX_GRANT_TTL=25h"},
+		"support ttl not positive":                  {"INSTEADLY_SUPPORT_ENABLED=true", "INSTEADLY_AUTH_MODE=firebase", "INSTEADLY_SUPPORT_MAX_GRANT_TTL=0s"},
+		"negative expiry interval":                  {"INSTEADLY_CREDIT_EXPIRY_INTERVAL=-1m"},
+		"zero tick":                                 {"INSTEADLY_NOTIFICATIONS_TICK=0s"},
+		"production notifications without approval": append(append([]string{}, base...), "INSTEADLY_ENVIRONMENT=production"),
 	}
 	for name, environ := range cases {
 		if _, err := load("", environ); err == nil {

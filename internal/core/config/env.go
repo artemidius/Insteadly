@@ -274,6 +274,9 @@ var registry = map[string]setter{
 	"INSTEADLY_NOTIFICATIONS_POLICY_FILE": {
 		apply: strSetter(func(c *Config, v string) { c.Notifications.PolicyFile = v }),
 	},
+	"INSTEADLY_NOTIFICATIONS_APPROVAL_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Notifications.ApprovalFile = v }),
+	},
 	"INSTEADLY_NOTIFICATIONS_TICK": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Notifications.Tick = v }),
 	},
@@ -289,6 +292,10 @@ var registry = map[string]setter{
 	},
 	"INSTEADLY_RESEND_API_KEY": {
 		apply:  strSetter(func(c *Config, v string) { c.Notifications.ResendAPIKey = v }),
+		secret: true,
+	},
+	"INSTEADLY_RESEND_WEBHOOK_SECRET": {
+		apply:  strSetter(func(c *Config, v string) { c.Notifications.ResendWebhookSecret = v }),
 		secret: true,
 	},
 	"INSTEADLY_CREDIT_EXPIRY_INTERVAL": {

@@ -316,7 +316,8 @@ GET-only; operator/audit tables are not linked to subject rows so audit survives
 deletion. Allowed and denied authenticated reads are audited content-free, and an audit
 failure fails the read. Production staff accounts, allowlist provisioning, privacy-admin
 operators and credentials remain owner/security gates; support defaults off and is
-refused in production in this increment. See [notifications](notifications.md).
+fail-closed in production without the Stage 7E approval/7A legal gates in this
+increment. See [notifications](notifications.md).
 
 ## Account deletion data job, export and restrictions (MVP Stage 5B)
 

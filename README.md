@@ -57,9 +57,14 @@ the config-selectable Resend sender (`INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER=res
 the secret `INSTEADLY_RESEND_API_KEY`), the checked-in provisional (not owner/counsel
 reviewed) policy fixture `deploy/phase6f/notifications-policy.provisional.json`, and
 notification preference persistence coverage. Email still requires an enabled account,
-verified address, explicit preference, hash key and public origin; production
-notifications remain refused. The product sender is `contact@insteadly.org` and the
-public contact is `contact@insteadly.org`. The live host remains
+verified address, explicit preference, hash key and public origin. Stage 7E PR1 adds the
+production approval/legal gate, versioned policy/category/template classification,
+signed optional-category preference/unsubscribe and one-click, the signed Resend feedback
+webhook and approved confirmation triggers (including a validated status-specific
+confirmation catalog); production notifications remain fail-closed because no approved
+policy, copy, sender confirmation or final legal gate is installed.
+The 6F/7A public-contact material is `contact@insteadly.org`; the owner must confirm the
+production sender and monitor address. The live host remains
 `environment=development` with test/demo data; the owner-approved live email and the
 remaining blockers are recorded in
 [docs/evidence/phase6f/live-verification.md](docs/evidence/phase6f/live-verification.md).
@@ -352,13 +357,15 @@ ignored.
 | `INSTEADLY_TRANSLATOR_TIMEOUT` | `20s` | one translation provider request bound; translation never blocks the call |
 | `INSTEADLY_TRANSLATOR_MAX_ATTEMPTS` | `3` | bounded translation attempts before the segment becomes `failed` |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist WAV audio (requires the master gate); see [docs/recording.md](docs/recording.md) |
-| `INSTEADLY_NOTIFICATIONS_ENABLED` | `false` | Stage 5A durable notifications; requires a reviewed policy file; refused in production |
-| `INSTEADLY_NOTIFICATIONS_POLICY_FILE` | — | notification policy JSON path; required when notifications are enabled; the only committed artifact is the provisional/unreviewed development fixture `deploy/phase6f/notifications-policy.provisional.json` (no owner/counsel-reviewed or production policy is committed) |
+| `INSTEADLY_NOTIFICATIONS_ENABLED` | `false` | Stage 5A durable notifications; requires a policy file; production requires the Stage 7E approval/7A legal gates and fails closed without them |
+| `INSTEADLY_NOTIFICATIONS_POLICY_FILE` | — | notification policy JSON path; required when notifications are enabled; the only committed artifact is the provisional/unreviewed development fixture `deploy/phase6f/notifications-policy.provisional.json` (no owner/counsel-reviewed or production policy is committed). Production requires the versioned categories/templates/catalog shape |
+| `INSTEADLY_NOTIFICATIONS_APPROVAL_FILE` | — | owner/counsel approval record naming the exact policy, template, confirmation-catalog and final terms/privacy versions; required for production notifications and refused without enablement |
 | `INSTEADLY_NOTIFICATIONS_TICK` | `30s` | notification sweep/email worker tick |
-| `INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` | `off` | `off`, `log` or `resend`; `resend` is the development transactional sender and production notifications remain refused; `fake` is test-only and never selectable |
+| `INSTEADLY_NOTIFICATIONS_EMAIL_PROVIDER` | `off` | `off`, `log` or `resend`; production requires `resend` and remains fail-closed without the approved gate/secrets; `fake` is test-only and never selectable |
 | `INSTEADLY_NOTIFICATIONS_EMAIL_FROM` | — | sender address, bare or display-name form; required when email is enabled; the product value is `Insteadly <contact@insteadly.org>` |
 | `INSTEADLY_NOTIFICATIONS_EMAIL_HASH_KEY` | — | **secret**; required for keyed bounce/suppression hashing when email is enabled |
 | `INSTEADLY_RESEND_API_KEY` | — | **secret**; required when `notifications.email_provider=resend`; registered as a secret and never logged/summarized |
+| `INSTEADLY_RESEND_WEBHOOK_SECRET` | — | **secret**; Resend/Svix `whsec_...` feedback-signature secret; required for production notifications and the signed `/webhooks/email/resend` route |
 | `INSTEADLY_CREDIT_EXPIRY_INTERVAL` | `0` | `0` = off; positive wires the existing periodic `ExpireDueAll` before notification derivation |
 | `INSTEADLY_SUPPORT_ENABLED` | `false` | Stage 5A audited support read path; requires Firebase auth mode; refused in production |
 | `INSTEADLY_SUPPORT_MAX_GRANT_TTL` | `1h` | hard just-in-time grant ceiling enforced always (positive, at most 24h; CLI included); not a legal period |

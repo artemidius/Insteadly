@@ -771,7 +771,10 @@ store adapters own event/channel atomic inserts, preferences, in-app reads, outb
 claim/lease state, keyed suppressions and source watermarks (`migrations/0009`). Email
 senders are `internal/adapters/email/log` (no network), the Stage 6F development
 `internal/adapters/email/resend` adapter, and a test-only `fake`; production notifications
-and any email sender remain refused.
+remain fail-closed behind the Stage 7E approval/legal gate and the final policy,
+approval and secret inputs. Stage 7E PR1 adds versioned category/template classification,
+optional-category preference/unsubscribe and one-click tokens, the signed Resend feedback
+route and committed-state confirmation triggers (`migrations/0017`).
 
 `internal/core/support` owns staff authorization, grant rules (different actor, scope,
 TTL ceiling), least-privilege projections and the audit-before-return rule over
@@ -840,7 +843,9 @@ The only committed notification policy is
 (`PROVISIONAL-phase6f-2026-12-19-not-owner-reviewed`), a development-only, not
 owner/counsel-reviewed fixture (in-app default on, email default off). The product sender
 is `Insteadly <contact@insteadly.org>` and the public contact is
-`contact@insteadly.org`. Notifications/email remain refused in production, no live
-bounce/complaint webhook is added, and the live host remains `environment=development`.
+`contact@insteadly.org`. Production notifications/email remain fail-closed without the
+approved policy/approval and 7A legal gate; the signed bounce/complaint route and
+approved confirmation triggers are implemented but not configured on the live host,
+which remains `environment=development`.
 The existing preference/outbox/suppression machinery is reused; the notification page
 reports `email_available=true` when a sender is wired.

@@ -1,7 +1,7 @@
 // Package log is the no-network Stage 5A email sender. It records only a safe event and
 // the internal idempotency key; it never logs or transmits the recipient, subject or
 // body. The development Resend adapter is the real network sender; production
-// notifications remain refused.
+// notifications remain fail-closed behind the Stage 7E approval and 7A legal gates.
 package log
 
 import (
