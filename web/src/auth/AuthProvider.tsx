@@ -43,6 +43,7 @@ function fallbackConfig(): PublicClientConfig {
     auth: { mode: 'off', available: false, methods: [] },
     legal: { ready: false, required: [] },
     analytics: { provider: 'off', measurement_id: '' },
+    operations: { account_export: false, account_deletion: false, support_intake: false },
   }
 }
 

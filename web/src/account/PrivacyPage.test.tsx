@@ -80,11 +80,15 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-function renderPrivacy(accountUser: User, handler: (url: string, init?: RequestInit) => Response) {
+function renderPrivacy(
+  accountUser: User,
+  handler: (url: string, init?: RequestInit) => Response,
+  clientConfig: PublicClientConfig = config,
+) {
   window.history.replaceState({}, '', '/app/privacy')
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
-    if (url.endsWith('/api/v1/public/client-config')) return json(config)
+    if (url.endsWith('/api/v1/public/client-config')) return json(clientConfig)
     if (url.endsWith('/api/v1/auth/me')) return json({ user: accountUser })
     if (url.endsWith('/api/v1/account/consents') && (init?.method ?? 'GET') === 'GET') return json(consents)
     return handler(url, init)
@@ -354,5 +358,28 @@ describe('PrivacyPage', () => {
     ]) {
       expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', path)
     }
+  })
+  it('keeps the provider-first deletion request available when only the export is gated', async () => {
+    renderPrivacy(
+      user({ phone_verified: true, phone_number: '+99900000000' }),
+      () => json({}),
+      { ...config, operations: { account_export: false, account_deletion: true, support_intake: false } },
+    )
+    await screen.findByRole('heading', { name: 'Privacy & data' })
+    expect(screen.getByText('Data export is not available in this deployment.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete my account' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download my data' })).not.toBeInTheDocument()
+  })
+  it('renders approved unavailable states instead of dead export or deletion controls', async () => {
+    renderPrivacy(
+      user({ phone_verified: true, phone_number: '+99900000000' }),
+      () => json({}),
+      { ...config, operations: { account_export: false, account_deletion: false, support_intake: false } },
+    )
+    await screen.findByRole('heading', { name: 'Privacy & data' })
+    expect(screen.getByText('Data export is not available in this deployment.')).toBeInTheDocument()
+    expect(screen.getByText('Account deletion is not available in this deployment.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download my data' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete my account' })).not.toBeInTheDocument()
   })
 })

@@ -23,6 +23,15 @@ const notificationPolicyJSON = `{
   }
 }`
 
+const retentionApprovalJSON = `{
+  "policy_version": "synthetic-preflight-retention-1",
+  "terms_version": "synthetic-preflight-terms-final-1",
+  "privacy_version": "synthetic-preflight-privacy-final-1",
+  "deletion_confirmation": "none",
+  "approved_by": "synthetic-owner",
+  "approved_at": "2026-12-20T10:00:00Z"
+}`
+
 const retentionPolicyJSON = `{
   "version": "synthetic-preflight-retention-1",
   "retention": {
@@ -86,6 +95,8 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 		"notifications.email_provider":       "off",
 		"notifications.email_key_configured": "false",
 		"retention.enabled":                  "false",
+		"retention.approval_file_configured": "false",
+		"retention.approval_policy_version":  "none",
 		"support.enabled":                    "false",
 		"owner_gate.signoff":                 "required",
 		"pilot_status":                       "preflight_only_not_launched",
@@ -208,6 +219,7 @@ func TestPreflightReportsSeededCountsPoliciesAndGates(t *testing.T) {
 	t.Setenv("INSTEADLY_STORAGE_LOCAL_DIR", dir)
 	t.Setenv("INSTEADLY_NOTIFICATIONS_POLICY_FILE", writePolicy(t, "notifications.json", notificationPolicyJSON))
 	t.Setenv("INSTEADLY_RETENTION_POLICY_FILE", writePolicy(t, "retention.json", retentionPolicyJSON))
+	t.Setenv("INSTEADLY_RETENTION_APPROVAL_FILE", writePolicy(t, "retention-approval.json", retentionApprovalJSON))
 	t.Setenv("INSTEADLY_CREDIT_EXPIRY_INTERVAL", "30s")
 	t.Setenv("INSTEADLY_METRICS_ENABLED", "true")
 	t.Setenv("INSTEADLY_METRICS_ADDR", "127.0.0.1:19090")
@@ -223,6 +235,8 @@ func TestPreflightReportsSeededCountsPoliciesAndGates(t *testing.T) {
 		"notifications.outbox.state.pending":   "1",
 		"credits.due_lot_users":                "1",
 		"retention.policy_version":             "synthetic-preflight-retention-1",
+		"retention.approval_file_configured":   "true",
+		"retention.approval_policy_version":    "synthetic-preflight-retention-1",
 		"retention.last_run_state":             "completed",
 		"retention.last_run_policy_version":    "synthetic-preflight-retention-1",
 		"retention.active_holds":               "1",
@@ -293,6 +307,14 @@ func TestPreflightFailsClosedOnMissingOrInvalidLocalPrerequisites(t *testing.T) 
 		t.Setenv("INSTEADLY_RETENTION_POLICY_FILE", writePolicy(t, "bad.json", `{"version":"v1","retention":{}}`))
 		if _, err := runPreflight(t); err == nil {
 			t.Fatal("invalid retention policy was accepted")
+		}
+	})
+	t.Run("invalid retention approval", func(t *testing.T) {
+		t.Setenv("INSTEADLY_STORAGE_LOCAL_DIR", t.TempDir())
+		t.Setenv("INSTEADLY_RETENTION_POLICY_FILE", writePolicy(t, "retention.json", retentionPolicyJSON))
+		t.Setenv("INSTEADLY_RETENTION_APPROVAL_FILE", writePolicy(t, "bad-approval.json", `{"policy_version":"x"}`))
+		if _, err := runPreflight(t); err == nil || !strings.Contains(err.Error(), "retention approval") {
+			t.Fatalf("invalid retention approval error = %v", err)
 		}
 	})
 	t.Run("notifications enabled without policy", func(t *testing.T) {

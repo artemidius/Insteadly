@@ -670,6 +670,11 @@ func (s *Store) DeleteUserClass(ctx context.Context, userID domain.UserID, class
 	case domain.DataClassDataRights:
 		tag, err := s.pool.Exec(ctx, `DELETE FROM account_data_exports WHERE user_id=$1`, string(userID))
 		return int(tag.RowsAffected()), err
+	case domain.DataClassSupportRequests:
+		// Support-request events and operator audit are retained support audit and have
+		// no request-row foreign key, so this removes only the owner's request rows.
+		tag, err := s.pool.Exec(ctx, `DELETE FROM support_requests WHERE user_id=$1`, string(userID))
+		return int(tag.RowsAffected()), err
 	case domain.DataClassIdentitySession:
 		tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, string(userID))
 		return int(tag.RowsAffected()), err

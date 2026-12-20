@@ -64,6 +64,9 @@ export function PrivacyPage() {
 
   if (!user || !config) return null
 
+  const exportAvailable = config.operations?.account_export !== false
+  const deletionAvailable = config.operations?.account_deletion !== false
+
   async function reloadConsents() {
     setConsentsLoading(true)
     setConsentsError(null)
@@ -247,37 +250,43 @@ export function PrivacyPage() {
           <h2 id="export-heading" className="ds-card__title">
             {t('account_export_title')}
           </h2>
-          <p>{t('account_export_body')}</p>
-          <label className="check-label" htmlFor="export-confirm">
-            <input
-              id="export-confirm"
-              type="checkbox"
-              checked={confirmExport}
-              onChange={(event) => setConfirmExport(event.target.checked)}
-              disabled={exporting}
-            />
-            {t('account_export_confirm')}
-          </label>
-          <button
-            type="button"
-            className="ds-button ds-button--primary"
-            disabled={!confirmExport || exporting}
-            onClick={() => void attemptExport()}
-          >
-            {exporting ? t('account_loading') : t('account_export_button')}
-          </button>
-          {exportNeedsReauth && (
-            <ReauthPanel
-              email={user.email}
-              methods={config.auth.methods}
-              idPrefix="export-reauth"
-              onAuthenticated={handleExportReauthenticated}
-            />
-          )}
-          {exportError && (
-            <p className="auth-error" role="alert">
-              {exportError}
-            </p>
+          {exportAvailable ? (
+            <>
+              <p>{t('account_export_body')}</p>
+              <label className="check-label" htmlFor="export-confirm">
+                <input
+                  id="export-confirm"
+                  type="checkbox"
+                  checked={confirmExport}
+                  onChange={(event) => setConfirmExport(event.target.checked)}
+                  disabled={exporting}
+                />
+                {t('account_export_confirm')}
+              </label>
+              <button
+                type="button"
+                className="ds-button ds-button--primary"
+                disabled={!confirmExport || exporting}
+                onClick={() => void attemptExport()}
+              >
+                {exporting ? t('account_loading') : t('account_export_button')}
+              </button>
+              {exportNeedsReauth && (
+                <ReauthPanel
+                  email={user.email}
+                  methods={config.auth.methods}
+                  idPrefix="export-reauth"
+                  onAuthenticated={handleExportReauthenticated}
+                />
+              )}
+              {exportError && (
+                <p className="auth-error" role="alert">
+                  {exportError}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="muted">{t('account_export_unavailable')}</p>
           )}
         </section>
 
@@ -285,37 +294,43 @@ export function PrivacyPage() {
           <h2 id="delete-heading" className="ds-card__title">
             {t('account_delete_title')}
           </h2>
-          <p>{t('account_delete_body')}</p>
-          <label className="check-label" htmlFor="delete-confirm">
-            <input
-              id="delete-confirm"
-              type="checkbox"
-              checked={confirmDelete}
-              onChange={(event) => setConfirmDelete(event.target.checked)}
-              disabled={deleting}
-            />
-            {t('account_delete_confirm')}
-          </label>
-          <button
-            type="button"
-            className="ds-button ds-button--primary"
-            disabled={!confirmDelete || deleting}
-            onClick={() => void attemptDelete()}
-          >
-            {deleting ? t('account_loading') : t('account_delete_button')}
-          </button>
-          {needsReauth && (
-            <ReauthPanel
-              email={user.email}
-              methods={config.auth.methods}
-              idPrefix="delete-reauth"
-              onAuthenticated={handleReauthenticated}
-            />
-          )}
-          {deleteError && (
-            <p className="auth-error" role="alert">
-              {deleteError}
-            </p>
+          {deletionAvailable ? (
+            <>
+              <p>{t('account_delete_body')}</p>
+              <label className="check-label" htmlFor="delete-confirm">
+                <input
+                  id="delete-confirm"
+                  type="checkbox"
+                  checked={confirmDelete}
+                  onChange={(event) => setConfirmDelete(event.target.checked)}
+                  disabled={deleting}
+                />
+                {t('account_delete_confirm')}
+              </label>
+              <button
+                type="button"
+                className="ds-button ds-button--primary"
+                disabled={!confirmDelete || deleting}
+                onClick={() => void attemptDelete()}
+              >
+                {deleting ? t('account_loading') : t('account_delete_button')}
+              </button>
+              {needsReauth && (
+                <ReauthPanel
+                  email={user.email}
+                  methods={config.auth.methods}
+                  idPrefix="delete-reauth"
+                  onAuthenticated={handleReauthenticated}
+                />
+              )}
+              {deleteError && (
+                <p className="auth-error" role="alert">
+                  {deleteError}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="muted">{t('account_deletion_unavailable')}</p>
           )}
         </section>
       </div>

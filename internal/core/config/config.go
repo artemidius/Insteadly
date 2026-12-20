@@ -400,12 +400,15 @@ type Support struct {
 	NoticeFile  string // explicitly versioned notice artifact; no built-in customer copy
 }
 
-// Retention configures the Stage 5B fail-closed retention/account-deletion workers.
-// Enabled defaults false and requires an owner/counsel policy file; no period is built
-// in. Production stays refused while the deployment/legal gates remain open.
+// Retention configures the Stage 5B fail-closed retention/account-deletion workers and
+// owner export. Enabled defaults false and requires an owner/counsel policy file; no
+// period is built in. In production the export path and workers additionally require an
+// explicit owner/counsel approval record matched to the final 7A legal versions; a
+// configuration flag alone opens nothing.
 type Retention struct {
 	Enabled             bool
 	PolicyFile          string
+	ApprovalFile        string // owner/counsel approval record; required in production
 	Tick                time.Duration
 	Batch               int
 	AccountDeletionTick time.Duration
@@ -722,11 +725,15 @@ func (c Config) validateSupport() error {
 
 // validateStage5B fails closed. Retention/deletion require the reviewed policy file
 // and explicit enablement; metrics is loopback-only; rate-limit overrides must name
-// known classes. Production retention/deletion remain refused while the deployment,
-// legal and production-operations gates are open.
+// known classes. Production export/retention/deletion additionally require an explicit
+// approval record; the composition root matches it to the final legal versions.
 func (c Config) validateStage5B() error {
-	if c.Environment == "production" && c.Retention.Enabled {
-		return fmt.Errorf("config: retention/account-deletion workers are refused in production (owner deployment/legal gates remain open)")
+	if strings.TrimSpace(c.Retention.ApprovalFile) != "" && strings.TrimSpace(c.Retention.PolicyFile) == "" {
+		return fmt.Errorf("config: retention.approval_file requires retention.policy_file")
+	}
+	if c.Environment == "production" && (c.Retention.Enabled || strings.TrimSpace(c.Retention.PolicyFile) != "") &&
+		strings.TrimSpace(c.Retention.ApprovalFile) == "" {
+		return fmt.Errorf("config: retention.approval_file: required for production retention/export")
 	}
 	if c.Retention.Enabled {
 		if strings.TrimSpace(c.Retention.PolicyFile) == "" {
@@ -1720,6 +1727,7 @@ func (c Config) Summary() map[string]any {
 		"stripe.credits_webhook_secret":           redacted(c.CallPacks.StripeCreditsWebhookSecret),
 		"retention.enabled":                       c.Retention.Enabled,
 		"retention.policy_file_configured":        strings.TrimSpace(c.Retention.PolicyFile) != "",
+		"retention.approval_file_configured":      strings.TrimSpace(c.Retention.ApprovalFile) != "",
 		"retention.tick":                          c.Retention.Tick.String(),
 		"retention.batch":                         c.Retention.Batch,
 		"retention.account_deletion_tick":         c.Retention.AccountDeletionTick.String(),

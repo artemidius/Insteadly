@@ -151,6 +151,15 @@ export interface PublicClientConfig {
     provider: 'off' | 'ga4'
     measurement_id: string
   }
+  // Presence flags for wired account operations. Absence keeps the legacy development
+  // behavior; the server always supplies them so production can render unavailable
+  // states instead of dead controls. account_deletion is the Stage 2 provider-first
+  // request (available with identity) while account_export is the gated privacy export.
+  operations?: {
+    account_export: boolean
+    account_deletion: boolean
+    support_intake: boolean
+  }
 }
 
 export interface ConsentsResponse {

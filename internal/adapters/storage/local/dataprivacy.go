@@ -1233,6 +1233,8 @@ func (s *Store) DeleteUserClass(ctx context.Context, userID domain.UserID, class
 		return s.deleteUserLegalAcceptances(userID)
 	case domain.DataClassDataRights:
 		return s.deleteUserExports(userID)
+	case domain.DataClassSupportRequests:
+		return s.deleteUserSupportRequests(userID)
 	case domain.DataClassIdentitySession:
 		s.authMu.Lock()
 		defer s.authMu.Unlock()
@@ -1247,6 +1249,28 @@ func (s *Store) DeleteUserClass(ctx context.Context, userID domain.UserID, class
 	default:
 		return 0, nil
 	}
+}
+
+func (s *Store) deleteUserSupportRequests(userID domain.UserID) (int, error) {
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for id, request := range state.Requests {
+		if request.UserID == userID {
+			delete(state.Requests, id)
+			deleted++
+		}
+	}
+	if deleted > 0 {
+		if err := s.saveSupportState(state); err != nil {
+			return 0, err
+		}
+	}
+	return deleted, nil
 }
 
 func (s *Store) deleteUserTranscripts(userID domain.UserID) (int, error) {

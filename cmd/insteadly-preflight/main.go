@@ -100,6 +100,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		retentionPolicyVersion = policy.Version
 	}
+	var retentionApprovalPolicyVersion string
+	if strings.TrimSpace(cfg.Retention.ApprovalFile) != "" {
+		approval, err := dataprivacy.LoadApproval(cfg.Retention.ApprovalFile)
+		if err != nil {
+			return fmt.Errorf("retention approval: %w", err)
+		}
+		retentionApprovalPolicyVersion = approval.PolicyVersion
+	}
 
 	expected, err := postgres.ExpectedMigrationVersions()
 	if err != nil {
@@ -279,6 +287,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "retention.enabled=%t\n", cfg.Retention.Enabled)
 	fmt.Fprintf(stdout, "retention.policy_file_configured=%t\n", strings.TrimSpace(cfg.Retention.PolicyFile) != "")
 	fmt.Fprintf(stdout, "retention.policy_version=%s\n", valueOrNone(retentionPolicyVersion))
+	fmt.Fprintf(stdout, "retention.approval_file_configured=%t\n", strings.TrimSpace(cfg.Retention.ApprovalFile) != "")
+	fmt.Fprintf(stdout, "retention.approval_policy_version=%s\n", valueOrNone(retentionApprovalPolicyVersion))
 	if len(retentionRuns) == 0 {
 		fmt.Fprintln(stdout, "retention.last_run_state=none")
 		fmt.Fprintln(stdout, "retention.last_run_policy_version=none")

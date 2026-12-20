@@ -316,6 +316,9 @@ var registry = map[string]setter{
 	"INSTEADLY_RETENTION_POLICY_FILE": {
 		apply: strSetter(func(c *Config, v string) { c.Retention.PolicyFile = v }),
 	},
+	"INSTEADLY_RETENTION_APPROVAL_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Retention.ApprovalFile = v }),
+	},
 	"INSTEADLY_RETENTION_TICK": {
 		apply: durationSetter(func(c *Config, v time.Duration) { c.Retention.Tick = v }),
 	},

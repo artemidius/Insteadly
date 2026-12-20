@@ -402,7 +402,7 @@ func TestExportAllowlistRedactionAndAudit(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 	body := string(data)
-	for _, want := range []string{"synthetic assistant transcript text", "synthetic@", `"format_version": "2"`} {
+	for _, want := range []string{"synthetic assistant transcript text", "synthetic@", `"format_version": "3"`} {
 		if strings.Contains(body, want) && want == "synthetic@" {
 			// The fixture user email is privacy@example.test; an unexpected secret marker must be absent.
 			t.Fatalf("unexpected marker %q", want)

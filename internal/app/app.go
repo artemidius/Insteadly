@@ -43,6 +43,17 @@ import (
 	"github.com/artemidius/insteadly/internal/publicsite"
 )
 
+// Test seams for the composition root. Production always uses the concrete 7A legal
+// gate and production config gate; tests may substitute a synthetic final legal state or
+// a local-store production composition to exercise the approved retention gate wiring.
+var (
+	validateProductionGates = func(c config.Config) error { return c.ValidateProductionGates() }
+	validateProductionLegal = func(site *publicsite.Site) error { return site.ValidateProductionLegal() }
+	finalLegalDocument      = func(site *publicsite.Site, locale, id string) publicsite.LegalDocumentStatus {
+		return site.FinalLegalDocument(locale, id)
+	}
+)
+
 // App is the fully wired object graph. It is the ONLY type that knows concrete
 // adapters (dependency inversion, DESIGN.md §1.2).
 type App struct {
@@ -85,7 +96,8 @@ type App struct {
 
 	// DataPrivacy is the Stage 5B retention/account-deletion/export service. It is nil
 	// unless a valid owner/counsel policy file is configured; jobs additionally require
-	// retention.enabled. Production stays refused.
+	// retention.enabled. Production export and the data worker require the approval gate;
+	// the Stage 2 provider-first deletion request is separate and remains available.
 	DataPrivacy *dataprivacy.Service
 
 	// Metrics is the optional in-repo low-cardinality registry (nil unless enabled).
@@ -202,8 +214,12 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Support.Enabled && cfg.Auth.Mode != "firebase" {
 		return nil, fmt.Errorf("support: auth.mode=firebase is required")
 	}
-	if cfg.Environment == "production" && cfg.Retention.Enabled {
-		return nil, fmt.Errorf("retention/account-deletion workers are refused in production; owner deployment/legal gates remain open")
+	if strings.TrimSpace(cfg.Retention.ApprovalFile) != "" && strings.TrimSpace(cfg.Retention.PolicyFile) == "" {
+		return nil, fmt.Errorf("retention: approval_file requires retention.policy_file")
+	}
+	if cfg.Environment == "production" && (cfg.Retention.Enabled || strings.TrimSpace(cfg.Retention.PolicyFile) != "") &&
+		strings.TrimSpace(cfg.Retention.ApprovalFile) == "" {
+		return nil, fmt.Errorf("retention: an approved approval file is required in production")
 	}
 	if cfg.Metrics.Enabled && !loopbackAddr(cfg.Metrics.Addr) {
 		return nil, fmt.Errorf("metrics: loopback address is required")
@@ -213,7 +229,7 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("notifications: email requires sender address, hash key and public site origin")
 		}
 	}
-	if err := cfg.ValidateProductionGates(); err != nil {
+	if err := validateProductionGates(cfg); err != nil {
 		return nil, err
 	}
 	log := newLogger(cfg.Log)
@@ -292,7 +308,7 @@ func New(cfg config.Config) (*App, error) {
 	// Firebase branch: another auth composition cannot bypass it. Development/demo
 	// content stays provisional and keeps its explicit legal-unavailable states.
 	if cfg.Environment == "production" {
-		if err := publicSite.ValidateProductionLegal(); err != nil {
+		if err := validateProductionLegal(publicSite); err != nil {
 			return nil, err
 		}
 	}
@@ -324,8 +340,8 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("notifications: %w", err)
 		}
 		locale := publicSite.DefaultLocaleCode()
-		terms := publicSite.FinalLegalDocument(locale, "terms")
-		privacy := publicSite.FinalLegalDocument(locale, "privacy")
+		terms := finalLegalDocument(publicSite, locale, "terms")
+		privacy := finalLegalDocument(publicSite, locale, "privacy")
 		gate, err := notifications.NewProductionGate(policy, approval, notifications.LegalStatus{
 			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
 			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,
@@ -721,6 +737,41 @@ func New(cfg config.Config) (*App, error) {
 	} else if cfg.Retention.Enabled {
 		return nil, fmt.Errorf("retention: policy file is required when enabled")
 	}
+	// Production export and retention/deletion require the final versioned policy, an
+	// explicit approval record matched to the final 7A legal versions and an explicit
+	// deletion-confirmation decision. The 7A legal gate above has already run; this
+	// gate never replaces or bypasses it. Development/test fixtures keep their
+	// previous behavior and no approval record is invented.
+	var retentionGate *dataprivacy.ProductionGate
+	if cfg.Environment == "production" && privacyPolicy.Version != "" {
+		if strings.TrimSpace(cfg.Retention.ApprovalFile) == "" {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("retention: an approved approval file is required in production")
+		}
+		approval, err := dataprivacy.LoadApproval(cfg.Retention.ApprovalFile)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("retention: %w", err)
+		}
+		locale := publicSite.DefaultLocaleCode()
+		terms := finalLegalDocument(publicSite, locale, "terms")
+		privacy := finalLegalDocument(publicSite, locale, "privacy")
+		gate, err := dataprivacy.NewProductionGate(privacyPolicy, approval, dataprivacy.LegalStatus{
+			TermsVersion: terms.Version, PrivacyVersion: privacy.Version,
+			TermsFinal: terms.Final, PrivacyFinal: privacy.Final,
+		})
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("retention: %w", err)
+		}
+		retentionGate = gate
+	}
 	var privacyAuthorizer dataprivacy.PrivacyAdminAuthorizer
 	if supportService != nil {
 		privacyAuthorizer = supportService
@@ -732,7 +783,7 @@ func New(cfg config.Config) (*App, error) {
 	var dataPrivacy *dataprivacy.Service
 	if privacyStore != nil && privacyPolicy.Version != "" {
 		dataPrivacy = &dataprivacy.Service{
-			Store: privacyStore, Policy: privacyPolicy, Notifications: notificationStore,
+			Store: privacyStore, Policy: privacyPolicy, Gate: retentionGate, Notifications: notificationStore,
 			Calls: callsService, Support: supportStore, Authorizer: privacyAuthorizer,
 			Auth: authStore, Identity: identityStore,
 			CardStore: callCardStore, CallStore: callsService.Store, Transcript: transcriptStore,

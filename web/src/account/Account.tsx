@@ -11,6 +11,8 @@ export function Account() {
 
   if (!user || !config) return null
 
+  const supportAvailable = config.operations?.support_intake !== false
+
   async function handleLogout() {
     try {
       await logout()
@@ -91,18 +93,24 @@ export function Account() {
           <h2 id="support-link-heading" className="ds-card__title">
             {t('support_requests_title')}
           </h2>
-          <p className="muted">{t('support_requests_body')}</p>
-          <a
-            className="ds-button ds-button--secondary"
-            href="/app/support-requests"
-            onClick={(event) => {
-              if (event.defaultPrevented || event.button !== 0) return
-              event.preventDefault()
-              navigate('/app/support-requests')
-            }}
-          >
-            {t('account_menu_support')}
-          </a>
+          {supportAvailable ? (
+            <>
+              <p className="muted">{t('support_requests_body')}</p>
+              <a
+                className="ds-button ds-button--secondary"
+                href="/app/support-requests"
+                onClick={(event) => {
+                  if (event.defaultPrevented || event.button !== 0) return
+                  event.preventDefault()
+                  navigate('/app/support-requests')
+                }}
+              >
+                {t('account_menu_support')}
+              </a>
+            </>
+          ) : (
+            <p className="muted">{t('support_unavailable')}</p>
+          )}
         </section>
 
         <section className="ds-card" aria-labelledby="privacy-link-heading">

@@ -31,6 +31,7 @@ type PrivacyAdminAuthorizer interface {
 type Service struct {
 	Store         ports.DataPrivacyStore
 	Policy        Policy
+	Gate          *ProductionGate
 	Notifications ports.NotificationStore
 	Calls         ports.AccountDeletionCalls
 	Support       ports.SupportStore
@@ -74,6 +75,19 @@ func (s *Service) batch() int {
 		return s.Batch
 	}
 	return 100
+}
+
+// gateOpen reports whether the configured production approval still matches the
+// loaded policy. A nil gate is the explicit development/test composition; production
+// composition always supplies one and refuses startup without it.
+func (s *Service) gateOpen() bool {
+	if s == nil {
+		return false
+	}
+	if s.Gate == nil {
+		return true
+	}
+	return s.Gate.Valid() && s.Gate.PolicyVersion == s.Policy.Version
 }
 
 // ClassPlan is one class in a dry-run plan.
@@ -137,18 +151,22 @@ func scheduledDeleteClass(class string) bool {
 // accountDeletionDeleteClass is the account-deletion delete set. email_suppressions are
 // deliberately retained on account deletion (keyed hashes only; scheduled retention still
 // applies their reviewed period); identity/session rows are already revoked by Stage 2.
-func accountDeletionDeleteClass(class string) bool {
+// Support requests follow the explicit reviewed support_request.retain choice; support
+// audit/events are always retained.
+func (s *Service) accountDeletionDeleteClass(class string) bool {
 	switch class {
 	case domain.DataClassTranscript, domain.DataClassCallHealth, domain.DataClassNotifications,
 		domain.DataClassLegalAcceptances, domain.DataClassDataRights:
 		return true
+	case domain.DataClassSupportRequests:
+		return !s.Policy.Retention.SupportRequestsRetain
 	}
 	return false
 }
 
 // Plan returns per-class candidate counts without mutating anything.
 func (s *Service) Plan(ctx context.Context, userID domain.UserID) (PlanResult, error) {
-	if s == nil || s.Store == nil || s.Policy.Version == "" {
+	if s == nil || s.Store == nil || s.Policy.Version == "" || !s.gateOpen() {
 		return PlanResult{}, ErrUnavailable
 	}
 	now := s.now()
@@ -187,7 +205,7 @@ func (s *Service) Plan(ctx context.Context, userID domain.UserID) (PlanResult, e
 // RunRetention claims the durable lease, records a run and applies bounded retention
 // batches in dependency order. Retained classes and held users are never mutated.
 func (s *Service) RunRetention(ctx context.Context, actor, reason string) (RunResult, error) {
-	if s == nil || s.Store == nil || s.Policy.Version == "" {
+	if s == nil || s.Store == nil || s.Policy.Version == "" || !s.gateOpen() {
 		return RunResult{}, ErrUnavailable
 	}
 	if strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
@@ -374,7 +392,7 @@ func (s *Service) DeletionStatus(ctx context.Context, userID domain.UserID) (dom
 // ProcessDeletions claims eligible Stage 2 deletion requests and advances their data
 // deletion. It never calls the identity provider and never cancels a request.
 func (s *Service) ProcessDeletions(ctx context.Context, limit int) (int, error) {
-	if s == nil || s.Store == nil || s.Policy.Version == "" {
+	if s == nil || s.Store == nil || s.Policy.Version == "" || !s.gateOpen() {
 		return 0, ErrUnavailable
 	}
 	if limit <= 0 {
@@ -447,7 +465,7 @@ func (s *Service) processDeletion(ctx context.Context, userID domain.UserID, now
 		// Retained classes never block completion and are only proof-counted. Email
 		// suppressions are retained on account deletion (keyed hashes only); identity/
 		// session rows are already revoked by Stage 2. No hold blocks retained classes.
-		if !accountDeletionDeleteClass(class) {
+		if !s.accountDeletionDeleteClass(class) {
 			retained := 0
 			switch class {
 			case domain.DataClassSupportRequests, domain.DataClassFinancial, domain.DataClassIdentitySession:
