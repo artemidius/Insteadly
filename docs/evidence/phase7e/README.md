@@ -1,0 +1,47 @@
+# Stage 7E PR1 — production notifications evidence
+
+**Scope:** Stage 7E PR1 code only (PR [#56](https://github.com/artemidius/Insteadly/pull/56), branch `phase7/notifications-production`). This evidence covers the review-fix commit `b9a332e` on top of `03c81fa`; production notifications remain **fail-closed** and no live email, provider call, production host or production database operation was performed.
+
+## What is implemented (code, not approval)
+
+- Explicit production enablement gate: the unchanged 7A legal gate runs first, then a strict approval record must match the final versioned policy, templates, confirmation catalog and final terms/privacy versions; sender, hash key, public origin, Resend API and webhook secrets are also required. A configuration flag alone opens nothing.
+- Versioned per-category classification (`optional_service` / `required_confirmation`), channel defaults and approved templates. No final notification copy, sender identity, public contact confirmation or legal text is committed.
+- Generic per-category preferences across policy categories (including new optional confirmations), with the legacy four booleans kept as compatibility projections. `credit_expiring` and `credit_expired` are independently classified/controlled.
+- Opaque AES-GCM authenticated unsubscribe/preference tokens, confirming GET, RFC 8058 one-click POST, queued-mail cancellation and account-side reversal of an unsubscribe where the policy permits. Required confirmations ignore opt-out attempts and have no unsubscribe token.
+- Validated `confirmation_catalog` artifact: approved trigger, terminal status, category/template kind and delay select status-specific confirmations and copy. Enablement state is stored atomically with source watermarks; first enablement happens at service start before the first tick and re-enablement after a disabled period resets the cursor, so disabled-period facts are never backfilled.
+- Signed Resend/Svix bounce/complaint webhook with keyed suppression, plus pending provider-id feedback so early signed events are applied after the outbox row stores the provider id/hash. Queued rows for the same current recipient are suppressed; a changed email does not lose unrelated mail.
+- Migration `0017_notifications_production.sql` adds the new confirmation kinds, pending provider feedback table and per-category preferences. Preflight/runbooks/docs updated.
+
+## Local verification (all observed on this host, 2026-12-20)
+
+| Command | Result |
+|---|---|
+| `gofmt -l .` | clean |
+| `go vet ./...` | pass |
+| `go test -count=1 ./...` | pass |
+| `go test -race -count=1 ./...` | pass |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; all packages) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (26 files, 157 tests; Vite build pass) |
+| `cd web && npx playwright test e2e/notifications.spec.ts` | pass (1 test, loopback fixtures only) |
+| `CGO_ENABLED=0 go build -trimpath ./cmd/insteadly` and webembed build | pass |
+| `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
+
+`make` itself is currently unavailable on this host because the Xcode 16.2 command-line shim breaks the `make` binary; the equivalent commands above were run directly.
+
+New regression tests cover: enablement remove/re-add, first-enable before the first tick, mixed `credit_expiring`/`credit_expired` classification/defaults and per-kind unsubscribe, generic optional/required new categories and unsubscribe reversal through API/UI, approved status-specific catalog kind/delay/copy, catalog validation failures, early signed feedback, queued-row suppression, signed feedback replay, and the required-category UI using effective state.
+
+## Production host facts and blocked rows
+
+Production host/database facts were **not** rechecked because this PR performs no host or database operation; the plan's 2026-12-20 fixed host facts remain the baseline (production Postgres 1–16/44-table baseline before this unreleased migration, local plain backups, old demo service, provisional legal content and provisional policy artifacts). No production migration was applied, no service was restarted and no store was copied.
+
+| Required input / exit item | Status |
+|---|---|
+| 7A final legal/counsel gate and final terms/privacy versions | **BLOCKED** — no counsel approval; shipped legal content remains provisional |
+| Final notification policy, approved classification, confirmation catalog, copy/template versions and sender/footer identity | **BLOCKED** — no approved production artifact committed |
+| Resend production domain/sender/SPF/DKIM/DMARC and live bounce/complaint webhook configuration | **BLOCKED** — no live provider call or secret installed by this PR |
+| Production notification hash key, Resend API key and webhook signing secret | **BLOCKED** — presence-only inputs; no values in this evidence |
+| Production store/7A legal gate, controlled live send and acceptance evidence | **BLOCKED** — production remains disabled |
+| Post-deletion confirmation legal decision | **BLOCKED** — safe default remains no post-deletion email |
+
+No real email was sent, no Resend endpoint was called, and no production credentials, host changes, legal approval, retention period or final copy were invented. The live host and production database were not touched.
