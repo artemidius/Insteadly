@@ -18,6 +18,7 @@ import { AppointmentsPage } from './appointments/AppointmentsPage'
 import { Dashboard } from './dashboard/Dashboard'
 import { NotificationsPage } from './notifications/NotificationsPage'
 import { SupportPage } from './support/SupportPage'
+import { SupportRequestsPage } from './support/SupportRequestsPage'
 import { SearchPage } from './directory/SearchPage'
 import { RequestDetailPage } from './requests/RequestDetailPage'
 import { RequestsPage } from './requests/RequestsPage'
@@ -215,6 +216,13 @@ function Routes() {
     return (
       <CustomerRoute>
         <AppointmentsPage />
+      </CustomerRoute>
+    )
+  }
+  if (path === '/app/support-requests' || path === '/app/support-requests/') {
+    return (
+      <CustomerRoute>
+        <SupportRequestsPage />
       </CustomerRoute>
     )
   }

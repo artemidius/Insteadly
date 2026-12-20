@@ -192,15 +192,19 @@ unverified accounts, and absence of content in templates/logs/state.
 
 ## Stage 5A — audited support read path
 
-`INSTEADLY_SUPPORT_ENABLED` (default `false`) enables GET-only support routes and the
+`INSTEADLY_SUPPORT_ENABLED` (default `false`) enables the support routes and the
 `/app/support` staff view. It requires the existing Firebase account session and a DB
 allowlist (`support_operators`); a privacy admin creates scoped, expiring grants in
-`support_access_grants` for a **different** active staff actor. No self-grant, no free-text
-user search, no bulk export, no HTTP write/admin portal. `INSTEADLY_SUPPORT_MAX_GRANT_TTL`
+`support_access_grants` for a **different** active staff actor. Stage 7E PR2 adds the
+owner support intake/receipt (`/app/support-requests`, `/api/v1/support/requests`) with an
+optional bounded message (no attachments), operator email/post intake and fixed-code
+status actions via `cmd/insteadly-support`, and the staff queue metadata view; message
+content needs a `support_request`/`message` grant and is audited. No self-grant, no
+free-text user search, no bulk export, no support money route. `INSTEADLY_SUPPORT_MAX_GRANT_TTL`
 (default `1h`, positive and at most 24h) is a hard ceiling enforced **always**, including
 when support is disabled and in the CLI; it is not a legal retention period. Production
-staff accounts/credentials/provisioning remain an owner gate; support is refused in
-production.
+staff accounts/credentials/provisioning, the mailbox owner and approved notice copy remain
+owner gates; support is refused in production.
 
 Reads are metadata (call-request diagnostic with no card/patient/reason/practice/doctor/
 transcript text), credit-scoped purchase/lot views, or an explicit transcript-scoped view.

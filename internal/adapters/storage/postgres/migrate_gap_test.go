@@ -49,7 +49,7 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		"0009_notifications.sql", "0010_support_audit.sql", "0011_retention_deletion.sql",
 		"0012_test_phone_verification.sql", "0013_drop_test_phone_verification.sql",
 		"0014_purchase_mode.sql", "0015_withdrawals.sql", "0016_withdrawal_refund_attempts.sql",
-		"0017_notifications_production.sql",
+		"0017_notifications_production.sql", "0018_support_requests.sql",
 	} {
 		stage1 = withoutMigration(stage1, name)
 	}
@@ -103,14 +103,14 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 	if got := versions(); !reflect.DeepEqual(got, []int{1, 2}) {
 		t.Fatalf("after stage 1 = %v, want [1 2]", got)
 	}
-	stage5a := withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(full, "0011_retention_deletion.sql"), "0012_test_phone_verification.sql"), "0013_drop_test_phone_verification.sql"), "0014_purchase_mode.sql"), "0015_withdrawals.sql"), "0016_withdrawal_refund_attempts.sql"), "0017_notifications_production.sql")
+	stage5a := withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(full, "0011_retention_deletion.sql"), "0012_test_phone_verification.sql"), "0013_drop_test_phone_verification.sql"), "0014_purchase_mode.sql"), "0015_withdrawals.sql"), "0016_withdrawal_refund_attempts.sql"), "0017_notifications_production.sql"), "0018_support_requests.sql")
 	run(stage5a)
 	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10}) {
 		t.Fatalf("after Stage 5A = %v, want [1 2 4 5 6 7 8 9 10]", got)
 	}
 	// Applying 5B's 0011, 6C's 0012 and 7B's 0013 changes only new state; 4 keeps its applied_at.
 	run(full)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}) {
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}) {
 		t.Fatalf("after Stage 5B/6C/7B = %v, want [1 2 4 5 6 7 8 9 10 11 12 13 14 15 16 17]", got)
 	}
 	var appliedAt4 time.Time
@@ -124,7 +124,7 @@ func TestMigrationRunnerHandlesVersionGap(t *testing.T) {
 		Data: []byte("CREATE TABLE synthetic_three (id integer);"),
 	}
 	run(withSynthetic)
-	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}) {
+	if got := versions(); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}) {
 		t.Fatalf("after synthetic 3 = %v, want [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17]", got)
 	}
 	var after time.Time
@@ -311,7 +311,7 @@ func TestMigration0014BackfillsPurchaseMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before0014 := withoutMigration(withoutMigration(withoutMigration(withoutMigration(full, "0014_purchase_mode.sql"), "0015_withdrawals.sql"), "0016_withdrawal_refund_attempts.sql"), "0017_notifications_production.sql")
+	before0014 := withoutMigration(withoutMigration(withoutMigration(withoutMigration(withoutMigration(full, "0014_purchase_mode.sql"), "0015_withdrawals.sql"), "0016_withdrawal_refund_attempts.sql"), "0017_notifications_production.sql"), "0018_support_requests.sql")
 	run := func(fsys fs.FS) {
 		t.Helper()
 		tx, err := conn.Begin(ctx)

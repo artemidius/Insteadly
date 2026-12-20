@@ -450,7 +450,7 @@ func (s *Service) processDeletion(ctx context.Context, userID domain.UserID, now
 		if !accountDeletionDeleteClass(class) {
 			retained := 0
 			switch class {
-			case domain.DataClassFinancial, domain.DataClassIdentitySession:
+			case domain.DataClassSupportRequests, domain.DataClassFinancial, domain.DataClassIdentitySession:
 				if n, err := s.Store.CountUserClass(ctx, userID, class); err == nil {
 					retained = n
 				}

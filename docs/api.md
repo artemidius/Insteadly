@@ -501,10 +501,14 @@ translation provider or real clinic call is exercised by the normal suite.
 All Stage 5A routes require the existing fail-closed account session and are
 `Cache-Control: no-store`; support routes additionally set
 `X-Content-Type-Options: nosniff`. Owner cross-user/unknown ids are `404`. Support routes
-are GET-only and require an active DB allowlist entry plus a just-in-time grant; when
-support is disabled or the caller is not staff they answer `404`. No client-supplied
-user, role, outcome, grant or subject text is trusted, and no support write route exists.
-Production notifications/email/support stay fail-closed without their explicit
+staff reads require an active DB allowlist entry plus a just-in-time grant; when support
+is disabled or the caller is not staff they answer `404`. No client-supplied user, role,
+outcome, grant or subject text is trusted, and no support route moves money, searches
+free text, exports in bulk or accepts attachments. Stage 7E PR2 adds authenticated owner
+support intake/receipts (`/api/v1/support/requests`) and the staff queue
+(`/api/v1/support/queue`); queue metadata needs an active operator role, while message
+content needs an active `support_request`/`message` grant for a different actor and is
+audited. Production notifications/email/support stay fail-closed without their explicit
 approval/legal gates; Stage 7E PR1 adds the token-based `/unsubscribe` page and signed
 `/webhooks/email/resend` route (both public, no session).
 
@@ -514,24 +518,31 @@ approval/legal gates; Stage 7E PR1 adds the token-based `/unsubscribe` page and 
 | `POST /api/v1/notifications/{id}/read` | owner account session | Idempotent owner-scoped mark-read; cross-user/unknown → `404`; returns the safe row. |
 | `GET /api/v1/account/notification-preferences` | owner account session | Effective preferences (saved row or reviewed policy defaults), locale, `email_available`, reviewed locales. Never provider/secret configuration. |
 | `PUT /api/v1/account/notification-preferences` | owner account session; strict JSON | Body has exactly the four booleans plus a requested locale. Unknown fields are `400`; an unreviewed locale falls back to the reviewed default. Turning email off cancels queued email for that category. Responses remain no-store. |
+| `GET /api/v1/support/requests` | owner account session | The caller's own support requests newest-first (bounded to 100): id, durable receipt reference, fixed safe category, status, source, optional message, created/updated/closed times. Cross-user requests are never returned; `404` when support is disabled. |
+| `POST /api/v1/support/requests` | owner account session + strict JSON (max 8 KiB) | Body `{category, message?, idempotency_key}`; category is `account`, `call`, `credits`, `technical`, `privacy` or `other`; message is optional, bounded to 2000 characters and rejects control characters; no user/category aliases or unknown fields. `201` new receipt, `200` same receipt for a duplicate key. `404` when support is disabled; `400` invalid input; `429`/`Retry-After` via the `support_intake` rate class. No attachments, email send or staff visibility of the message. |
 | `GET /api/v1/support/me` | staff session | Current role and the caller's own active grant summaries only; `404` when support is disabled or not staff. |
 | `GET /api/v1/support/grants` | staff session | Caller's own grants (subject type/id, scope, times); no other operator's grants or internal staff IDs. |
 | `GET /api/v1/support/call-requests/{id}` | staff + active `metadata` or `transcript` grant for that request | Minimal diagnostic projection: status, safe outcome/abort source, timestamps, attempt statuses, credit reserved/consumed counts, transcript segment count/translation states. No card/patient/reason/preferences/practice/doctor text. |
 | `GET /api/v1/support/call-requests/{id}/transcript` | staff + active `transcript` grant for that request | Explicit owner-equivalent segment text/translation state for the granted request; audited. No transcript text enters URLs/logs. |
 | `GET /api/v1/support/purchases/{id}` | staff + active `credits` grant for that purchase | Purchase amounts/tax/refund/dispute/receipt-reference metadata plus lot/ledger/reservation summary; no card data, Stripe secret or raw provider payload. |
 | `GET /api/v1/support/credit-lots/{id}` | staff + active `credits` grant for that lot | Lot grant metadata/expiry/availability and audited ledger summary for a purchase or operator/pilot grant. |
+| `GET /api/v1/support/queue?limit=&cursor=` | active operator | Staff support-request metadata newest-first: id, receipt, category, status, source, `has_message` and timestamps. Never message content or operator evidence. The read is audited and fails closed if the audit append fails. `limit` 1..100; no free-text search or bulk export. |
+| `GET /api/v1/support/queue/{id}` | active operator | One support-request metadata projection (same content-free fields), audited. Cross-user/unknown/missing ids answer `404`. |
+| `GET /api/v1/support/queue/{id}/message` | active operator + active `support_request`/`message` grant for that request | Explicit customer message read; allowed and denied reads are audited. Expired/revoked/missing grants and unknown ids answer `404`; the message never enters URLs, logs or audit metadata. |
+| `POST /api/v1/support/queue/{id}/status` | active operator + strict JSON | Body `{status, reason_code}` with fixed transitions: `received -> under_review|resolved|closed`, `under_review -> resolved|closed`, `resolved -> closed`; safe codes `triage`, `handled`, `duplicate`, `withdrawn`, `no_response`, `spam`. Unknown/unsafe values are `400`, invalid transitions `409`, non-staff/unknown `404`; the action is audited. No free-text note or customer reply path. |
 | `GET /api/v1/support/audit?limit=&cursor=` | active `privacy_admin` | Append-only content-free audit list; reading it is itself audited. No free-text search. |
 
 If the audit append fails, the support read fails closed (`503`/no content). Operator-only
-staff/grant writes are `cmd/insteadly-support`; notification status/cancel is
-`cmd/insteadly-notify`. Neither command is mounted over HTTP. No live email provider,
-staff credential, real support data or production deployment is claimed.
+staff/grant/request-mailbox writes are `cmd/insteadly-support` (including email/post
+intake); notification status/cancel is `cmd/insteadly-notify`. Neither command is mounted
+over HTTP. No live email provider, mailbox send, staff credential, real support data or
+production deployment is claimed.
 
 ## MVP Stage 5B — owner export, deletion extension and operations
 
 | Method / path | Auth | Contract |
 |---|---|---|
-| `POST /api/v1/account/exports` | owner account session + strict JSON + fresh (<=10 minute) same-UID ID token + `confirm:true` | Returns the versioned (`format_version` `"1"`) JSON attachment synchronously with `Cache-Control: no-store`, `Content-Disposition: attachment; filename=insteadly-export-<timestamp>.json` and `X-Content-Type-Options: nosniff`. Owner-scoped from the session only; query/body cannot select a user. Missing confirm `400`; invalid/old token `401`/`403`; pending/deleted account `401`/`403`; oversized bounded export `413`; store failure `503`. No content is stored server-side; only a content-free audit row (format/byte size/counts/state) is written. |
+| `POST /api/v1/account/exports` | owner account session + strict JSON + fresh (<=10 minute) same-UID ID token + `confirm:true` | Returns the versioned (`format_version` `"2"`) JSON attachment synchronously with `Cache-Control: no-store`, `Content-Disposition: attachment; filename=insteadly-export-<timestamp>.json` and `X-Content-Type-Options: nosniff`. Owner-scoped from the session only; query/body cannot select a user. Missing confirm `400`; invalid/old token `401`/`403`; pending/deleted account `401`/`403`; oversized bounded export `413`; store failure `503`. No content is stored server-side; only a content-free audit row (format/byte size/counts/state) is written. |
 
 `POST /api/v1/account/deletion-requests` keeps its Stage 2 contract (fresh token +
 `confirm:true`, provider deletion first, tombstone, session revocation, `202
@@ -540,11 +551,11 @@ deletion, never re-calls the provider, cancels/waits for active calls and preser
 financial rows with request references detached. `GET` is not used for export/download.
 
 In-process rate limits (default off; `INSTEADLY_RATE_LIMITS_ENABLED`/`_JSON`) apply to
-route classes `auth`, `account`, `intake`, `checkout`, `export`, `support`, `transcript`
-and `general`. A limited request returns `429` with a safe `rate_limited` code and
+route classes `auth`, `account`, `intake`, `checkout`, `export`, `support`,
+`support_intake`, `transcript` and `general`. A limited request returns `429` with a safe `rate_limited` code and
 `Retry-After`; limits are not an authorization boundary and existing durable call/credit
 caps remain. The loopback metrics listener (`/metrics`, default off) is a separate
 listener, not part of this API. Operator paths remain CLI-only: `cmd/insteadly-retention`
-(plan/run/hold/deletion status), `cmd/insteadly-support` restrict/release/audit list and
+(plan/run/hold/deletion status), `cmd/insteadly-support` request list/intake/status/restrict/release/audit list and
 `cmd/insteadly-credits report`. No operator write path, live provider, production
 monitoring/backup or 5C/SEO route is added.

@@ -20,17 +20,22 @@ import (
 type supportState struct {
 	Operators map[domain.UserID]domain.SupportOperator `json:"operators"`
 	Grants    map[string]domain.SupportGrant           `json:"grants"`
+	Requests  map[string]domain.SupportRequest         `json:"requests"`
 }
 
 func emptySupportState() *supportState {
 	return &supportState{
 		Operators: map[domain.UserID]domain.SupportOperator{},
 		Grants:    map[string]domain.SupportGrant{},
+		Requests:  map[string]domain.SupportRequest{},
 	}
 }
 
 func (s *Store) supportStatePath() string { return filepath.Join(s.dir, "support", "state.json") }
 func (s *Store) supportAuditPath() string { return filepath.Join(s.dir, "support", "audit.jsonl") }
+func (s *Store) supportRequestEventsPath() string {
+	return filepath.Join(s.dir, "support", "request-events.jsonl")
+}
 
 func (s *Store) loadSupportState() (*supportState, error) {
 	data, err := os.ReadFile(s.supportStatePath())
@@ -51,6 +56,9 @@ func (s *Store) loadSupportState() (*supportState, error) {
 	}
 	if state.Grants == nil {
 		state.Grants = map[string]domain.SupportGrant{}
+	}
+	if state.Requests == nil {
+		state.Requests = map[string]domain.SupportRequest{}
 	}
 	return state, nil
 }
@@ -302,9 +310,253 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 			return "", ports.ErrNotFound
 		}
 		return lot.UserID, nil
+	case domain.SupportSubjectSupportRequest:
+		s.supportMu.RLock()
+		defer s.supportMu.RUnlock()
+		state, err := s.loadSupportState()
+		if err != nil {
+			return "", err
+		}
+		req, ok := state.Requests[subjectID]
+		if !ok {
+			return "", ports.ErrNotFound
+		}
+		return req.UserID, nil
 	default:
 		return "", ports.ErrNotFound
 	}
+}
+
+func (s *Store) appendSupportRequestEventLocked(event domain.SupportRequestEvent) error {
+	if event.ID == "" {
+		return fmt.Errorf("local support: request event id is required")
+	}
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("local support: encode request event: %w", err)
+	}
+	f, err := os.OpenFile(s.supportRequestEventsPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("local support: open request event: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		return fmt.Errorf("local support: append request event: %w", err)
+	}
+	return f.Sync()
+}
+
+func (s *Store) CreateSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if request.ID == "" || request.UserID == "" || request.IdempotencyKey == "" || event.ID == "" {
+		return domain.SupportRequest{}, false, fmt.Errorf("local support: request id, user, idempotency key and event id are required")
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	for _, existing := range state.Requests {
+		if existing.UserID == request.UserID && existing.IdempotencyKey == request.IdempotencyKey {
+			return existing, true, nil
+		}
+	}
+	if _, exists := state.Requests[request.ID]; exists {
+		return domain.SupportRequest{}, false, ports.ErrConflict
+	}
+	for _, existing := range state.Requests {
+		if existing.ReceiptReference == request.ReceiptReference {
+			return domain.SupportRequest{}, false, ports.ErrConflict
+		}
+	}
+	state.Requests[request.ID] = request
+	if err := s.saveSupportState(state); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if err := s.appendSupportRequestEventLocked(event); err != nil {
+		delete(state.Requests, request.ID)
+		_ = s.saveSupportState(state)
+		return domain.SupportRequest{}, false, err
+	}
+	return request, false, nil
+}
+
+func (s *Store) ListSupportRequestsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 100000 {
+		limit = 100
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.SupportRequest, 0)
+	for _, request := range state.Requests {
+		if request.UserID == userID {
+			out = append(out, request)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func supportRequestMetadata(request domain.SupportRequest) domain.SupportRequestMetadata {
+	return domain.SupportRequestMetadata{
+		ID: request.ID, UserID: request.UserID, ReceiptReference: request.ReceiptReference,
+		Category: request.Category, Status: request.Status, Source: request.Source,
+		HasMessage: request.Message != "", CreatedAt: request.CreatedAt,
+		UpdatedAt: request.UpdatedAt, ClosedAt: request.ClosedAt,
+		LastReasonCode: request.LastReasonCode,
+	}
+}
+
+func (s *Store) ListSupportRequestMetadata(ctx context.Context, limit int, cursor string) ([]domain.SupportRequestMetadata, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return nil, "", err
+	}
+	requests := make([]domain.SupportRequest, 0, len(state.Requests))
+	for _, request := range state.Requests {
+		requests = append(requests, request)
+	}
+	sort.Slice(requests, func(i, j int) bool {
+		if !requests[i].CreatedAt.Equal(requests[j].CreatedAt) {
+			return requests[i].CreatedAt.After(requests[j].CreatedAt)
+		}
+		return requests[i].ID > requests[j].ID
+	})
+	start := 0
+	if cursor != "" {
+		cursorTime, cursorID, ok := parseAuditCursor(cursor)
+		if !ok {
+			return nil, "", ports.ErrInvalidInput
+		}
+		for i, request := range requests {
+			if request.CreatedAt.Before(cursorTime) || (request.CreatedAt.Equal(cursorTime) && request.ID < cursorID) {
+				start = i
+				break
+			}
+			start = i + 1
+		}
+	}
+	if start >= len(requests) {
+		return []domain.SupportRequestMetadata{}, "", nil
+	}
+	end := start + limit
+	next := ""
+	if end < len(requests) {
+		last := requests[end-1]
+		next = fmt.Sprintf("%d:%s", last.CreatedAt.UnixNano(), last.ID)
+	} else {
+		end = len(requests)
+	}
+	out := make([]domain.SupportRequestMetadata, 0, end-start)
+	for _, request := range requests[start:end] {
+		out = append(out, supportRequestMetadata(request))
+	}
+	return out, next, nil
+}
+
+func (s *Store) GetSupportRequestMetadata(ctx context.Context, id string) (domain.SupportRequestMetadata, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.SupportRequestMetadata{}, err
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return domain.SupportRequestMetadata{}, err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return domain.SupportRequestMetadata{}, ports.ErrNotFound
+	}
+	return supportRequestMetadata(request), nil
+}
+
+func (s *Store) GetSupportRequestMessage(ctx context.Context, id string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	s.supportMu.RLock()
+	defer s.supportMu.RUnlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return "", err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return "", ports.ErrNotFound
+	}
+	return request.Message, nil
+}
+
+func (s *Store) TransitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if id == "" || toStatus == "" || reasonCode == "" || event.ID == "" {
+		return fmt.Errorf("local support: request transition input is required")
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	state, err := s.loadSupportState()
+	if err != nil {
+		return err
+	}
+	request, ok := state.Requests[id]
+	if !ok {
+		return ports.ErrNotFound
+	}
+	allowed := false
+	for _, from := range fromStatuses {
+		if request.Status == from {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return ports.ErrConflict
+	}
+	previous := request
+	request.Status = toStatus
+	request.UpdatedAt = at
+	request.ClosedAt = closedAt
+	request.LastActor = actor
+	request.LastReasonCode = reasonCode
+	state.Requests[id] = request
+	if err := s.saveSupportState(state); err != nil {
+		return err
+	}
+	if err := s.appendSupportRequestEventLocked(event); err != nil {
+		state.Requests[id] = previous
+		_ = s.saveSupportState(state)
+		return err
+	}
+	return nil
 }
 
 // AppendOperatorAudit appends exactly one JSON line to an append-only file. The local

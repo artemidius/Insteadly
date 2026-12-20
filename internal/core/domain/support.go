@@ -10,13 +10,15 @@ const (
 	SupportStatusActive  = "active"
 	SupportStatusRevoked = "revoked"
 
-	SupportSubjectCallRequest = "call_request"
-	SupportSubjectPurchase    = "purchase"
-	SupportSubjectCreditLot   = "credit_lot"
+	SupportSubjectCallRequest    = "call_request"
+	SupportSubjectPurchase       = "purchase"
+	SupportSubjectCreditLot      = "credit_lot"
+	SupportSubjectSupportRequest = "support_request"
 
 	SupportScopeMetadata   = "metadata"
 	SupportScopeTranscript = "transcript"
 	SupportScopeCredits    = "credits"
+	SupportScopeMessage    = "message"
 )
 
 // SupportOperator is the DB staff allowlist entry. Production provisioning remains an

@@ -21,6 +21,23 @@ const grant = {
 }
 
 const transcriptGrant = { ...grant, id: 'grant-2', scope: 'transcript' }
+const requestGrant = {
+  ...grant,
+  id: 'grant-3',
+  subject_type: 'support_request',
+  subject_id: 'request-2',
+  scope: 'message',
+}
+const queueRequest = {
+  id: 'request-2',
+  receipt_reference: 'SR-synthetic-receipt',
+  category: 'call',
+  status: 'received',
+  source: 'account',
+  has_message: true,
+  created_at: '2027-01-01T09:00:00Z',
+  updated_at: '2027-01-01T09:00:00Z',
+}
 
 const view = {
   id: 'request-1',
@@ -37,11 +54,21 @@ function installFetch(options: { unavailable?: boolean } = {}) {
     const url = typeof input === 'string' ? input : input.toString()
     if (url.endsWith('/api/v1/support/me')) {
       if (options.unavailable) return json({ error: { code: 'not_found', message: 'not found' } }, 404)
-      return json({ role: 'privacy_admin', grants: [grant, transcriptGrant] })
+      return json({ role: 'privacy_admin', grants: [grant, transcriptGrant, requestGrant] })
     }
     if (url.endsWith('/api/v1/support/call-requests/request-1')) return json(view)
     if (url.endsWith('/api/v1/support/call-requests/request-1/transcript')) {
       return json({ segments: [{ id: 'seg-1', request_id: 'request-1', call_id: 'call-1', seq: 1, speaker: 'assistant', original_text: 'Synthetic transcript line', original_language: 'de', translation_state: 'ready', occurred_at: '2027-01-01T09:00:00Z', created_at: '2027-01-01T09:00:00Z' }] })
+    }
+    if (url.endsWith('/api/v1/support/queue') || url.includes('/api/v1/support/queue?')) {
+      return json({ requests: [queueRequest], next_cursor: '' })
+    }
+    if (url.endsWith('/api/v1/support/queue/request-2')) return json(queueRequest)
+    if (url.endsWith('/api/v1/support/queue/request-2/message')) {
+      return json({ id: 'request-2', message: 'Synthetic request message', has_message: true })
+    }
+    if (url.endsWith('/api/v1/support/queue/request-2/status')) {
+      return json({ ...queueRequest, status: 'resolved', last_reason_code: 'handled' })
     }
     if (url.includes('/api/v1/support/audit')) {
       return json({ events: [{ id: 'audit-1', occurred_at: '2027-01-01T09:00:00Z', actor_kind: 'operator', actor_role: 'privacy_admin', action: 'support.grant.create', outcome: 'allowed', reason_code: 'grant_created' }] })
@@ -83,6 +110,23 @@ describe('SupportPage', () => {
     const transcriptButtons = screen.getAllByRole('button', { name: 'View transcript' })
     fireEvent.click(transcriptButtons[0])
     await waitFor(() => expect(screen.getByText('Synthetic transcript line')).toBeInTheDocument())
+  })
+
+  it('loads queue metadata and reads request content only through a scoped grant', async () => {
+    vi.stubGlobal('fetch', installFetch())
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Your active grants')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Load queue' }))
+    await waitFor(() => expect(screen.getByText('SR-synthetic-receipt')).toBeInTheDocument())
+    expect(screen.queryByText('Synthetic request message')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open request' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Request details' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'View message' }))
+    await waitFor(() => expect(screen.getByText('Synthetic request message')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Mark resolved' }))
+    await waitFor(() => expect(screen.getAllByText('resolved').length).toBeGreaterThan(0))
+    expect(JSON.stringify({ ...localStorage })).not.toContain('Synthetic request message')
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain('Synthetic request message')
   })
 
   it('loads the audit only when a privacy admin asks and never stores content locally', async () => {

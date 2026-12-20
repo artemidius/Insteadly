@@ -171,6 +171,8 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 		err = s.pool.QueryRow(ctx, `SELECT user_id FROM purchases WHERE id=$1`, subjectID).Scan(&userID)
 	case domain.SupportSubjectCreditLot:
 		err = s.pool.QueryRow(ctx, `SELECT user_id FROM credit_lots WHERE id=$1`, subjectID).Scan(&userID)
+	case domain.SupportSubjectSupportRequest:
+		err = s.pool.QueryRow(ctx, `SELECT user_id FROM support_requests WHERE id=$1`, subjectID).Scan(&userID)
 	default:
 		return "", ports.ErrNotFound
 	}
@@ -181,6 +183,193 @@ func (s *Store) ResolveSupportSubjectOwner(ctx context.Context, subjectType, sub
 		return "", err
 	}
 	return userID, nil
+}
+
+const supportRequestColumns = `id, user_id, receipt_reference, category, message, source,
+	source_evidence, status, idempotency_key, created_at, updated_at, closed_at,
+	last_actor, last_reason_code`
+
+func scanSupportRequest(row pgx.Row) (domain.SupportRequest, error) {
+	var req domain.SupportRequest
+	err := row.Scan(&req.ID, &req.UserID, &req.ReceiptReference, &req.Category, &req.Message,
+		&req.Source, &req.SourceEvidence, &req.Status, &req.IdempotencyKey,
+		&req.CreatedAt, &req.UpdatedAt, &req.ClosedAt, &req.LastActor, &req.LastReasonCode)
+	return req, err
+}
+
+func (s *Store) CreateSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
+		INSERT INTO support_requests
+			(id, user_id, receipt_reference, category, message, source, source_evidence,
+			 status, idempotency_key, created_at, updated_at, closed_at, last_actor, last_reason_code)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		ON CONFLICT (user_id, idempotency_key) DO NOTHING
+		RETURNING id`,
+		request.ID, string(request.UserID), request.ReceiptReference, request.Category,
+		request.Message, request.Source, request.SourceEvidence, request.Status,
+		request.IdempotencyKey, request.CreatedAt.UTC(), request.UpdatedAt.UTC(),
+		request.ClosedAt, request.LastActor, request.LastReasonCode,
+	).Scan(&request.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		existing, err := scanSupportRequest(tx.QueryRow(ctx, `SELECT `+supportRequestColumns+`
+			FROM support_requests WHERE user_id=$1 AND idempotency_key=$2`,
+			string(request.UserID), request.IdempotencyKey))
+		if err != nil {
+			return domain.SupportRequest{}, false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return domain.SupportRequest{}, false, err
+		}
+		return existing, true, nil
+	}
+	if err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO support_request_events
+			(id, request_id, user_id, actor, actor_kind, action, reason_code, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		event.ID, event.RequestID, string(event.UserID), event.Actor, event.ActorKind,
+		event.Action, event.ReasonCode, event.CreatedAt.UTC()); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.SupportRequest{}, false, err
+	}
+	return request, false, nil
+}
+
+func (s *Store) ListSupportRequestsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+supportRequestColumns+`
+		FROM support_requests WHERE user_id=$1
+		ORDER BY created_at DESC, id DESC LIMIT $2`, string(userID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.SupportRequest, 0)
+	for rows.Next() {
+		req, err := scanSupportRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListSupportRequestMetadata(ctx context.Context, limit int, cursor string) ([]domain.SupportRequestMetadata, string, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	args := []any{limit + 1}
+	where := ""
+	if cursor != "" {
+		i := strings.Index(cursor, ":")
+		if i <= 0 {
+			return nil, "", ports.ErrInvalidInput
+		}
+		nanos, err := strconv.ParseInt(cursor[:i], 10, 64)
+		if err != nil {
+			return nil, "", ports.ErrInvalidInput
+		}
+		args = append([]any{time.Unix(0, nanos).UTC(), cursor[i+1:]}, args...)
+		where = "WHERE (created_at, id) < ($1,$2)"
+	}
+	query := `SELECT id, user_id, receipt_reference, category, status, source,
+		(message <> '') AS has_message, created_at, updated_at, closed_at, last_reason_code
+		FROM support_requests ` + where + `
+		ORDER BY created_at DESC, id DESC LIMIT $` + strconv.Itoa(len(args))
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	out := make([]domain.SupportRequestMetadata, 0)
+	for rows.Next() {
+		var meta domain.SupportRequestMetadata
+		if err := rows.Scan(&meta.ID, &meta.UserID, &meta.ReceiptReference, &meta.Category,
+			&meta.Status, &meta.Source, &meta.HasMessage, &meta.CreatedAt, &meta.UpdatedAt,
+			&meta.ClosedAt, &meta.LastReasonCode); err != nil {
+			return nil, "", err
+		}
+		out = append(out, meta)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		next = fmt.Sprintf("%d:%s", last.CreatedAt.UnixNano(), last.ID)
+	}
+	return out, next, nil
+}
+
+func (s *Store) GetSupportRequestMetadata(ctx context.Context, id string) (domain.SupportRequestMetadata, error) {
+	var meta domain.SupportRequestMetadata
+	err := s.pool.QueryRow(ctx, `SELECT id, user_id, receipt_reference, category, status, source,
+		(message <> '') AS has_message, created_at, updated_at, closed_at, last_reason_code
+		FROM support_requests WHERE id=$1`, id).Scan(&meta.ID, &meta.UserID,
+		&meta.ReceiptReference, &meta.Category, &meta.Status, &meta.Source, &meta.HasMessage,
+		&meta.CreatedAt, &meta.UpdatedAt, &meta.ClosedAt, &meta.LastReasonCode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.SupportRequestMetadata{}, ports.ErrNotFound
+	}
+	return meta, err
+}
+
+func (s *Store) GetSupportRequestMessage(ctx context.Context, id string) (string, error) {
+	var message string
+	err := s.pool.QueryRow(ctx, `SELECT message FROM support_requests WHERE id=$1`, id).Scan(&message)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ports.ErrNotFound
+	}
+	return message, err
+}
+
+func (s *Store) TransitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
+		UPDATE support_requests
+		SET status=$2, updated_at=$3, closed_at=$4, last_actor=$5, last_reason_code=$6
+		WHERE id=$1 AND status = ANY($7::text[])`,
+		id, toStatus, at.UTC(), closedAt, actor, reasonCode, fromStatuses)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM support_requests WHERE id=$1)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ports.ErrNotFound
+		}
+		return ports.ErrConflict
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO support_request_events
+			(id, request_id, user_id, actor, actor_kind, action, reason_code, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		event.ID, event.RequestID, string(event.UserID), event.Actor, event.ActorKind,
+		event.Action, event.ReasonCode, event.CreatedAt.UTC()); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error {
@@ -219,6 +408,8 @@ func (s *Store) ListOperatorAuditForUser(ctx context.Context, userID domain.User
 		          SELECT id FROM purchases WHERE user_id = $1))
 		   OR (e.subject_type = 'credit_lot' AND e.subject_id IN (
 		          SELECT id FROM credit_lots WHERE user_id = $1))
+		   OR (e.subject_type = 'support_request' AND e.subject_id IN (
+		          SELECT id FROM support_requests WHERE user_id = $1))
 		ORDER BY e.occurred_at DESC, e.id DESC LIMIT $2`, string(userID), limit)
 	if err != nil {
 		return nil, err

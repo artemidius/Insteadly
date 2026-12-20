@@ -24,6 +24,15 @@ type SupportStore interface {
 
 	ResolveSupportSubjectOwner(ctx context.Context, subjectType, subjectID string) (domain.UserID, error)
 
+	// Support request intake, queue and message reads. Metadata methods never return the
+	// message or operator evidence; GetSupportRequestMessage is the only content read.
+	CreateSupportRequest(ctx context.Context, request domain.SupportRequest, event domain.SupportRequestEvent) (domain.SupportRequest, bool, error)
+	ListSupportRequestsForUser(ctx context.Context, userID domain.UserID, limit int) ([]domain.SupportRequest, error)
+	ListSupportRequestMetadata(ctx context.Context, limit int, cursor string) ([]domain.SupportRequestMetadata, string, error)
+	GetSupportRequestMetadata(ctx context.Context, id string) (domain.SupportRequestMetadata, error)
+	GetSupportRequestMessage(ctx context.Context, id string) (string, error)
+	TransitionSupportRequest(ctx context.Context, id string, fromStatuses []string, toStatus, reasonCode, actor string, at time.Time, closedAt *time.Time, event domain.SupportRequestEvent) error
+
 	AppendOperatorAudit(ctx context.Context, event domain.OperatorAuditEvent) error
 	ListOperatorAudit(ctx context.Context, limit int, cursor string) ([]domain.OperatorAuditEvent, string, error)
 	// ListOperatorAuditForUser returns content-free audit summaries whose subject is

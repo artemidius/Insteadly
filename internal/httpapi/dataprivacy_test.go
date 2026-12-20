@@ -27,10 +27,11 @@ const httpTestRetentionPolicy = `{
     "email_suppressions": {"period": "P30D"},
     "legal_acceptances": {"period": "P365D", "on_account_deletion": "delete"},
     "data_rights_records": {"period": "P365D"},
+    "support_request": {"retain": true},
     "support_audit": {"retain": true},
     "financial_records": {"purge": false}
   },
-  "export": {"include_support_audit_summaries": false, "include_third_party_speech": false}
+  "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
 }`
 
 func wirePrivacyService(t *testing.T, a *app.App, store *local.Store) {
@@ -103,7 +104,7 @@ func TestAccountExportRequiresFreshReauthAndConfirm(t *testing.T) {
 		t.Errorf("content-disposition = %q", got)
 	}
 	body := readBody(t, resp)
-	if !strings.Contains(body, `"format_version": "1"`) || !strings.Contains(body, "export@example.test") {
+	if !strings.Contains(body, `"format_version": "2"`) || !strings.Contains(body, "export@example.test") {
 		t.Fatalf("export body = %s", body)
 	}
 	for _, forbidden := range []string{"other-export@example.test", "request-other", "fresh-export", "uid-export"} {

@@ -32,10 +32,11 @@ const retentionPolicyJSON = `{
     "email_suppressions": {"period": "P30D"},
     "legal_acceptances": {"period": "P365D", "on_account_deletion": "delete"},
     "data_rights_records": {"period": "P365D"},
+    "support_request": {"retain": true},
     "support_audit": {"retain": true},
     "financial_records": {"purge": false}
   },
-  "export": {"include_support_audit_summaries": false, "include_third_party_speech": false}
+  "export": {"include_support_audit_summaries": false, "include_support_requests": false, "include_third_party_speech": false}
 }`
 
 func writePolicy(t *testing.T, name, body string) string {
@@ -78,7 +79,7 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 	want := map[string]string{
 		"storage.provider":                   "local",
 		"storage.reachable":                  "true",
-		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17",
+		"migrations.expected":                "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18",
 		"migrations.applied":                 "not-applicable-local",
 		"migrations.version3_present":        "false",
 		"notifications.enabled":              "false",
@@ -304,7 +305,7 @@ func TestPreflightFailsClosedOnMissingOrInvalidLocalPrerequisites(t *testing.T) 
 }
 
 func TestCheckMigrationSetRejectsGapMismatchAndVersion3(t *testing.T) {
-	expected := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}
+	expected := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
 	if err := checkMigrationSet(expected, expected); err != nil {
 		t.Fatalf("exact expected set rejected: %v", err)
 	}
@@ -314,7 +315,7 @@ func TestCheckMigrationSetRejectsGapMismatchAndVersion3(t *testing.T) {
 	if err := checkMigrationSet(expected, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}); err == nil {
 		t.Fatal("reserved version 3 was accepted")
 	}
-	if err := checkMigrationSet(expected, append(append([]int{}, expected...), 18)); err == nil {
+	if err := checkMigrationSet(expected, append(append([]int{}, expected...), 19)); err == nil {
 		t.Fatal("extra applied migration was accepted")
 	}
 	if err := checkMigrationSet([]int{1, 2, 3}, []int{1, 2, 3}); err == nil {

@@ -636,9 +636,9 @@ export interface NotificationPreferenceUpdate {
 
 export interface SupportGrant {
   id: string
-  subject_type: 'call_request' | 'purchase' | 'credit_lot'
+  subject_type: 'call_request' | 'purchase' | 'credit_lot' | 'support_request'
   subject_id: string
-  scope: 'metadata' | 'transcript' | 'credits'
+  scope: 'metadata' | 'transcript' | 'credits' | 'message'
   ticket_ref: string
   reason: string
   created_at: string
@@ -734,6 +734,42 @@ export interface SupportSegment {
   translation_state: string
   occurred_at: string
   created_at: string
+}
+
+export type SupportRequestCategory = 'account' | 'call' | 'credits' | 'technical' | 'privacy' | 'other'
+export type SupportRequestStatus = 'received' | 'under_review' | 'resolved' | 'closed'
+
+export interface SupportRequestRecord {
+  id: string
+  receipt_reference: string
+  category: SupportRequestCategory
+  status: SupportRequestStatus
+  source: string
+  message?: string
+  has_message: boolean
+  created_at: string
+  updated_at: string
+  closed_at?: string
+  last_reason_code?: string
+}
+
+export interface SupportRequestMetadata {
+  id: string
+  receipt_reference: string
+  category: SupportRequestCategory
+  status: SupportRequestStatus
+  source: string
+  has_message: boolean
+  created_at: string
+  updated_at: string
+  closed_at?: string
+  last_reason_code?: string
+}
+
+export interface SupportRequestMessage {
+  id: string
+  message: string
+  has_message: boolean
 }
 
 export interface SupportAuditEvent {

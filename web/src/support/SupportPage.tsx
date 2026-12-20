@@ -10,6 +10,9 @@ import type {
   SupportLot,
   SupportMe,
   SupportPurchase,
+  SupportRequestMessage,
+  SupportRequestMetadata,
+  SupportRequestStatus,
   SupportSegment,
 } from '../types'
 
@@ -30,6 +33,10 @@ export function SupportPage() {
   const [segments, setSegments] = useState<SupportSegment[] | null>(null)
   const [audit, setAudit] = useState<SupportAuditEvent[] | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [queue, setQueue] = useState<SupportRequestMetadata[] | null>(null)
+  const [queueCursor, setQueueCursor] = useState('')
+  const [selectedRequest, setSelectedRequest] = useState<SupportRequestMetadata | null>(null)
+  const [requestMessage, setRequestMessage] = useState<SupportRequestMessage | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -62,6 +69,9 @@ export function SupportPage() {
         setView({ kind: 'call_request', data: await api.supportCallRequest(grant.subject_id) })
       } else if (grant.subject_type === 'purchase') {
         setView({ kind: 'purchase', data: await api.supportPurchase(grant.subject_id) })
+      } else if (grant.subject_type === 'support_request') {
+        setSelectedRequest(await api.supportQueueRequest(grant.subject_id))
+        setRequestMessage(await api.supportQueueMessage(grant.subject_id))
       } else {
         setView({ kind: 'credit_lot', data: await api.supportCreditLot(grant.subject_id) })
       }
@@ -85,6 +95,56 @@ export function SupportPage() {
     try {
       const page = await api.supportAudit()
       setAudit(page.events)
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  const loadQueue = async (cursor = '') => {
+    setActionError(null)
+    try {
+      const page = await api.supportQueue(cursor)
+      setQueue((current) => (cursor && current ? [...current, ...page.requests] : page.requests))
+      setQueueCursor(page.next_cursor ?? '')
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  const openQueueRequest = async (request: SupportRequestMetadata) => {
+    setSelectedRequest(request)
+    setRequestMessage(null)
+    setSelected(null)
+    setView(null)
+    setSegments(null)
+    setActionError(null)
+    try {
+      setSelectedRequest(await api.supportQueueRequest(request.id))
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  const openRequestMessage = async () => {
+    if (!selectedRequest) return
+    setActionError(null)
+    setRequestMessage(null)
+    try {
+      setRequestMessage(await api.supportQueueMessage(selectedRequest.id))
+    } catch (err) {
+      setActionError(errorMessage(err))
+    }
+  }
+
+  const updateRequestStatus = async (status: SupportRequestStatus, reasonCode: string) => {
+    if (!selectedRequest) return
+    setActionError(null)
+    try {
+      const updated = await api.supportQueueStatus(selectedRequest.id, { status, reason_code: reasonCode })
+      setSelectedRequest(updated)
+      setQueue((current) =>
+        current ? current.map((item) => (item.id === updated.id ? updated : item)) : current,
+      )
     } catch (err) {
       setActionError(errorMessage(err))
     }
@@ -121,6 +181,100 @@ export function SupportPage() {
             <p>
               {t('support_role')}: <strong>{me.role}</strong>
             </p>
+            <section aria-labelledby="support-queue">
+              <h2 id="support-queue">{t('support_queue_title')}</h2>
+              <button type="button" onClick={() => void loadQueue()}>
+                {t('support_queue_load')}
+              </button>
+              {queue && queue.length === 0 && <p>{t('support_queue_empty')}</p>}
+              {queue && queue.length > 0 && (
+                <ul className="result-list">
+                  {queue.map((request) => (
+                    <li key={request.id} className="result-card">
+                      <dl>
+                        <dt>{t('support_request_receipt')}</dt>
+                        <dd>{request.receipt_reference}</dd>
+                        <dt>{t('support_request_category')}</dt>
+                        <dd>{request.category}</dd>
+                        <dt>{t('support_request_status')}</dt>
+                        <dd>{request.status}</dd>
+                        <dt>{t('support_request_source')}</dt>
+                        <dd>{request.source}</dd>
+                      </dl>
+                      <button type="button" onClick={() => void openQueueRequest(request)}>
+                        {t('support_queue_open')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {queueCursor && (
+                <button type="button" onClick={() => void loadQueue(queueCursor)}>
+                  {t('support_queue_load')}
+                </button>
+              )}
+            </section>
+
+            {selectedRequest && (
+              <section aria-labelledby="support-request-details">
+                <h2 id="support-request-details">{t('support_request_details_title')}</h2>
+                <dl>
+                  <dt>{t('support_request_receipt')}</dt>
+                  <dd>{selectedRequest.receipt_reference}</dd>
+                  <dt>{t('support_request_category')}</dt>
+                  <dd>{selectedRequest.category}</dd>
+                  <dt>{t('support_request_status')}</dt>
+                  <dd>{selectedRequest.status}</dd>
+                  <dt>{t('support_request_source')}</dt>
+                  <dd>{selectedRequest.source}</dd>
+                </dl>
+                {selectedRequest.status !== 'closed' && (
+                  <div>
+                    <h3>{t('support_request_actions_title')}</h3>
+                    {selectedRequest.status === 'received' && (
+                      <button type="button" onClick={() => void updateRequestStatus('under_review', 'triage')}>
+                        {t('support_request_start_review')}
+                      </button>
+                    )}
+                    {(selectedRequest.status === 'received' || selectedRequest.status === 'under_review') && (
+                      <button type="button" onClick={() => void updateRequestStatus('resolved', 'handled')}>
+                        {t('support_request_resolve')}
+                      </button>
+                    )}
+                    <button type="button" onClick={() => void updateRequestStatus('closed', 'duplicate')}>
+                      {t('support_request_close_duplicate')}
+                    </button>
+                    <button type="button" onClick={() => void updateRequestStatus('closed', 'withdrawn')}>
+                      {t('support_request_close_withdrawn')}
+                    </button>
+                    <button type="button" onClick={() => void updateRequestStatus('closed', 'no_response')}>
+                      {t('support_request_close_no_response')}
+                    </button>
+                    <button type="button" onClick={() => void updateRequestStatus('closed', 'spam')}>
+                      {t('support_request_close_spam')}
+                    </button>
+                  </div>
+                )}
+                {selectedRequest.has_message &&
+                  me.grants.some(
+                    (grant) =>
+                      grant.subject_type === 'support_request' &&
+                      grant.subject_id === selectedRequest.id &&
+                      grant.scope === 'message',
+                  ) && (
+                    <button type="button" onClick={() => void openRequestMessage()}>
+                      {t('support_request_view_message')}
+                    </button>
+                  )}
+                {requestMessage && (
+                  <section aria-labelledby="support-request-message">
+                    <h3 id="support-request-message">{t('support_request_message_title')}</h3>
+                    <p>{requestMessage.message || t('support_request_no_message')}</p>
+                  </section>
+                )}
+              </section>
+            )}
+
             <section aria-labelledby="support-grants">
               <h2 id="support-grants">{t('support_grants_title')}</h2>
               {me.grants.length === 0 && <p>{t('support_grants_empty')}</p>}

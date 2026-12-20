@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 
+import AxeBuilder from '@axe-core/playwright'
+
 import type { Browser, BrowserContext, Page, Route } from '@playwright/test'
 
 import { expect, test } from './support'
@@ -464,6 +466,106 @@ test('pilot support access is granted, explicit, audited and denied otherwise', 
   } finally {
     await agentContext.close()
     await ownerContext.close()
+    await adminContext.close()
+  }
+})
+
+test('pilot support intake has a receipt and staff message access needs a scoped grant', async ({ browser, request }) => {
+  test.setTimeout(120_000)
+  await request.get(`${ACCOUNT}/__e2e/clock?offset_seconds=0`)
+  const ownerContext = await loopbackContext(browser)
+  const agentContext = await loopbackContext(browser)
+  const adminContext = await loopbackContext(browser)
+  const sentinel = `PilotSupportMessageSentinel${Date.now()}`
+  try {
+    const ownerPage = await ownerContext.newPage()
+    const agentPage = await agentContext.newPage()
+    const adminPage = await adminContext.newPage()
+    await seedSession(ownerPage, ownerEmail, ownerUid, { phone: true })
+    await seedSession(agentPage, PILOT_AGENT.email, PILOT_AGENT.uid)
+    await seedSession(adminPage, PILOT_ADMIN.email, PILOT_ADMIN.uid)
+
+    await ownerPage.goto('/app/support-requests')
+    await expect(ownerPage.getByRole('heading', { name: 'Support requests' })).toBeVisible()
+    await expect(ownerPage.getByRole('note')).toContainText('Do not include health details')
+    await ownerPage.getByLabel('Category').selectOption('privacy')
+    await ownerPage.getByLabel('Message (optional)').fill(sentinel)
+    await ownerPage.getByRole('button', { name: 'Send request' }).click()
+    await expect(ownerPage.getByRole('status')).toContainText('Request received.')
+    await expect(ownerPage.getByText(sentinel)).toBeVisible()
+    const ownerAxe = await new AxeBuilder({ page: ownerPage }).analyze()
+    expect(
+      ownerAxe.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical'),
+      JSON.stringify(ownerAxe.violations, null, 2),
+    ).toEqual([])
+
+    const ownerListResponse = await ownerContext.request.get(`${ACCOUNT}/api/v1/support/requests`)
+    expect(ownerListResponse.ok()).toBeTruthy()
+    const ownerList = (await ownerListResponse.json()) as {
+      requests: Array<{ id: string; receipt_reference: string; status: string; message?: string }>
+    }
+    const created = ownerList.requests.find((entry) => entry.message === sentinel)
+    expect(created).toBeTruthy()
+    const requestID = created?.id || ''
+    expect(requestID).toBeTruthy()
+    expect(created?.receipt_reference).toMatch(/^SR-/)
+
+    // A normal owner is not staff and cannot use the queue or message routes.
+    expect((await ownerContext.request.get(`${ACCOUNT}/api/v1/support/queue`)).status()).toBe(404)
+    expect((await ownerContext.request.get(
+      `${ACCOUNT}/api/v1/support/queue/${encodeURIComponent(requestID)}/message`,
+    )).status()).toBe(404)
+
+    // Staff see metadata without the message until a scoped grant exists.
+    await agentPage.goto('/app/support')
+    await expect(agentPage.getByRole('heading', { name: 'Support' })).toBeVisible()
+    await agentPage.getByRole('button', { name: 'Load queue' }).click()
+    await expect(agentPage.getByText(created?.receipt_reference || '').first()).toBeVisible()
+    expect(await agentPage.locator('body').innerText()).not.toContain(sentinel)
+    const queueResponse = await agentContext.request.get(`${ACCOUNT}/api/v1/support/queue`)
+    const queueText = await queueResponse.text()
+    expect(queueText).toContain(requestID)
+    expect(queueText).not.toContain(sentinel)
+    expect((await agentContext.request.get(
+      `${ACCOUNT}/api/v1/support/queue/${encodeURIComponent(requestID)}/message`,
+    )).status()).toBe(404)
+
+    const grantResponse = await request.get(
+      `${ACCOUNT}/__e2e/support/grant?operator=${encodeURIComponent(PILOT_AGENT.email)}&subject=${encodeURIComponent(requestID)}&subject_type=support_request&scope=message`,
+    )
+    expect(grantResponse.status()).toBe(200)
+    await agentPage.reload()
+    await expect(agentPage.getByRole('heading', { name: 'Support' })).toBeVisible()
+    await agentPage.getByRole('button', { name: 'Load queue' }).click()
+    await agentPage.getByRole('button', { name: 'Open request' }).click()
+    await expect(agentPage.getByRole('heading', { name: 'Request details' })).toBeVisible()
+    await agentPage.getByRole('button', { name: 'View message' }).click()
+    await expect(agentPage.getByText(sentinel, { exact: true })).toBeVisible()
+    const staffAxe = await new AxeBuilder({ page: agentPage }).analyze()
+    expect(
+      staffAxe.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical'),
+      JSON.stringify(staffAxe.violations, null, 2),
+    ).toEqual([])
+    await agentPage.getByRole('button', { name: 'Mark resolved' }).click()
+    await expect(agentPage.getByText('resolved').first()).toBeVisible()
+
+    const auditResponse = await adminContext.request.get(`${ACCOUNT}/api/v1/support/audit?limit=100`)
+    expect(auditResponse.ok()).toBeTruthy()
+    const auditText = await auditResponse.text()
+    for (const action of ['support.request.queue.read', 'support.request.message.read', 'support.request.status']) {
+      expect(auditText).toContain(action)
+    }
+    expect(auditText).not.toContain(sentinel)
+
+    const resolvedList = (await (await ownerContext.request.get(`${ACCOUNT}/api/v1/support/requests`)).json()) as {
+      requests: Array<{ id: string; status: string }>
+    }
+    expect(resolvedList.requests.find((entry) => entry.id === requestID)?.status).toBe('resolved')
+    const logs = await (await request.get(`${ACCOUNT}/__e2e/logs`)).text()
+    expect(logs).not.toContain(sentinel)
+  } finally {
+    await ownerContext.close()
+    await agentContext.close()
     await adminContext.close()
   }
 })

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +172,65 @@ func TestSupportCLIRestrictionsAndAudit(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "action=account.restrict") || strings.Contains(out.String(), "synthetic containment") {
 		t.Fatalf("audit list output = %q", out.String())
+	}
+}
+
+func TestSupportCLIRequestIntakeListStatus(t *testing.T) {
+	store, _, admin, agent := setupSupportCLI(t)
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"operator", "add", "-user", string(admin), "-role", "privacy_admin",
+		"-actor", string(admin), "-reason", "synthetic bootstrap", "-bootstrap"}, &out, &errBuf); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	const sentinel = "CLI_SENTINEL_MESSAGE"
+	out.Reset()
+	if err := run([]string{"request", "intake", "-user", string(agent), "-category", "privacy",
+		"-source", "email", "-evidence", "message-ref-1", "-idempotency-key", "cli-request-1",
+		"-actor", string(admin), "-message", sentinel}, &out, &errBuf); err != nil {
+		t.Fatalf("request intake: %v", err)
+	}
+	if !strings.Contains(out.String(), "source=email") || strings.Contains(out.String(), sentinel) {
+		t.Fatalf("request intake output = %q", out.String())
+	}
+	requests, err := store.ListSupportRequestsForUser(context.Background(), agent, 10)
+	if err != nil || len(requests) != 1 || requests[0].Message != sentinel || requests[0].SourceEvidence != "message-ref-1" {
+		t.Fatalf("stored requests = %+v, %v", requests, err)
+	}
+	requestID := requests[0].ID
+	out.Reset()
+	if err := run([]string{"request", "list", "-actor", string(admin), "-limit", "50"}, &out, &errBuf); err != nil {
+		t.Fatalf("request list: %v", err)
+	}
+	if !strings.Contains(out.String(), "request="+requestID) || strings.Contains(out.String(), sentinel) {
+		t.Fatalf("request list output = %q", out.String())
+	}
+	if err := run([]string{"request", "list", "-actor", string(agent)}, &out, &errBuf); err == nil {
+		t.Fatal("non-operator request list succeeded")
+	}
+	out.Reset()
+	if err := run([]string{"request", "status", "-request", requestID, "-status", "under_review",
+		"-reason-code", "triage", "-actor", string(admin)}, &out, &errBuf); err != nil {
+		t.Fatalf("request status: %v", err)
+	}
+	if !strings.Contains(out.String(), "status=under_review") || strings.Contains(out.String(), sentinel) {
+		t.Fatalf("request status output = %q", out.String())
+	}
+	if err := run([]string{"request", "status", "-request", requestID, "-status", "closed",
+		"-reason-code", "free text", "-actor", string(admin)}, &out, &errBuf); err == nil {
+		t.Fatal("unsafe request status reason accepted")
+	}
+
+	messagePath := filepath.Join(t.TempDir(), "message.txt")
+	if err := os.WriteFile(messagePath, []byte("CLI_FILE_MESSAGE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"request", "intake", "-user", string(agent), "-category", "call",
+		"-source", "post", "-evidence", "post-ref-1", "-idempotency-key", "cli-request-2",
+		"-actor", string(admin), "-message-file", messagePath}, &out, &errBuf); err != nil {
+		t.Fatalf("request intake from file: %v", err)
+	}
+	if strings.Contains(out.String(), "CLI_FILE_MESSAGE") {
+		t.Fatalf("request intake output leaked file content: %q", out.String())
 	}
 }

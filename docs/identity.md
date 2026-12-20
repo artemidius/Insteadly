@@ -312,12 +312,16 @@ grants the `support_agent` or `privacy_admin` role. Content access additionally 
 an active, scoped, expiring grant for a different staff actor, created by an active
 privacy admin with actor/reason/ticket and an expiry at or below
 `INSTEADLY_SUPPORT_MAX_GRANT_TTL` (default 1h). No self-grant; no free-text user search;
-GET-only; operator/audit tables are not linked to subject rows so audit survives account
-deletion. Allowed and denied authenticated reads are audited content-free, and an audit
-failure fails the read. Production staff accounts, allowlist provisioning, privacy-admin
-operators and credentials remain owner/security gates; support defaults off and is
-fail-closed in production without the Stage 7E approval/7A legal gates in this
-increment. See [notifications](notifications.md).
+the staff read routes are GET plus the fixed-code status action; operator/audit tables are
+not linked to subject rows so audit survives account deletion. Allowed and denied
+authenticated reads are audited content-free, and an audit failure fails the read. Stage
+7E PR2 adds owner-scoped support intake/receipts; staff queue metadata is content-free and
+the message needs a `support_request`/`message` grant (see
+[runbooks/support-access.md](runbooks/support-access.md)). Production staff accounts,
+allowlist provisioning, privacy-admin operators, mailbox owner and credentials remain
+owner/security gates; support defaults off and is fail-closed in production without the
+Stage 7E approval/7A legal gates in this increment. See
+[notifications](notifications.md).
 
 ## Account deletion data job, export and restrictions (MVP Stage 5B)
 

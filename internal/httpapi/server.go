@@ -115,8 +115,14 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/account/notification-preferences", noStore(a.requireAccountSession(a.rateLimited("account", a.getNotificationPreferences))))
 	mux.HandleFunc("PUT /api/v1/account/notification-preferences", noStore(a.requireAccountSession(a.rateLimited("account", a.updateNotificationPreferences))))
 
+	// Stage 7E PR2 owner support intake and durable in-account receipts. No attachments
+	// and no free-text search; strict JSON, bounded message and the intake rate class.
+	mux.HandleFunc("GET /api/v1/support/requests", noSniffNoStore(a.requireAccountSession(a.rateLimited("support_intake", a.supportRequests))))
+	mux.HandleFunc("POST /api/v1/support/requests", noSniffNoStore(a.requireAccountSession(a.rateLimited("support_intake", a.supportRequestSubmit))))
+
 	// Stage 5A audited support read path: staff Firebase session + DB allowlist + JIT
-	// grant. GET-only, no-store/nosniff, fail closed when support is disabled.
+	// grant. Read routes are GET; the only staff write is a fixed-code status action.
+	// no-store/nosniff, fail closed when support is disabled.
 	mux.HandleFunc("GET /api/v1/support/me", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportMe))))
 	mux.HandleFunc("GET /api/v1/support/grants", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportGrants))))
 	mux.HandleFunc("GET /api/v1/support/call-requests/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCallRequest))))
@@ -124,6 +130,13 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/support/purchases/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportPurchase))))
 	mux.HandleFunc("GET /api/v1/support/credit-lots/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCreditLot))))
 	mux.HandleFunc("GET /api/v1/support/audit", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportAudit))))
+
+	// Stage 7E PR2 staff support queue: active operator metadata reads and scoped,
+	// audited message reads; status actions use fixed safe reason codes.
+	mux.HandleFunc("GET /api/v1/support/queue", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportQueue))))
+	mux.HandleFunc("GET /api/v1/support/queue/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportQueueRequest))))
+	mux.HandleFunc("GET /api/v1/support/queue/{id}/message", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportQueueMessage))))
+	mux.HandleFunc("POST /api/v1/support/queue/{id}/status", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportQueueStatus))))
 
 	// Stage 3B credit routes: owner account session; checkout also requires verified
 	// phone. Pack facts and prices come from the server catalogue; no Stripe IDs leak.
