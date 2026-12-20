@@ -54,17 +54,46 @@ secret values.
 
 ## Backup success marker and backup age (owner threshold)
 
-The owner may set `INSTEADLY_BACKUP_MARKER_FILE` to a private path. The plain backup
-writes one UTC RFC3339 timestamp there only after `pg_dump` succeeds; the encrypted
-wrapper suppresses that inner marker and writes the marker only after encryption,
-verification and the off-site put all succeed. A failed backup leaves the previous marker
-unchanged and creates none on a first run.
+The owner sets `INSTEADLY_BACKUP_MARKER_FILE` to an owner-chosen path. The plain backup writes
+one UTC RFC3339 timestamp there only after `pg_dump` succeeds; the encrypted wrapper
+suppresses that inner marker and writes the marker only after encryption, verification
+and the off-site put all succeed. A failed backup leaves the previous marker unchanged
+and creates none on a first run.
+
+**Ownership/mode contract:** the marker is a non-secret timestamp and the scripts
+explicitly write it mode `0644` so a service user such as `insteadly` can read it even
+when a root backup timer writes it. The marker's parent directory must be searchable by
+the service user. Use a dedicated root-owned directory that is readable/traversable by
+the service group (for example `root:insteadly 0750`, or `root:root 0755`), never the
+root-only backup artifact directory or a root-only secret/config directory, and do not
+put backup dumps, keys or secrets in that directory. The service user only needs to
+traverse the directory and read the timestamp; the directory should not be writable by
+the service. If the timer instead runs as the service user, the same directory
+requirement still applies.
+
+```bash
+# Example owner setup for a root backup timer and service user/group insteadly.
+sudo install -d -o root -g insteadly -m 0750 /var/lib/insteadly-monitoring
+# Use this path in both environments:
+#   INSTEADLY_BACKUP_MARKER_FILE=/var/lib/insteadly-monitoring/backup.marker
+# After the first approved backup writes the timestamp, verify as the service user:
+sudo -u insteadly test -r /var/lib/insteadly-monitoring/backup.marker && \
+  echo "service can read backup marker"
+stat -c '%a %U:%G %n' /var/lib/insteadly-monitoring/backup.marker
+# Expected marker mode 0644 (ownership may be root:root from the timer).
+```
+
+Do not point the marker inside `/var/backups/insteadly` while that directory is
+root-only `0700`, or inside `/etc/insteadly`: the service user cannot traverse those
+directories and `/readyz` would report `backup=missing`.
 
 The service reads the same marker path plus the owner-supplied
 `INSTEADLY_BACKUP_MAX_AGE` (a positive duration; no default is committed) when the
-loopback metrics listener is enabled. `/readyz` reports backup `ok`, `stale` or `missing`
-and `/metrics` exposes `insteadly_backup_last_success_timestamp_seconds` and
-`insteadly_backup_age_seconds`. The marker path, threshold, backup timer environment and
+loopback metrics listener is enabled. `/readyz` reports backup `ok`, `stale`, `missing`
+or `not_configured`; a missing marker, stale marker or unconfigured marker monitor returns
+`503`, so green readiness always asserts backup freshness. `/metrics` exposes
+`insteadly_backup_last_success_timestamp_seconds` and `insteadly_backup_age_seconds`.
+The marker path, threshold, marker-directory ownership, backup timer environment and
 alert route are owner/ops gates; this repository does not install or change the timer.
 The full enablement order and alert classes are in
 [logs-metrics-alerts.md](logs-metrics-alerts.md) and
@@ -72,7 +101,7 @@ The full enablement order and alert classes are in
 
 ```bash
 # Owner-supplied environment for the backup timer (path is site-specific).
-INSTEADLY_BACKUP_MARKER_FILE=<owner-chosen-marker-path> \
+INSTEADLY_BACKUP_MARKER_FILE=<owner-chosen-service-readable-marker-path> \
 INSTEADLY_BACKUP_CRYPT_CMD=<owner-supplied-encryption-command> \
 INSTEADLY_BACKUP_OFFSITE_CMD=<owner-supplied-off-site-command> \
 INSTEADLY_PG_BACKUP_DSN='<dsn>' \
@@ -81,7 +110,7 @@ scripts/ops/pg-backup-encrypted.sh \
 
 # Service environment (owner supplies the max age).
 INSTEADLY_METRICS_ENABLED=true
-INSTEADLY_BACKUP_MARKER_FILE=<owner-chosen-marker-path>
+INSTEADLY_BACKUP_MARKER_FILE=<owner-chosen-service-readable-marker-path>
 INSTEADLY_BACKUP_MAX_AGE=<owner-chosen-duration>
 ```
 

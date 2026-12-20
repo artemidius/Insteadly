@@ -73,7 +73,9 @@ func (a *App) readyz(w http.ResponseWriter, r *http.Request) {
 	var backupAge *int64
 	marker := strings.TrimSpace(a.Config.Backup.MarkerFile)
 	if marker == "" {
-		checks["backup"] = "not_configured"
+		// Green readiness must assert configured backup freshness; an unconfigured
+		// backup monitor is not a ready production state.
+		fail("backup", "not_configured")
 	} else if ts, err := readBackupMarker(marker); err != nil {
 		fail("backup", "missing")
 	} else {

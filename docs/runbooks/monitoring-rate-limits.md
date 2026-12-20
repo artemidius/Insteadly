@@ -11,12 +11,16 @@ after the owner supplies them and the 7A legal gate is open.
 - `/readyz` is served only on the separate loopback metrics listener
   (`INSTEADLY_METRICS_ENABLED=true`, loopback `INSTEADLY_METRICS_ADDR`). It pings the
   configured store, requires the exact compiled Postgres migration set, and checks the
-  optional backup marker age. Details and fixed check codes are in
-  [logs-metrics-alerts.md](logs-metrics-alerts.md).
+  owner-supplied backup marker age. A missing marker configuration is
+  `backup=not_configured` and `503`; green readiness (`200 status=ok`) always asserts
+  backup freshness as well as storage/migration health. Details and fixed check codes
+  are in [logs-metrics-alerts.md](logs-metrics-alerts.md).
 - `/healthz` remains the API liveness/provider summary; it is not a readiness check.
 - Backup scripts write `INSTEADLY_BACKUP_MARKER_FILE` only after success (the encrypted
   wrapper after the off-site put) and the service reads it with the owner-supplied
-  `INSTEADLY_BACKUP_MAX_AGE` threshold.
+  `INSTEADLY_BACKUP_MAX_AGE` threshold. The marker is a non-secret timestamp written mode
+  `0644`; its directory must be searchable by the service user (see
+  [backup-restore.md](backup-restore.md)).
 - HTTP rate-limit keys use the authenticated user ID when present, otherwise the client
   IP. `X-Forwarded-For` is honored only when the immediate peer is listed in the explicit
   `INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES` IP/CIDR list. The list is walked right-to-left;
@@ -41,7 +45,7 @@ after the owner supplies them and the 7A legal gate is open.
 |---|---|
 | Alert destination/provider, on-call owner, thresholds and monitoring/log retention | Alert delivery and operational response; not committed by the code |
 | Monitoring account/scrape path and monitoring dependencies | A loopback listener is not a live scrape or alert route |
-| Backup marker path and `INSTEADLY_BACKUP_MAX_AGE` | The age threshold and marker location are site-specific |
+| Backup marker path, a service-readable marker directory and `INSTEADLY_BACKUP_MAX_AGE` | The age threshold, location and root-timer-to-service-user permission contract are site-specific; no marker bundle or secret belongs there |
 | Trusted reverse-proxy IP/CIDR list and the corresponding nginx vhost change | IP attribution must match the real immediate peer |
 | Final per-class rate-limit values (including `support_intake`, `auth`, `checkout`, `export`, `support`, `transcript`) | No final production value may be invented |
 | Window to deploy, test the proxy path, receive a test alert and roll back | Host operations remain owner-authorized |
@@ -49,8 +53,9 @@ after the owner supplies them and the 7A legal gate is open.
 ## Enablement order
 
 1. **Close the owner inputs.** Record the alert route/on-call/thresholds, monitoring
-   account, backup marker/max age, proxy address and every per-class limit value. Do not
-   enable piecemeal before the legal gate and the other 7E inputs are recorded.
+   account, backup marker path/directory permissions/max age, proxy address and every
+   per-class limit value. Do not enable piecemeal before the legal gate and the other 7E
+   inputs are recorded.
 2. **Update nginx first (owner host operation, not done here).** The application must see
    the real client address; nginx must overwrite the inbound header from `$remote_addr`
    instead of trusting a client-supplied value. Example owner snippet (placeholder values
@@ -68,12 +73,17 @@ after the owner supplies them and the 7A legal gate is open.
 3. **Enable and check the loopback listener.** Set
    `INSTEADLY_METRICS_ENABLED=true` and a loopback `INSTEADLY_METRICS_ADDR`, then verify
    `/metrics` and `/readyz` from the host itself. Confirm `storage=ok`, the expected
-   `migrations` state and the backup check before adding alerts.
-4. **Configure backup-age monitoring.** Set `INSTEADLY_BACKUP_MARKER_FILE` in the service
-   and backup timer environments and `INSTEADLY_BACKUP_MAX_AGE` in the service
-   environment. Run an owner-approved backup through the approved wrapper, verify the
-   marker and `insteadly_backup_last_success_timestamp_seconds` /
-   `insteadly_backup_age_seconds`, and confirm a missing marker makes `/readyz` fail.
+   `migrations` state and the backup check before adding alerts. Until the marker is
+   configured and fresh, `/readyz` correctly returns `503`/`backup=not_configured` (or
+   `missing`/`stale`).
+4. **Configure backup-age monitoring.** Create a dedicated marker directory that the
+   service user can traverse and that is not writable by that user (for example
+   `root:insteadly 0750`), set `INSTEADLY_BACKUP_MARKER_FILE` in the service and backup
+   timer environments and `INSTEADLY_BACKUP_MAX_AGE` in the service environment. Run an
+   owner-approved backup through the approved wrapper, verify as the service user that
+   the mode-`0644` marker is readable (`sudo -u insteadly test -r <marker>`), verify
+   `insteadly_backup_last_success_timestamp_seconds` / `insteadly_backup_age_seconds`,
+   and confirm a missing marker makes `/readyz` fail.
 5. **Enable rate limits with owner values.** Set
    `INSTEADLY_RATE_LIMITS_ENABLED=true`, `INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES=<owner
    proxy IP/CIDR>` and a complete owner-supplied `INSTEADLY_RATE_LIMITS_JSON`. Verify

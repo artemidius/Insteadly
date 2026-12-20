@@ -18,7 +18,7 @@ import (
 
 func writeBackupMarkerFile(t *testing.T, path string, at time.Time) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(at.UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(at.UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		t.Fatalf("write backup marker: %v", err)
 	}
 }
@@ -154,9 +154,14 @@ func readinessBody(t *testing.T, a *App) (int, readinessResponse) {
 }
 
 func TestStage7EReadyzMigrationDriftAndStoreFailure(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "backup.marker")
+	writeBackupMarkerFile(t, marker, time.Now())
 	postgres := func(probe storageReadiness) *App {
 		return &App{
-			Config:    config.Config{Storage: config.Storage{Provider: "postgres"}},
+			Config: config.Config{
+				Storage: config.Storage{Provider: "postgres"},
+				Backup:  config.Backup{MarkerFile: marker, MaxAge: time.Hour},
+			},
 			readiness: probe,
 		}
 	}
@@ -173,11 +178,27 @@ func TestStage7EReadyzMigrationDriftAndStoreFailure(t *testing.T) {
 		t.Fatalf("healthy readiness = %d %+v", status, body)
 	}
 	local := &App{
-		Config:    config.Config{Storage: config.Storage{Provider: "local"}},
+		Config: config.Config{
+			Storage: config.Storage{Provider: "local"},
+			Backup:  config.Backup{MarkerFile: marker, MaxAge: time.Hour},
+		},
 		readiness: readinessProbeFunc{pingErr: errors.New("down")},
 	}
 	status, body = readinessBody(t, local)
 	if status != http.StatusServiceUnavailable || body.Checks["storage"] != "unavailable" || body.Checks["migrations"] != "not_applicable" {
 		t.Fatalf("local storage-down readiness = %d %+v", status, body)
+	}
+}
+
+func TestStage7EReadyzBackupNotConfiguredIsNotReady(t *testing.T) {
+	a := &App{
+		Config:    config.Config{Storage: config.Storage{Provider: "local"}},
+		readiness: readinessProbeFunc{},
+	}
+	status, body := readinessBody(t, a)
+	if status != http.StatusServiceUnavailable || body.Status != "unavailable" ||
+		body.Checks["storage"] != "ok" || body.Checks["migrations"] != "not_applicable" ||
+		body.Checks["backup"] != "not_configured" {
+		t.Fatalf("backup-not-configured readiness = %d %+v", status, body)
 	}
 }

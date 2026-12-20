@@ -7,8 +7,9 @@
 # plaintext; the wrapper verifies before it moves or uploads the artifact. The plain
 # pg-backup.sh output exists only in a private temporary directory and is removed on
 # every exit path. The DSN and any key material are never echoed or put in argv. When
-# INSTEADLY_BACKUP_MARKER_FILE is set, the wrapper writes the success marker only after
-# the off-site put succeeds; the inner plain backup never writes it.
+# INSTEADLY_BACKUP_MARKER_FILE is set, the wrapper writes the success marker (mode 0644,
+# non-secret timestamp) only after the off-site put succeeds; the inner plain backup
+# never writes it. The marker's parent directory must be searchable by the service user.
 set -euo pipefail
 
 usage() {
@@ -98,6 +99,13 @@ write_marker() {
   local tmp="${marker}.tmp.$$"
   if ! (umask 077; printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"); then
     echo "pg-backup-encrypted: could not write backup marker" >&2
+    return 1
+  fi
+  # The marker is a non-secret UTC timestamp and must be readable by the service
+  # user (for example insteadly) even when a root backup timer writes it.
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp"
+    echo "pg-backup-encrypted: could not make backup marker readable" >&2
     return 1
   fi
   if ! mv "$tmp" "$marker"; then

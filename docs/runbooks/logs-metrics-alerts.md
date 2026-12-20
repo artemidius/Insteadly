@@ -29,7 +29,9 @@ never returns row data, emails, tokens, file paths or secrets.
 - **Migrations:** for Postgres only, the applied `schema_migrations` set must exactly
   match the compiled set. Local storage reports `not_applicable`. Migration drift returns
   `503` and does not auto-migrate.
-- **Backup:** optional; see below. Missing or stale markers make readiness fail.
+- **Backup:** required for green readiness; see below. Missing, stale or unconfigured
+  backup monitoring returns `503`; a `200`/`status=ok` response always includes
+  `backup=ok`.
 
 ## Backup success marker and age signal
 
@@ -42,8 +44,10 @@ in place (or creates none).
 The service reads the same marker path plus the owner-supplied
 `INSTEADLY_BACKUP_MAX_AGE` threshold (for example `26h`; this is an owner value, not a
 committed default). Configuring the marker requires `INSTEADLY_METRICS_ENABLED=true` and
-a positive max age; the marker and threshold are validated at startup. When configured:
+a positive max age; the marker and threshold are validated at startup. There is no
+"ready without a backup monitor" state:
 
+- With no marker configured, `/readyz` returns `503` with `backup=not_configured`.
 - `/readyz` reports `backup=ok` only while the marker age is within the threshold;
   a missing/unreadable marker is `missing`, an older marker is `stale`, and both return
   `503`.
@@ -51,8 +55,13 @@ a positive max age; the marker and threshold are validated at startup. When conf
   `insteadly_backup_age_seconds`. A missing/unreadable marker sets the timestamp gauge to
   `0` and the age gauge to `NaN`.
 
-The marker path, threshold, backup timer environment update and production alert route
-remain owner/ops gates. The repository does not install a timer or change host config.
+The backup scripts create the non-secret timestamp marker mode `0644` so the service user
+(for example `insteadly`) can read it even when a root backup timer writes it; the
+marker's parent directory must also be searchable by that user. See
+[backup-restore.md](backup-restore.md) for the ownership/path contract and cross-user
+check. The marker path, threshold, marker directory ownership, backup timer environment
+update and production alert route remain owner/ops gates. The repository does not install
+a timer or change host config.
 
 ## Logs
 
@@ -140,10 +149,12 @@ classes that need owner-set rules are:
    account/scrape path, backup marker path and max age, final production rate-limit
    values and trusted-proxy addresses.
 2. Install and verify the owner's loopback scrape and HTTP probe for `/metrics` and
-   `/readyz`, then enable `INSTEADLY_METRICS_ENABLED=true` with a loopback address.
-3. Set `INSTEADLY_BACKUP_MARKER_FILE` in the service and backup-timer environments and
-   `INSTEADLY_BACKUP_MAX_AGE` in the service environment, then run an approved backup and
-   verify the marker and gauges.
+   `/readyz`, then enable `INSTEADLY_METRICS_ENABLED=true` with a loopback address. Until
+   the backup marker is configured and fresh, `/readyz` correctly returns `503`.
+3. Create the service-readable marker directory, set `INSTEADLY_BACKUP_MARKER_FILE` in
+   the service and backup-timer environments and `INSTEADLY_BACKUP_MAX_AGE` in the
+   service environment, then run an approved backup and verify the marker as the service
+   user plus the gauges.
 4. Add the owner's alert rules for the classes above using the owner's thresholds.
 5. Receive and acknowledge one real test alert; record the date, route and observed
    result in evidence. Until that is observed, the alert route remains an open gate.

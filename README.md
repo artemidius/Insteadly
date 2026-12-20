@@ -120,10 +120,11 @@ See [docs/runbooks/production-migration.md](docs/runbooks/production-migration.m
 
 **Stage 7E PR5 (monitoring, readiness and rate limits)** adds the loopback `/readyz`
 check on the separate metrics listener (store ping, exact Postgres migration-set match,
-and optional owner-configured backup marker age), backup success-marker support in the
-plain/encrypted backup scripts with `insteadly_backup_last_success_timestamp_seconds` /
-`insteadly_backup_age_seconds` gauges, and explicit trusted-proxy client-IP handling for
-the in-process rate limiter. `X-Forwarded-For` is honored only from an explicitly listed
+and owner-configured backup marker age; no marker monitor means `503`/`not_configured`,
+so green readiness always asserts backup freshness), backup success-marker support in
+the plain/encrypted backup scripts with `insteadly_backup_last_success_timestamp_seconds`
+/ `insteadly_backup_age_seconds` gauges, and explicit trusted-proxy client-IP handling
+for the in-process rate limiter. `X-Forwarded-For` is honored only from an explicitly listed
 immediate proxy, read right-to-left so client-supplied prefixes are ignored; the bucket
 map is bounded, `429` stays a clean JSON error with `Retry-After`, and production rate
 limits refuse a missing trusted-proxy list or an unset per-class value. Metrics,
@@ -444,8 +445,8 @@ ignored.
 | `INSTEADLY_ACCOUNT_DELETION_TICK` | `30s` | account-deletion data worker tick |
 | `INSTEADLY_METRICS_ENABLED` | `false` | separate loopback-only Prometheus-text listener serving `/metrics` and the `/readyz` storage/migration/backup readiness check; no alert provider, route, thresholds or on-call is shipped |
 | `INSTEADLY_METRICS_ADDR` | `127.0.0.1:9090` | loopback-only metrics/readiness listener address |
-| `INSTEADLY_BACKUP_MARKER_FILE` | — | optional owner path written by the backup scripts only after success (encrypted wrapper after the off-site put); the service exposes its age on `/readyz` and `/metrics`; requires `INSTEADLY_METRICS_ENABLED=true` and `INSTEADLY_BACKUP_MAX_AGE` |
-| `INSTEADLY_BACKUP_MAX_AGE` | — | owner-supplied positive backup-age threshold required with `INSTEADLY_BACKUP_MARKER_FILE`; no default is committed; a missing/stale marker makes `/readyz` fail |
+| `INSTEADLY_BACKUP_MARKER_FILE` | — | owner path written by the backup scripts only after success (encrypted wrapper after the off-site put); the non-secret timestamp marker is mode `0644` and its directory must be service-readable/traversable; exposes its age on `/readyz` and `/metrics`; requires `INSTEADLY_METRICS_ENABLED=true` and `INSTEADLY_BACKUP_MAX_AGE`; without it `/readyz` is `503`/`not_configured` |
+| `INSTEADLY_BACKUP_MAX_AGE` | — | owner-supplied positive backup-age threshold required with `INSTEADLY_BACKUP_MARKER_FILE`; no default is committed; a missing/stale/unconfigured marker monitor makes `/readyz` fail |
 | `INSTEADLY_RATE_LIMITS_ENABLED` | `false` | in-process HTTP rate limits (not a security boundary; existing durable caps remain); the bucket map is bounded and production requires explicit proxy/class values |
 | `INSTEADLY_RATE_LIMITS_JSON` | — | per-class rate-limit overrides; unknown classes fail startup; production requires every class to be explicit (no final production values are committed) |
 | `INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES` | — | comma-separated IP/CIDR list whose `X-Forwarded-For` is trusted only when it is the immediate peer; empty trusts no proxy; required for production rate limits; owner supplies the reverse-proxy addresses |

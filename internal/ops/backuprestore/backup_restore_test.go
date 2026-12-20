@@ -114,9 +114,18 @@ func runScript(t *testing.T, env map[string]string, script string, args ...strin
 
 func requireBackupMarker(t *testing.T, path string) time.Time {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("backup marker missing: %v", err)
+	}
+	// The documented setup lets a root backup timer write the marker while the
+	// unprivileged service user reads it; the non-secret timestamp is therefore 0644.
+	if mode := info.Mode().Perm(); mode != 0o644 {
+		t.Fatalf("backup marker mode = %04o, want 0644", mode)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("backup marker unreadable: %v", err)
 	}
 	ts, err := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
 	if err != nil {

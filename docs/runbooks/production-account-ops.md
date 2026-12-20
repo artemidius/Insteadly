@@ -24,8 +24,9 @@ identity, final period or production rate-limit value is invented here.
 - [ ] Backup encryption/key custody, off-site destination, final retention and restore
       approval are recorded ([backup-restore.md](backup-restore.md)).
 - [ ] Alert destination/provider, on-call, thresholds, log/metric retention, monitoring
-      account/scrape path, backup marker path/max age, trusted-proxy addresses and final
-      production per-class rate-limit values are recorded
+      account/scrape path, backup marker path/service-readable directory/max age,
+      trusted-proxy addresses and final production per-class rate-limit values are
+      recorded
       ([monitoring-rate-limits.md](monitoring-rate-limits.md)).
 - [ ] Production Postgres DSN/role, migration/backup window, database authorization and
       clean-store decision are recorded ([production-migration.md](production-migration.md)).
@@ -82,6 +83,8 @@ systemctl show insteadly -p EnvironmentFiles
 [ -n "${INSTEADLY_BACKUP_MARKER_FILE:-}" ] && echo "backup marker path: configured" || echo "backup marker path: absent"
 [ -n "${INSTEADLY_BACKUP_MAX_AGE:-}" ] && echo "backup max age: configured" || echo "backup max age: absent"
 [ -n "${INSTEADLY_RATE_LIMITS_TRUSTED_PROXIES:-}" ] && echo "trusted proxies: configured" || echo "trusted proxies: absent"
+# After an approved backup, verify the service user can read the non-secret mode-0644 marker:
+sudo -u insteadly test -r "${INSTEADLY_BACKUP_MARKER_FILE:-/nonexistent}" && echo "backup marker: service-readable" || echo "backup marker: not service-readable"
 ```
 
 Do not print the values. `insteadly-preflight` prints presence/state only (including

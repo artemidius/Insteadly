@@ -2,8 +2,9 @@
 # Stage 5B local/test Postgres backup. Production storage, encryption, off-site copies
 # and restore approval are open owner gates. The DSN is read from an environment
 # variable (or a private libpq service entry) and is never echoed. When the owner sets
-# INSTEADLY_BACKUP_MARKER_FILE, a UTC success marker is written only after a completed
-# dump so monitoring/readiness can observe backup age.
+# INSTEADLY_BACKUP_MARKER_FILE, a UTC success marker (mode 0644, non-secret timestamp)
+# is written only after a completed dump so monitoring/readiness can observe backup age.
+# The marker's parent directory must be searchable by the service user.
 set -euo pipefail
 
 usage() {
@@ -119,6 +120,13 @@ write_marker() {
   local tmp="${marker}.tmp.$$"
   if ! (umask 077; printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"); then
     echo "pg-backup: could not write backup marker" >&2
+    return 1
+  fi
+  # The marker is a non-secret UTC timestamp and must be readable by the service
+  # user (for example insteadly) even when a root backup timer writes it.
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp"
+    echo "pg-backup: could not make backup marker readable" >&2
     return 1
   fi
   if ! mv "$tmp" "$marker"; then

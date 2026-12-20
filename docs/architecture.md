@@ -827,10 +827,11 @@ installation, restore or enablement is performed by the code.
 Stage 7E PR5 adds monitoring/readiness and proxy-aware limits without enabling production.
 `App.Start` serves `/readyz` on the same loopback metrics listener as `/metrics`: the store
 readiness probe pings storage, Postgres additionally requires the exact compiled migration
-set, and an optional owner-supplied backup marker is checked against an owner-supplied
-`INSTEADLY_BACKUP_MAX_AGE` (missing/stale makes readiness `503`). The backup scripts write
-the RFC3339 marker only after a successful dump (the encrypted wrapper only after the
-off-site put), and the registry exposes fixed backup timestamp/age gauges. `httpapi` rate
+set, and an owner-supplied backup marker is checked against an owner-supplied
+`INSTEADLY_BACKUP_MAX_AGE` (unconfigured/missing/stale makes readiness `503`, so green
+readiness always asserts backup freshness). The backup scripts write the non-secret
+mode-`0644` RFC3339 marker only after a successful dump (the encrypted wrapper only after
+the off-site put), and the registry exposes fixed backup timestamp/age gauges. `httpapi` rate
 limits now derive anonymous client IPs from `X-Forwarded-For` only when the immediate peer
 is in the explicit trusted-proxy list, walking the chain right-to-left to ignore spoofed
 prefixes; the bucket map is bounded with expired eviction. Production rate limits refuse a

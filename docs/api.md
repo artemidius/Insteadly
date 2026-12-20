@@ -564,7 +564,8 @@ caps remain. Production rate limits require the owner-supplied trusted-proxy lis
 explicit value for every class; no final production values are committed. The loopback
 metrics listener (`/metrics`, default off) is a separate listener, not part of this API,
 and also serves the loopback `/readyz` readiness check (store ping, exact migration set
-and optional backup marker age). Operator paths remain CLI-only: `cmd/insteadly-retention`
+and owner-supplied backup marker age; an unconfigured/missing/stale backup monitor is
+`503`). Operator paths remain CLI-only: `cmd/insteadly-retention`
 (plan/run/hold/deletion status), `cmd/insteadly-support` request list/intake/status/restrict/release/audit list and
 `cmd/insteadly-credits report`. Support-request event history is retained support audit
 and is included in the account-deletion `support_audit` proof; the owner export's

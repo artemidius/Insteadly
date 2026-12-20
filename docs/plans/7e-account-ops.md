@@ -90,9 +90,11 @@ gate — not a production claim.
 - **Operations:** migration `0011` provided the loopback metrics registry and in-process
   rate-limit middleware; both are off by default. `/healthz` is a liveness/provider
   summary, not a storage/migration readiness check. Stage 7E PR5 adds `/readyz` on the
-  same loopback metrics listener (store ping, exact Postgres migration set, optional
-  backup marker age), backup success-marker/age gauges with owner-supplied marker path and
-  max-age threshold, explicit trusted-proxy `X-Forwarded-For` handling (right-to-left,
+  same loopback metrics listener (store ping, exact Postgres migration set, owner-supplied
+  backup marker age; unconfigured/missing/stale backup monitoring fails readiness so green
+  readiness asserts backup freshness), backup success-marker/age gauges with owner-supplied
+  service-readable marker path (mode 0644) and max-age threshold, explicit trusted-proxy
+  `X-Forwarded-For` handling (right-to-left,
   spoofed prefixes ignored, malformed/oversized fallback to the peer), and a bounded
   in-process bucket map. Production rate limits refuse a missing trusted-proxy list or
   an unset per-class value; metrics, readiness, backup age and rate limits remain

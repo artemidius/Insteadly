@@ -422,9 +422,11 @@ type Metrics struct {
 	Addr    string
 }
 
-// Backup configures the optional owner/ops-supplied backup success marker read by the
-// loopback readiness check and backup-age metric. MaxAge is an owner threshold with no
-// default; it is required when a marker is configured.
+// Backup configures the owner/ops-supplied backup success marker read by the loopback
+// readiness check and backup-age metric. MaxAge is an owner threshold with no default;
+// it is required when a marker is configured. The config is optional, but a missing
+// marker is reported as readiness not_configured (503) so green readiness asserts backup
+// freshness.
 type Backup struct {
 	MarkerFile string
 	MaxAge     time.Duration
