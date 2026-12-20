@@ -26,7 +26,7 @@ func firebaseAppConfig(t *testing.T) config.Config {
 		SessionTTL: time.Hour,
 		CookieName: "insteadly_session",
 		BcryptCost: 3, // invalid for bcrypt: proves firebase mode builds no hasher
-		Methods:    []string{"password", "phone"},
+		Methods:    []string{"password", "google"},
 	}
 	cfg.Firebase = config.Firebase{
 		ProjectID:  "demo-insteadly",

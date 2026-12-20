@@ -329,11 +329,11 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 		return resolveLegalTokens(text, s.content.Identity, draftToken, page.Reviewed && !page.Provisional)
 	}
 	blocks := make([]blockView, 0, len(page.Blocks)+1)
-	if page.ID == "pricing" && s.options.PaymentTest && !s.options.Live {
+	if (page.ID == "pricing" || page.ID == "markets") && s.options.TemporaryCheckout && strings.TrimSpace(s.options.PreCallNotice) != "" {
 		blocks = append(blocks, blockView{
 			Type:    "notice",
 			Variant: "warning",
-			Text:    messages["pricing_test_mode_notice"],
+			Text:    s.options.PreCallNotice,
 		})
 	}
 	for _, block := range page.Blocks {
@@ -403,9 +403,6 @@ func (s *Site) buildBlocks(locale Locale, page *Page, opts renderOptions, messag
 				availability := messages["market_unavailable"]
 				if market.Enabled && market.Gates.All() {
 					availability = messages["market_available"]
-					if s.options.PaymentTest && !s.options.Live {
-						availability = messages["market_test_label"]
-					}
 				}
 				bv.Markets = append(bv.Markets, marketRow{
 					City:         market.City,

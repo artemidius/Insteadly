@@ -45,6 +45,7 @@ type PacksResult struct {
 	TestMode          bool   `json:"test_mode,omitempty"`
 	CheckoutAvailable bool   `json:"checkout_available"`
 	TaxDisplay        string `json:"tax_display,omitempty"`
+	PreCallNotice     string `json:"pre_call_notice,omitempty"`
 }
 
 // CheckoutResult is the server-derived Checkout redirect and purchase identity.
@@ -140,6 +141,11 @@ type Service struct {
 	Mode        domain.PaymentMode
 	TaxDisplay  string
 	Withdrawals *WithdrawalGate
+	// TemporaryCheckout activates only the Stage 7F scoped at-vienna/three-offer
+	// checkout exception. It never changes the call/directory market gates.
+	TemporaryCheckout bool
+	// PreCallNotice is the owner-approved temporary notice shown with the Buy path.
+	PreCallNotice string
 	// Refunder is the explicit provider refund port. It is only used by the operator
 	// withdrawal-refund action; approval never calls it and no automatic refund exists.
 	Refunder ports.CallPackRefunds
@@ -154,7 +160,8 @@ func (s *Service) now() time.Time {
 }
 
 func (s *Service) checkoutEnabled() bool {
-	return s != nil && s.Mode.CheckoutEnabled() && s.Payments != nil && s.Store != nil
+	return s != nil && s.Mode.CheckoutEnabled() && s.Payments != nil && s.Store != nil &&
+		(!s.TemporaryCheckout || strings.TrimSpace(s.PreCallNotice) != "")
 }
 
 // ValidateLiveStore is the production live-mode guard: a live composition must not start
@@ -205,6 +212,9 @@ func (s *Service) visiblePurchases(purchases []domain.Purchase) []domain.Purchas
 
 func (s *Service) cataloguePacks(ctx context.Context, marketID string) (domain.CatalogueSnapshot, []domain.PackOffer, error) {
 	svc := &catalogue.Service{Source: s.Catalogue}
+	if s.TemporaryCheckout && marketID != "" {
+		return svc.ActiveTemporaryCheckoutPacks(ctx, marketID, s.now())
+	}
 	return svc.ActivePacks(ctx, marketID, s.now())
 }
 
@@ -240,6 +250,9 @@ func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, erro
 	if s.Mode == domain.PaymentModeLive {
 		res.TaxDisplay = s.TaxDisplay
 	}
+	if s.TemporaryCheckout {
+		res.PreCallNotice = s.PreCallNotice
+	}
 	var market domain.Market
 	if marketID != "" {
 		if m, ok := marketByID(snapshot, marketID); ok {
@@ -252,7 +265,11 @@ func (s *Service) Packs(ctx context.Context, marketID string) (PacksResult, erro
 			Currency: p.Currency, ValidityMonths: p.ValidityMonths,
 			TaxTreatment: string(p.TaxTreatment), Version: p.Version,
 		})
-		if marketID != "" && catalogue.PackPurchasable(p, market) {
+		purchasable := catalogue.PackPurchasable(p, market)
+		if s.TemporaryCheckout {
+			purchasable = catalogue.TemporaryCheckoutPurchasable(p, market)
+		}
+		if marketID != "" && purchasable {
 			res.CheckoutAvailable = true
 		}
 	}
@@ -299,7 +316,14 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 			break
 		}
 	}
-	if offer == nil || !catalogue.PackPurchasable(*offer, market) {
+	if offer == nil {
+		return CheckoutResult{}, ports.ErrNotPurchasable
+	}
+	purchasable := catalogue.PackPurchasable(*offer, market)
+	if s.TemporaryCheckout {
+		purchasable = catalogue.TemporaryCheckoutPurchasable(*offer, market)
+	}
+	if !purchasable {
 		return CheckoutResult{}, ports.ErrNotPurchasable
 	}
 

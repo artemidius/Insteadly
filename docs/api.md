@@ -84,7 +84,10 @@ returns `"packs": []`, never an invented price.
 ### `GET /api/v1/public/markets`
 
 Lists the public market projection; disabled candidate markets stay listed with
-`available:false`. `available` means enabled with every market gate true.
+`available:false`. `available` means enabled with every market gate true. During the
+Stage 7F temporary checkout-only launch `at-vienna` additionally reports
+`checkout_available:true` while `available` stays `false`; no other market can use that
+exception.
 
 ```json
 {
@@ -92,7 +95,8 @@ Lists the public market projection; disabled candidate markets stay listed with
     {
       "id": "at-vienna", "country_code": "AT", "city": "Vienna", "city_slug": "vienna",
       "timezone": "Europe/Vienna", "phone_country_code": "+43", "currency": "EUR",
-      "call_languages": [], "available": false
+      "call_languages": [], "available": false,
+      "checkout_available": true
     }
   ]
 }
@@ -407,6 +411,13 @@ No Stage 3A route creates an Order, payment, credit, schedule, call or appointme
 existing public catalogue/markets, auth/account/orders/webhooks and `/en/...` routes keep
 their contracts. See [directory-and-call-cards.md](directory-and-call-cards.md).
 
+**Stage 7F temporary checkout-only scope:** when the production owner launch
+authorization is active, every Stage 3A route above (and the call-request/appointment/
+transcript routes, the call-specific support reads and `POST /api/v1/orders/{id}/call`)
+is replaced by an explicit JSON `404` before session/phone middleware. Calls, scheduler,
+transcript capture, call providers, intake/translator providers and GA4 are refused at
+startup. The public market table/API keeps `available:false` for `at-vienna`.
+
 
 ## MVP Stage 3B — call packs, purchases and credits
 
@@ -414,15 +425,16 @@ All Stage 3B routes are owner-scoped, same-origin JSON with `Cache-Control: no-s
 mutations require `Content-Type: application/json` and reject unknown fields. Auth mode
 matrix: `off` → `501`, legacy `cookie` → `404`, Firebase without a session → `401`.
 Missing credits service → `503 payments_unavailable`. Checkout requires the
-server-verified phone (`403 phone_verification_required`). Cross-user or unknown owner
-resources are `404`. Pack facts and prices come from the server catalogue; Stripe Price
-IDs, internal gates, actor/reason audit fields and Stripe session/payment-intent IDs are
-never exposed.
+server-verified phone (`403 phone_verification_required`), except in the Stage 7F
+temporary checkout-only launch where the account session is sufficient. Cross-user or
+unknown owner resources are `404`. Pack facts and prices come from the server catalogue;
+Stripe Price IDs, internal gates, actor/reason audit fields and Stripe
+session/payment-intent IDs are never exposed.
 
 | Method / path | Auth | Body / response |
 |---|---|---|
-| `GET /api/v1/credits/packs?market_id=` | account | `200 {packs:[{offer_id, credits, price_minor, currency, validity_months, tax_treatment, version}], test_mode (test mode only), checkout_available, tax_display (approved live text only)}`; `404 market_unavailable`; `503 payments_unavailable` when pack mode is disabled. |
-| `POST /api/v1/credits/checkout` | account + verified phone | Body `{offer_id, market_id, idempotency_key}` (max 8 KiB); `200 {redirect_url, purchase_id}`; `409 not_purchasable` / `idempotency_conflict`; `503 payments_unavailable`. Server snapshots the offer and price; no client amount/currency/price/session is accepted. |
+| `GET /api/v1/credits/packs?market_id=` | account | `200 {packs:[{offer_id, credits, price_minor, currency, validity_months, tax_treatment, version}], test_mode (test mode only), checkout_available, tax_display (approved live text only), pre_call_notice (owner-approved temporary notice only)}`; `404 market_unavailable`; `503 payments_unavailable` when pack mode is disabled or a temporary launch lacks the notice. |
+| `POST /api/v1/credits/checkout` | account + verified phone (account only in the Stage 7F temporary scope) | Body `{offer_id, market_id, idempotency_key}` (max 8 KiB); `200 {redirect_url, purchase_id}`; `409 not_purchasable` / `idempotency_conflict`; `503 payments_unavailable`. Server snapshots the offer and price; no client amount/currency/price/session is accepted. |
 | `GET /api/v1/credits/balance` | account | `200 {available, reserved, held, withdrawals_available, lots:[{id, purchase_id?, source, offer_id?, offer_version?, market_id, market_timezone, credits_granted, available, reserved, held, expires_at, state, created_at}]}`. `held` are unused credits held by an active withdrawal request; `withdrawals_available` is true only when the server legal gate is open. Expired/refunded lots show zero available. |
 | `GET /api/v1/credits/ledger?limit=&cursor=` | account | `200 {entries:[{id, lot_id, purchase_id?, reservation_id?, request_id?, call_id?, kind, credits, created_at}], next_cursor}`; newest first, paginated, no actor/reason audit fields. |
 | `GET /api/v1/credits/purchases` | account | `200` owner purchases newest first: status, pack snapshot, amounts/tax, refunded amount, timestamps, provider receipt/invoice URLs; no Stripe secrets/session/price IDs or card data. Mode-scoped to the active pack mode. |

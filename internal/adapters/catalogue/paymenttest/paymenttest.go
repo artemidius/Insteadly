@@ -23,7 +23,7 @@ var (
 )
 
 // CertifiedCallLanguages returns the call language set with a certified profile for the
-// payment-test composition. Stage 6E's demo composition requires this same set.
+// payment-test composition. The retired Stage 6E demo composition also required this set.
 func CertifiedCallLanguages() []string {
 	return []string{"de"}
 }

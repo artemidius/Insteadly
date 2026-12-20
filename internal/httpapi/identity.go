@@ -45,12 +45,6 @@ type clientAnalyticsConfig struct {
 	MeasurementID string `json:"measurement_id"`
 }
 
-// clientDemoConfig tells the 6C shell/dashboard to render the persistent Demo data notice.
-// Only the mode name is exposed; there is no demo data, auth bypass or toggle here.
-type clientDemoConfig struct {
-	Mode string `json:"mode"`
-}
-
 // clientOperationsConfig tells the SPA which account operations are actually wired in
 // this composition, so an unavailable operation renders an unavailable state instead
 // of a dead control. Values are presence only; no configuration or secret is exposed.
@@ -58,6 +52,14 @@ type clientOperationsConfig struct {
 	AccountExport   bool `json:"account_export"`
 	AccountDeletion bool `json:"account_deletion"`
 	SupportIntake   bool `json:"support_intake"`
+	// CallsAvailable is false only while the temporary checkout-only scope is active.
+	// The server remains the security boundary; this hides dead navigation/actions.
+	CallsAvailable bool `json:"calls_available"`
+	// TemporaryCheckoutOnly reports the scoped at-vienna checkout-only launch so the
+	// checkout surface can skip the phone-verification step and render the notice.
+	TemporaryCheckoutOnly bool `json:"temporary_checkout_only"`
+	// PreCallNotice is the owner-approved temporary notice; empty unless configured.
+	PreCallNotice string `json:"pre_call_notice,omitempty"`
 }
 
 type clientConfigResponse struct {
@@ -66,7 +68,6 @@ type clientConfigResponse struct {
 	Auth          clientAuthConfig       `json:"auth"`
 	Legal         clientLegalConfig      `json:"legal"`
 	Analytics     clientAnalyticsConfig  `json:"analytics"`
-	Demo          clientDemoConfig       `json:"demo"`
 	Operations    clientOperationsConfig `json:"operations"`
 }
 
@@ -126,7 +127,6 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 		},
 		Legal:     clientLegalConfig{Ready: false, Required: []domain.LegalDocumentVersion{}},
 		Analytics: clientAnalyticsConfig{Provider: "off", MeasurementID: ""},
-		Demo:      clientDemoConfig{Mode: "off"},
 	}
 	if a.app != nil {
 		// The export needs the privacy service (which in production requires the
@@ -134,13 +134,13 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 		// request and stays available with identity even while the data worker is gated.
 		// Support intake exists only when the support service is wired.
 		config.Operations = clientOperationsConfig{
-			AccountExport:   a.app.DataPrivacy != nil && a.app.Identity != nil,
-			AccountDeletion: a.app.Identity != nil,
-			SupportIntake:   a.app.Support != nil,
+			AccountExport:         a.app.DataPrivacy != nil && a.app.Identity != nil,
+			AccountDeletion:       a.app.Identity != nil,
+			SupportIntake:         a.app.Support != nil,
+			CallsAvailable:        !a.app.TemporaryCheckoutOnly,
+			TemporaryCheckoutOnly: a.app.TemporaryCheckoutOnly,
+			PreCallNotice:         cfg.CallPacks.PreCallNotice,
 		}
-	}
-	if cfg.Demo.Mode == "mock" && cfg.Environment != "production" {
-		config.Demo = clientDemoConfig{Mode: "mock"}
 	}
 	if site := a.app.PublicSite; site != nil {
 		for _, loc := range site.ReviewedLocales() {

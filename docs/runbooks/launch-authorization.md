@@ -109,6 +109,40 @@ The authorization never changes `FinalLegalDocument`, `WithdrawalPolicyStatus`,
 finality check and therefore remain closed while the documents are provisional. The
 temporary launch is not a 7A/7D/7E/legal exit.
 
+## Temporary checkout scope and call-surface shutdown (7F-PR2)
+
+The same authorization is the only temporary checkout scope. `market_ids` pins
+`at-vienna` and `offer_ids` pins `calls-5`, `calls-10` and `calls-20`; no other market or
+offer can use the exception. The dedicated resolver validates the live Price binding,
+credits, price, currency, validity and tax treatment; the ordinary `PackPurchasable` and
+all call/directory/scheduler resolvers are unchanged. `at-vienna` remains
+`enabled:false` with every `Market.Gates` value false, and the public market API/table
+still reports it call-unavailable.
+
+The launch composition refuses active `calls`, scheduler, call transcript, telephony,
+STT/TTS/dialogue, intake-assistant, translator and GA4 configuration. The call-card,
+intake, call-request, appointment, transcript, directory and call-specific support read
+routes are replaced with an explicit JSON 404 before session/phone middleware, and no
+call worker starts. The listed routes are not a security boundary in the browser; the
+server route shutdown is.
+
+The live temporary Buy path additionally requires the owner-approved
+`INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE` (customer-facing "calls not yet available /
+credits cannot be used until the 7D call launch" copy plus the existing refund/withdrawal
+link). The input has no default: without it production refuses the temporary live
+checkout and the public pricing page renders no Buy action. The notice is rendered on
+the public pricing/market pages and the credits screen; no copy is synthesized in code.
+The temporary credit checkout does not require phone verification (account/session auth
+is still required); this does not restore any test-phone fallback.
+
+Production auth methods are limited by config to the live-verified `password` and
+`google` methods. `phone` and `apple` are refused by production config until their
+provider configuration and production-origin smokes exist. The 6E demo mode selector,
+composition, seeder, `/api/v1/demo/seed` route, mock directory/call/translator/assistant
+wiring and client demo/test labels are retired; test-only fixtures remain under test
+code. No identity is deleted, no live purchase is made and no host/deployment action is
+performed by this code PR.
+
 ## Fail-closed behavior
 
 - No authorization file: the strict 7A production legal gate remains the only production

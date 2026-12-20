@@ -49,8 +49,9 @@ function formatInZone(locale: string, value: string, timeZone: string): string {
 export function CreditsPage() {
   const { t, locale, formatDateTime } = useI18n()
   const { navigate, search } = useRouter()
-  const { user } = useAuth()
-  const phoneReady = phoneRequirementMet(user)
+  const { user, config } = useAuth()
+  const temporaryCheckout = config?.operations?.temporary_checkout_only === true
+  const phoneReady = temporaryCheckout || phoneRequirementMet(user)
   const [markets, setMarkets] = useState<PublicMarket[]>([])
   const [marketId, setMarketId] = useState('')
   const [packInfo, setPackInfo] = useState<CreditsPacksResponse | null>(null)
@@ -109,7 +110,7 @@ export function CreditsPage() {
       setLoading(true)
       try {
         const loadedMarkets = await api.publicMarkets()
-        const available = loadedMarkets.filter((market) => market.available)
+        const available = loadedMarkets.filter((market) => market.available || market.checkout_available)
         if (!cancelled) {
           setMarkets(available)
           const requested = available.find((market) => market.id === requestedMarketId)
@@ -292,6 +293,7 @@ export function CreditsPage() {
 
   const selectedMarket = useMemo(() => markets.find((market) => market.id === marketId) ?? null, [markets, marketId])
   const packs = packInfo?.packs ?? []
+  const preCallNotice = packInfo?.pre_call_notice ?? config?.operations?.pre_call_notice ?? ''
 
   function statusLabel(status: string): string {
     const key = `credits_status_${status}`
@@ -363,9 +365,9 @@ export function CreditsPage() {
     <div className="app-page">
       <PageHeader title={t('credits_title')} description={t('credits_body')} />
       <div className="page-body">
-        {packInfo?.test_mode && (
-          <p role="note" className="notice-warning">
-            {t('credits_test_mode_banner')}
+        {preCallNotice && (
+          <p role="note" className="notice-warning" data-testid="pre-call-notice">
+            {preCallNotice}
           </p>
         )}
         {packNotice && (
@@ -504,7 +506,7 @@ export function CreditsPage() {
             <p className="muted">{t('credits_market_unavailable')}</p>
           )}
           <p className="muted">
-            {packInfo?.test_mode && <>{t('credits_terms_note')} </>}
+            <a href={`/${locale}/legal/refund-and-withdrawal`}>{t('credits_refund_policy_link')}</a>{' '}
             <a href="/en/pricing">{t('credits_pricing_link')}</a>
           </p>
         </section>

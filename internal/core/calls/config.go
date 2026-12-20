@@ -42,7 +42,7 @@ type Config struct {
 	MaxAttemptsPerPractice24h     int
 	WindowHorizonDays             int
 	CreditRetry                   time.Duration
-	// IgnoreCallWindows is set only by the demo composition so a mock call can complete
+	// IgnoreCallWindows is set only by test fixtures so a mock call can complete
 	// on any day/time. The shipping and real call paths keep practice/preference windows.
 	IgnoreCallWindows bool
 }

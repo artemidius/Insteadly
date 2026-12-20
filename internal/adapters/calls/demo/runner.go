@@ -1,6 +1,7 @@
-// Package demo is the production-importable Stage 6E non-dialling mock call runner. It
-// is constructed with only the call-attempt store, the transcript sink and a clock. It
-// has no telephony, STT, TTS, dialogue or recorder dependency, so it cannot dial. It
+// Package demo is the Stage 6E non-dialling mock call runner. It is retained only as a
+// test fixture; production composition no longer selects it. It is constructed with only
+// the call-attempt store, the transcript sink and a clock. It has no telephony, STT,
+// TTS, dialogue or recorder dependency, so it cannot dial. It
 // advances the real durable attempt, emits the fixed demo script and returns a booked
 // outcome that the real scheduler validates and finalises.
 package demo
@@ -14,7 +15,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
-// DemoPacing is the shared short demo pacing used by both the app.New demo composition
+// DemoPacing is the shared short demo pacing used by the test fixtures
 // and the browser fixture. It keeps the calling state and progressive transcript
 // observable while staying short. A negative pacing disables sleeps entirely (Go tests).
 const DemoPacing = 250 * time.Millisecond
@@ -59,7 +60,7 @@ func New(cfg Config) *Runner {
 	return &Runner{attempts: cfg.Attempts, transcript: cfg.Transcript, clock: clock, pacing: pacing}
 }
 
-// Pacing returns the effective runner pacing (positive for the demo composition,
+// Pacing returns the effective runner pacing (positive for the test fixture,
 // negative when a Go test disabled sleeps).
 func (r *Runner) Pacing() time.Duration {
 	if r == nil {

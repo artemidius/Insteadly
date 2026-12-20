@@ -288,7 +288,7 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 	}
 }
 
-func TestPaymentTestPricingRendersServerGeneratedBuyEntriesAndTestNotices(t *testing.T) {
+func TestPaymentTestPricingRendersBuyEntriesWithoutTestLabels(t *testing.T) {
 	source, err := paymenttest.New()
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestPaymentTestPricingRendersServerGeneratedBuyEntriesAndTestNotices(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	site := siteForOptions(t, embeddedFS, defaultCfg(), &snapshot, Options{CheckoutEnabled: true, PaymentTest: true})
+	site := siteForOptions(t, embeddedFS, defaultCfg(), &snapshot, Options{CheckoutEnabled: true})
 	rec := request(t, site, http.MethodGet, "/en/pricing", "example.test")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pricing status = %d", rec.Code)
@@ -309,8 +309,8 @@ func TestPaymentTestPricingRendersServerGeneratedBuyEntriesAndTestNotices(t *tes
 			t.Errorf("pricing missing Buy entry %q", needle)
 		}
 	}
-	if !strings.Contains(body, "Test mode: pricing and checkout use Stripe test mode only.") {
-		t.Error("pricing missing payment-test notice")
+	if strings.Contains(body, "Test mode") || strings.Contains(body, "test mode") {
+		t.Error("pricing still renders a test-mode notice")
 	}
 	if !strings.Contains(body, `aria-label="Buy 5 call credits"`) {
 		t.Error("pack Buy action lacks its accessible pack label")
@@ -320,11 +320,8 @@ func TestPaymentTestPricingRendersServerGeneratedBuyEntriesAndTestNotices(t *tes
 	}
 
 	markets := bodyOf(request(t, site, http.MethodGet, "/en/markets", "example.test"))
-	if !strings.Contains(markets, "Test market — not open for live calls") {
-		t.Error("markets page missing test-market label")
-	}
-	if strings.Contains(markets, "Open for requests") {
-		t.Error("payment-test markets page claims a launched market")
+	if strings.Contains(markets, "Test market") {
+		t.Error("markets page still renders a test-market label")
 	}
 }
 
@@ -341,10 +338,10 @@ func TestPricingOmitsBuyWhenCheckoutCannotAcceptThePack(t *testing.T) {
 		snapshot *domain.CatalogueSnapshot
 		options  Options
 	}{
-		"checkout disabled": {snapshot: &snapshot, options: Options{PaymentTest: true}},
+		"checkout disabled": {snapshot: &snapshot, options: Options{}},
 		"shipping market": {
 			snapshot: nil,
-			options:  Options{CheckoutEnabled: true, PaymentTest: false},
+			options:  Options{CheckoutEnabled: true},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -313,3 +313,100 @@ func TestStage7FFinalWithdrawalFlagDoesNotFallBackToTemporaryGate(t *testing.T) 
 		t.Fatalf("final withdrawal flag fell through to the temporary gate: %v", err)
 	}
 }
+
+func TestStage7FTemporaryScopeRefusesActiveCallComposition(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cases := map[string]func(*config.Config){
+		"calls": func(cfg *config.Config) {
+			cfg.Calls.Enabled = true
+			cfg.Transcript.Enabled = true
+			cfg.Transcript.Retention = time.Hour
+		},
+		"scheduler": func(cfg *config.Config) { cfg.Scheduler.Enabled = true },
+		"transcript": func(cfg *config.Config) {
+			cfg.Transcript.Enabled = true
+			cfg.Transcript.Retention = time.Hour
+		},
+		"telephony": func(cfg *config.Config) { cfg.Telephony.Provider = "twilio" },
+		"speech":    func(cfg *config.Config) { cfg.STT.Provider = "giggy" },
+		"dialogue":  func(cfg *config.Config) { cfg.Dialogue.Provider = "deepseek" },
+		"intake assistant": func(cfg *config.Config) {
+			cfg.IntakeAssistant.Provider = "openai"
+		},
+		"translator": func(cfg *config.Config) { cfg.Translator.Provider = "openai" },
+		"ga4":        func(cfg *config.Config) { cfg.PublicSite.AnalyticsProvider = "ga4" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := firebaseAppConfig(t)
+			cfg.Environment = "production"
+			cfg.HTTP.PublicURL = "https://example.test"
+			cfg.Launch.AuthorizationFile = writeLaunchAuthorization(t, true)
+			mutate(&cfg)
+			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "temporary checkout launch refuses") {
+				t.Fatalf("temporary composition accepted %s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestStage7FTemporaryScopeSetsNoCallWorkersAndNeedsPreCallNoticeForLive(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cfg := firebaseAppConfig(t)
+	cfg.Environment = "production"
+	cfg.HTTP.PublicURL = "https://example.test"
+	cfg.Launch.AuthorizationFile = writeLaunchAuthorization(t, true)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New temporary scope: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.Close(ctx)
+		_ = a.CloseStorage()
+	})
+	if !a.TemporaryCheckoutOnly || a.CallsRunner != nil || a.CallsAgent != nil || a.Transcript != nil {
+		t.Fatalf("temporary scope workers: flag=%v runner=%v agent=%v transcript=%v",
+			a.TemporaryCheckoutOnly, a.CallsRunner, a.CallsAgent, a.Transcript)
+	}
+	if a.Calls != nil && a.Calls.Runner != nil {
+		t.Fatal("temporary scope constructed a call runner")
+	}
+	if a.CallConsent != nil {
+		t.Fatal("temporary scope wired a call-consent source")
+	}
+
+	live := liveCatalogueConfig()
+	live.Auth = cfg.Auth
+	live.Firebase = cfg.Firebase
+	live.Storage = cfg.Storage
+	live.Log = cfg.Log
+	live.Telephony = cfg.Telephony
+	live.STT = cfg.STT
+	live.TTS = cfg.TTS
+	live.Dialogue = cfg.Dialogue
+	live.IntakeAssistant = cfg.IntakeAssistant
+	live.Translator = cfg.Translator
+	live.PublicSite = cfg.PublicSite
+	live.Launch.AuthorizationFile = writeLaunchAuthorization(t, true)
+	if _, err := New(live); err == nil || !strings.Contains(err.Error(), "pre-call notice") {
+		t.Fatalf("live temporary checkout without a pre-call notice err = %v", err)
+	}
+	live.CallPacks.PreCallNotice = "Synthetic owner-approved pre-call notice"
+	liveApp, err := New(live)
+	if err != nil {
+		t.Fatalf("live temporary checkout with pre-call notice rejected: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = liveApp.Close(ctx)
+		_ = liveApp.CloseStorage()
+	})
+	if liveApp.PublicSite == nil || !liveApp.TemporaryCheckoutOnly {
+		t.Fatal("live temporary checkout was not marked temporary")
+	}
+}

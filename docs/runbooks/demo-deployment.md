@@ -319,39 +319,16 @@ local storage and no live data; the production rollout still needs its own backu
 and cutover plan.
 
 
-## Stage 6E mock customer flows (development/demo only)
+## Stage 6E mock customer flows — retired in 7F PR2
 
-`INSTEADLY_DEMO_MODE=mock` selects the production-importable demo composition; `off` is
-the shipping default. The mode is refused in production by config and app composition,
-requires 6D's `catalogue.mode=payment_test` (with its own test Stripe/webhook/public-URL
-guards), refuses real telephony/STT/TTS/dialogue/translator/intake providers, and forces
-the non-dialling mock call runner, the real call scheduler, transcript capture with a 24h
-demo retention, the demo translator and checked-in in-app-only notifications. The 6E
-composition itself adds no email sender, Resend, real dialing, audio recording, real
-directory record or purchase; Stage 6F below can select the development Resend sender
-while production notifications remain fail-closed behind the Stage 7E approval/7A legal
-gates. Calls complete with a `DEMO-...` confirmation reference and `Demo Doctor`.
-
-The documented browser recipe is development-only: Firebase auth with a genuinely
-provider-verified phone (the Stage 6C test-phone fallback was removed in Stage 7B PR 1;
-real SMS remains billing-blocked), `catalogue.mode=payment_test`, `call_packs.mode=test`
-with test keys, a public site origin, loopback/local storage, stub providers and
-`demo.mode=mock`. The local browser fixture seeds a provider-verified phone claim instead
-of a product test marker. Use a **separate disposable demo data directory/database**:
-demo writes are owner-scoped store data and switching the mode off does not purge or
-migrate them. Never point demo mode at a database/storage directory that may become
-production data. Do not deploy this recipe with `environment=production`.
-
-The first authenticated dashboard visit (with the provider-verified phone gate met) calls
-`POST /api/v1/demo/seed` once. The server creates a labelled demo credit grant (not a
-purchase), a completed booked demo request with transcript/appointment/in-app
-notification and a labelled draft call card. The route is 404 outside demo mode and
-requires the account session plus the shared phone predicate. Seeding and the browser
-fixtures are loopback-only; evidence is in `docs/evidence/phase6e/`.
-
-Shipping/default behavior is unchanged: `demo.mode=off` keeps `AllowSynthetic=false`, no
-call-consent scope, no calls runner and no demo seeder; production still refuses demo
-mode.
+The product demo composition described in earlier revisions is retired: the
+`INSTEADLY_DEMO_MODE` selector, demo composition/seeder, `POST /api/v1/demo/seed`, mock
+directory/call runner/translator/assistant wiring, demo labels and client demo/test
+banners no longer exist in the product. Production config rejects the retired selector
+and the test/demo modes. No demo data, test purchase or old local store is part of the
+7F temporary launch; test-only fixtures remain under test code. The old deployed demo
+artifact on the host is not changed by this code PR; cutover and cleanup remain
+owner-authorized host operations.
 
 ## Stage 6F Resend transactional email (development; owner deployment pending)
 

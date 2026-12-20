@@ -4,12 +4,10 @@ const port = Number(process.env.INSTEADLY_E2E_PORT || 18080)
 const ga4Port = Number(process.env.INSTEADLY_E2E_GA4_PORT || 18081)
 const accountPort = Number(process.env.INSTEADLY_E2E_ACCOUNT_PORT || 18082)
 const pilotPort = Number(process.env.INSTEADLY_E2E_PILOT_PORT || 18083)
-const demoPort = Number(process.env.INSTEADLY_E2E_DEMO_PORT || 18085)
 const baseURL = `http://127.0.0.1:${port}`
 const ga4BaseURL = `http://127.0.0.1:${ga4Port}`
 const accountBaseURL = `http://127.0.0.1:${accountPort}`
 const pilotBaseURL = `http://127.0.0.1:${pilotPort}`
-const demoBaseURL = `http://127.0.0.1:${demoPort}`
 
 // The suite runs against the local embedded binary built by `make build`. Every test
 // blocks non-loopback requests, so no live provider/credential is ever contacted.
@@ -83,18 +81,6 @@ export default defineConfig({
         INSTEADLY_E2E_PILOT: '1',
       },
     },
-    {
-      // Separate Stage 6E demo fixture: the production-importable demo directory, assistant,
-      // mock runner and translator with the test-only auth provider and local test DB.
-      command: "cd .. && go test -tags webembed ./internal/httpapi -run '^TestE2EAccountFixtureServer$' -count=1 -timeout 0",
-      url: `${demoBaseURL}/healthz`,
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-      env: {
-        INSTEADLY_E2E_ACCOUNT_FIXTURE: '1',
-        INSTEADLY_E2E_ACCOUNT_PORT: String(demoPort),
-        INSTEADLY_E2E_DEMO: '1',
-      },
-    }
+
   ],
 })

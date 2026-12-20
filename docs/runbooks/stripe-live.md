@@ -23,6 +23,7 @@ Set only after the matching decision is recorded:
 | `INSTEADLY_CALL_PACKS_PRODUCT_TAX_CODE` | Approved Stripe product tax code when Stripe Tax is enabled. |
 | `INSTEADLY_CALL_PACKS_INVOICE_CREATION` | Explicit `enabled`/`disabled` decision after the accountant confirms the required invoice/receipt format, including any Italian e-invoice requirement. |
 | `INSTEADLY_CALL_PACKS_TAX_DISPLAY` | Final owner/counsel-approved customer tax display text. No final copy is invented in code. |
+| `INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE` | Required for the 7F temporary checkout-only launch: owner-approved customer notice that calls are not yet available and credits cannot be used until the 7D call launch, with the refund/withdrawal route. No copy is invented in code. |
 
 ### Restricted live key (least privilege)
 
@@ -46,6 +47,9 @@ operations. Do not use an unrestricted key merely to make `live-check` pass, and
 print or commit any key. The adapter uses the SDK `StripeClient` with the SDK's current API
 version, creates Checkout without `payment_method_types` (Stripe decides methods), requires
 signed webhooks, and applies tax/invoice settings only from explicit approved inputs.
+
+Under the 7F temporary launch authorization the separate temporary withdrawal gate and
+the scoped at-vienna/three-offer checkout resolver are used; the final `INSTEADLY_WITHDRAWALS_ENABLED` gate stays separate and the public market remains call-unavailable.
 
 Live mode also requires `INSTEADLY_CALL_PACKS_MODE=live`,
 `INSTEADLY_CATALOGUE_MODE=live`, production environment, Firebase auth, Postgres storage,

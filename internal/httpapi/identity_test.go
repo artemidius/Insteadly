@@ -708,9 +708,8 @@ func TestClientConfigUnavailableWhenLegalFailsAndEmulatorGating(t *testing.T) {
 	}
 }
 
-func TestClientConfigExposesDemoModeButNeverInProduction(t *testing.T) {
+func TestClientConfigHasNoDemoModeOrSeedRoute(t *testing.T) {
 	cfg := firebaseConfigForTest(t)
-	cfg.Demo.Mode = "mock"
 	a := &app.App{Config: cfg, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	api := newAPI(cfg, a, "test")
 	rec := httptest.NewRecorder()
@@ -718,26 +717,12 @@ func TestClientConfigExposesDemoModeButNeverInProduction(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	var body clientConfigResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
+	if strings.Contains(rec.Body.String(), `"demo"`) || strings.Contains(rec.Body.String(), "demo_practices") {
+		t.Errorf("client-config still exposes a demo surface: %s", rec.Body.String())
 	}
-	if body.Demo.Mode != "mock" {
-		t.Errorf("demo mode = %q, want mock", body.Demo.Mode)
-	}
-	if strings.Contains(rec.Body.String(), "demo_practices") {
-		t.Error("client-config exposed demo data")
-	}
-
-	production := cfg
-	production.Environment = "production"
-	api = newAPI(production, &app.App{Config: production, Log: a.Log}, "test")
-	rec = httptest.NewRecorder()
-	api.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/public/client-config", nil))
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.Demo.Mode != "off" {
-		t.Errorf("production demo mode = %q, want off", body.Demo.Mode)
+	seed := httptest.NewRecorder()
+	api.routes().ServeHTTP(seed, httptest.NewRequest(http.MethodPost, "/api/v1/demo/seed", nil))
+	if seed.Code != http.StatusNotFound {
+		t.Fatalf("retired demo seed route status = %d, want 404", seed.Code)
 	}
 }

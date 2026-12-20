@@ -46,12 +46,17 @@ type Site struct {
 // composition option, not another environment variable read by templates.
 type Options struct {
 	CheckoutEnabled bool
-	PaymentTest     bool
-	// Live selects live-mode rendering. It never adds a test notice or test-market label.
+	// Live selects live-mode rendering.
 	Live bool
 	// TaxDisplay is the owner/counsel-approved live tax display. It has no default and is
 	// rendered only when explicitly supplied.
 	TaxDisplay string
+	// TemporaryCheckout enables the scoped at-vienna/three-offer Buy path without
+	// claiming the market is call-available.
+	TemporaryCheckout bool
+	// PreCallNotice is the owner-approved temporary notice for the pre-call credit sale.
+	// It is never synthesized or defaulted.
+	PreCallNotice string
 }
 
 // New loads the embedded content and templates. It fails fast on invalid content.
@@ -233,6 +238,12 @@ func (s *Site) packBuyHrefs(ctx context.Context, snapshot domain.CatalogueSnapsh
 	if !s.options.CheckoutEnabled {
 		return nil
 	}
+	if s.options.TemporaryCheckout {
+		if strings.TrimSpace(s.options.PreCallNotice) == "" {
+			return nil
+		}
+		return s.temporaryPackBuyHrefs(ctx, at)
+	}
 	hrefs := make(map[string]string)
 	for _, pack := range packs {
 		chosenMarket := ""
@@ -270,6 +281,24 @@ func (s *Site) packBuyHrefs(ctx context.Context, snapshot domain.CatalogueSnapsh
 			marketID = chosenMarket
 		}
 		href, ok := pricingEntryHref(pack.OfferID, marketID)
+		if !ok {
+			continue
+		}
+		hrefs[pack.OfferID] = href
+	}
+	return hrefs
+}
+
+// temporaryPackBuyHrefs uses only the dedicated scoped resolver: every link points at
+// the exact at-vienna market while the market table still reports calls unavailable.
+func (s *Site) temporaryPackBuyHrefs(ctx context.Context, at time.Time) map[string]string {
+	_, packs, err := s.service.ActiveTemporaryCheckoutPacks(ctx, catalogue.TemporaryCheckoutMarketID, at)
+	if err != nil {
+		return nil
+	}
+	hrefs := make(map[string]string, len(packs))
+	for _, pack := range packs {
+		href, ok := pricingEntryHref(pack.OfferID, catalogue.TemporaryCheckoutMarketID)
 		if !ok {
 			continue
 		}

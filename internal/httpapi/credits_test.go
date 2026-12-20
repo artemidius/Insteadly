@@ -37,8 +37,12 @@ type creditsStage struct {
 	packServer *httptest.Server
 }
 
-func newFakePackStripeForHTTPMode(t *testing.T, live bool) *httptest.Server {
+func newFakePackStripeForHTTPMode(t *testing.T, live bool, taxBehavior ...string) *httptest.Server {
 	t.Helper()
+	tax := "inclusive"
+	if len(taxBehavior) > 0 && taxBehavior[0] != "" {
+		tax = taxBehavior[0]
+	}
 	var mu sync.Mutex
 	sessions := map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +74,7 @@ func newFakePackStripeForHTTPMode(t *testing.T, live bool) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": strings.TrimPrefix(r.URL.Path, "/v1/prices/"), "object": "price", "livemode": live,
 				"active": true, "type": "one_time", "billing_scheme": "per_unit",
-				"currency": "eur", "unit_amount": 399, "tax_behavior": "inclusive",
+				"currency": "eur", "unit_amount": 399, "tax_behavior": tax,
 				"product": "prod_http_live",
 			})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/products/"):
@@ -116,7 +120,7 @@ func newCreditsStageWithCatalogue(t *testing.T, mutate func(*config.Config), sou
 		}
 	}
 	a.Catalogue = cat
-	packServer := newFakePackStripeForHTTPMode(t, cfg.CallPacks.Mode == "live")
+	packServer := newFakePackStripeForHTTPMode(t, cfg.CallPacks.Mode == "live", cfg.CallPacks.TaxTreatment)
 	adapterMode := domain.PaymentMode(cfg.CallPacks.Mode)
 	if !adapterMode.CheckoutEnabled() {
 		adapterMode = domain.PaymentModeTest

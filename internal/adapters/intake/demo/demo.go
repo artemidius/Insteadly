@@ -1,7 +1,8 @@
-// Package demo is the production-importable deterministic Stage 6E demo intake assistant.
-// It is selected only by demo.mode=mock and is never configured by a provider name. It
-// has no network, no LLM, no API key and no health-data approval: it derives a bounded
-// proposal from the current draft and the user's message. It never persists, confirms,
+// Package demo is the deterministic Stage 6E demo intake assistant. It is retained only
+// as a test fixture; production composition no longer selects it and it is never
+// configured by a provider name. It has no network, no LLM, no API key and no health-data
+// approval: it derives a bounded proposal from the current draft and the user's message.
+// It never persists, confirms,
 // selects a practice or returns a practice id or server-owned field.
 package demo
 

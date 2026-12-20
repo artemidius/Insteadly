@@ -118,7 +118,8 @@ After the provider action, repeat the read-only SQL checks above. Expected on a 
 production store: zero rows for the synthetic user, zero demo markers and no test-phone
 marker column. In Firebase Console, the synthetic user is absent or disabled as recorded.
 Confirm production startup still reports the sanitized auth/storage gates and that no test
-account or demo-mode route is exposed (`INSTEADLY_DEMO_MODE` must be `off`).
+account or demo route is exposed (the 6E demo selector and `/api/v1/demo/seed` route are
+retired in 7F PR2).
 
 ## 5. Rollback / stop conditions
 

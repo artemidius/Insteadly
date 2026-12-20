@@ -32,7 +32,7 @@ const (
 var e164Pattern = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 
 // Service is the directory facade. AllowSynthetic is set only by the dev-only demo
-// composition (demo.mode=mock, refused in production) and by tests; no other environment
+// test fixtures only; production composition never enables it and no other environment
 // setting can enable it and the shipping app.New composition leaves it false.
 type Service struct {
 	Reader         ports.DirectoryReader

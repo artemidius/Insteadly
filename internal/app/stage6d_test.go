@@ -108,8 +108,8 @@ func TestStage6DPaymentTestWiresTestCatalogueAndBuyEntries(t *testing.T) {
 			t.Errorf("pricing missing Buy entry for %s", offer)
 		}
 	}
-	if !strings.Contains(body, "Test mode: pricing and checkout use Stripe test mode only.") {
-		t.Error("pricing missing payment-test notice")
+	if strings.Contains(body, "Test mode") || strings.Contains(body, "Test market") {
+		t.Error("payment-test pricing still renders a test-mode label")
 	}
 	if strings.Contains(body, `"@type":"Product"`) || strings.Contains(body, `"@type":"Offer"`) {
 		t.Error("payment-test pricing emits Product/Offer JSON-LD")

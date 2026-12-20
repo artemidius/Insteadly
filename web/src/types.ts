@@ -126,22 +126,9 @@ export interface PublicAuthConfig {
   firebase?: FirebaseClientConfig
 }
 
-export interface ClientDemoConfig {
-  mode: 'off' | 'mock'
-}
-
-export interface DemoSeedResult {
-  request_id?: string
-  call_id?: string
-  appointment_id?: string
-  draft_card_id?: string
-  already_seeded: boolean
-}
-
 export interface PublicClientConfig {
   locales: ClientLocale[]
   default_locale: string
-  demo?: ClientDemoConfig
   auth: PublicAuthConfig
   legal: {
     ready: boolean
@@ -159,6 +146,9 @@ export interface PublicClientConfig {
     account_export: boolean
     account_deletion: boolean
     support_intake: boolean
+    calls_available?: boolean
+    temporary_checkout_only?: boolean
+    pre_call_notice?: string
   }
 }
 
@@ -280,6 +270,7 @@ export interface PublicMarket {
   currency: string
   call_languages: string[]
   available: boolean
+  checkout_available?: boolean
 }
 
 export interface CallCardTarget {
@@ -484,9 +475,9 @@ export interface CreditPack {
 
 export interface CreditsPacksResponse {
   packs: CreditPack[]
-  test_mode?: boolean
   checkout_available: boolean
   tax_display?: string
+  pre_call_notice?: string
 }
 
 export interface CreditsCheckoutInput {

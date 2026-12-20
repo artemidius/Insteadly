@@ -641,7 +641,7 @@ func (s *Service) runScheduled(ctx context.Context, req domain.CallRequest) {
 	}
 	brief := callBrief(card, req, practice, persistedProfile, marketTimezone)
 	// Recheck the allowed window immediately before dialing; a reservation is held.
-	// The demo composition explicitly skips this check so mock calls run any day/time.
+	// Test fixtures explicitly skip this check so mock calls run any day/time.
 	if !s.Config.IgnoreCallWindows && !AllowedNow(now, practice, brief) {
 		next, ok := NextAllowed(now, practice, brief, s.Config.WindowHorizonDays)
 		if !ok {

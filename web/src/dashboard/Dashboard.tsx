@@ -151,53 +151,12 @@ export function Dashboard() {
   const { user, config } = useAuth()
   const { t, formatDate, formatDateTime } = useI18n()
   const phoneReady = phoneRequirementMet(user)
+  const callsAvailable = config?.operations?.calls_available !== false
   const balance = useSection(Boolean(user), () => api.creditBalance())
   const purchases = useSection(Boolean(user), () => api.creditPurchases())
-  const requests = useSection(phoneReady, () => api.listCallRequests())
-  const appointments = useSection(phoneReady, () => api.appointments())
+  const requests = useSection(callsAvailable && phoneReady, () => api.listCallRequests())
+  const appointments = useSection(callsAvailable && phoneReady, () => api.appointments())
   const notifications = useSection(Boolean(user), () => api.notifications())
-  const demoMode = config?.demo?.mode === 'mock'
-  const [seedState, setSeedState] = useState<'idle' | 'running' | 'done' | 'error'>('idle')
-  const [seedAttempt, setSeedAttempt] = useState(0)
-  const seededFor = useRef<string | null>(null)
-
-  useEffect(() => {
-    if (!demoMode || !user || !phoneReady) return
-    const key = `insteadly-demo-seed:${user.id}`
-    if (seededFor.current === user.id) return
-    try {
-      if (window.sessionStorage.getItem(key) === '1') {
-        seededFor.current = user.id
-        setSeedState('done')
-        return
-      }
-    } catch {
-      // Storage may be unavailable; the server seed is idempotent either way.
-    }
-    seededFor.current = user.id
-    setSeedState('running')
-    api
-      .demoSeed()
-      .then(() => {
-        try {
-          window.sessionStorage.setItem(key, '1')
-        } catch {
-          // Ignore storage failures; the server remains idempotent.
-        }
-        setSeedState('done')
-        balance.retry()
-        purchases.retry()
-        requests.retry()
-        appointments.retry()
-        notifications.retry()
-      })
-      .catch(() => {
-        seededFor.current = null
-        setSeedState('error')
-      })
-    // The retry callback bumps seedAttempt to run the same once-per-user flow again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode, user, phoneReady, seedAttempt])
 
   if (!user || !config) return null
 
@@ -230,44 +189,22 @@ export function Dashboard() {
         description={t('dashboard_greeting', { email: user.email })}
         actions={
           <>
-            <AppAnchor className="ds-button ds-button--primary" href="/app/search">
-              {t('dashboard_primary_find')}
-            </AppAnchor>
-            <AppAnchor className="ds-button ds-button--secondary" href="/app/call-cards/new">
-              {t('dashboard_primary_call_card')}
-            </AppAnchor>
+            {callsAvailable && (
+              <AppAnchor className="ds-button ds-button--primary" href="/app/search">
+                {t('dashboard_primary_find')}
+              </AppAnchor>
+            )}
+            {callsAvailable && (
+              <AppAnchor className="ds-button ds-button--secondary" href="/app/call-cards/new">
+                {t('dashboard_primary_call_card')}
+              </AppAnchor>
+            )}
             <AppAnchor className="ds-button ds-button--secondary" href="/app/credits">
               {t('dashboard_primary_buy')}
             </AppAnchor>
           </>
         }
       />
-
-      {demoMode && phoneReady && seedState === 'running' && (
-        <p className="ds-state ds-state--loading" role="status" data-testid="demo-seed-preparing">
-          {t('demo_seed_preparing')}
-        </p>
-      )}
-      {demoMode && phoneReady && seedState === 'error' && (
-        <div className="ds-notice ds-notice--warning" role="note" data-testid="demo-seed-error">
-          <p>{t('demo_seed_error')}</p>
-          <button
-            type="button"
-            className="ds-button ds-button--secondary"
-            onClick={() => setSeedAttempt((count) => count + 1)}
-          >
-            {t('demo_seed_retry')}
-          </button>
-        </div>
-      )}
-      {demoMode && !phoneReady && (
-        <div className="ds-notice" role="note" data-testid="demo-seed-phone">
-          <p>{t('demo_seed_phone')}</p>
-          <AppAnchor className="ds-button ds-button--secondary" href="/app/account">
-            {t('dashboard_verify_phone')}
-          </AppAnchor>
-        </div>
-      )}
 
       {!user.email_verified && (
         <div className="ds-notice ds-notice--warning" role="note">
@@ -337,6 +274,7 @@ export function Dashboard() {
           ) : null}
         </section>
 
+        {callsAvailable && (
         <section className="ds-card dashboard-card" aria-labelledby="dashboard-requests">
           <div className="dashboard-card__header">
             <h2 id="dashboard-requests" className="ds-card__title">
@@ -394,7 +332,9 @@ export function Dashboard() {
             )
           ) : null}
         </section>
+        )}
 
+        {callsAvailable && (
         <section className="ds-card dashboard-card" aria-labelledby="dashboard-appointments">
           <div className="dashboard-card__header">
             <h2 id="dashboard-appointments" className="ds-card__title">
@@ -431,6 +371,7 @@ export function Dashboard() {
             )
           ) : null}
         </section>
+        )}
 
         <section className="ds-card dashboard-card" aria-labelledby="dashboard-notifications">
           <div className="dashboard-card__header">
