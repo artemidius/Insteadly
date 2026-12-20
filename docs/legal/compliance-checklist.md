@@ -9,8 +9,14 @@ This is the internal companion to the public legal documents. See
 
 ## A. Company and publication
 
-- [ ] Confirm the exact registered company name and address; add VAT number, tax code (if
-  different), REA number/court, share capital, PEC and legal representative to the imprint.
+- [x] Owner decision (2026-12-20): the public site must not display VAT number, tax code,
+  REA number/court, share capital, PEC, legal representative or DPO; the production legal
+  gate requires only the operator name, registered address and contact email. This is an
+  owner publication decision, not counsel approval.
+- [ ] Confirm the exact registered company name and address (name, registered address and
+  contact email are owner-confirmed).
+- [ ] Counsel confirms the legal effect of omitting the registration fields from the public
+  imprint.
 - [ ] Confirm `contact@insteadly.org` is the production privacy/legal/support contact (or
   add role aliases that exist).
 - [ ] Confirm the initial production market, call language(s) and launch locales.
@@ -24,8 +30,9 @@ This is the internal companion to the public legal documents. See
 - [ ] DPIA for health data, AI/voice and any large-scale/special-category processing is
   completed before live calls (Art. 35 GDPR). Record residual risks and measures.
 - [ ] Record of processing activities (Art. 30) is completed.
-- [ ] DPO necessity assessment (Art. 37) completed; if required, a DPO is appointed and
-  published.
+- [ ] DPO necessity assessment (Art. 37) completed; if required, a DPO is appointed. The
+  owner decided the public site must not display a DPO field; counsel confirms whether any
+  publication duty still applies.
 - [ ] Data subject request procedure, identity verification and response workflow is in
   place.
 - [ ] Personal-data breach response/notification procedure is in place.
@@ -91,7 +98,7 @@ This is the internal companion to the public legal documents. See
 
 | Area | Owner | Date / evidence |
 |---|---|---|
-| Final company/registration details | Owner | |
+| Public legal identity; registration-field omission | Owner | Owner decision 2026-12-20; counsel confirmation of the legal effect open |
 | Privacy/terms/cookies/imprint/subprocessors/consents | Owner/counsel | |
 | DPIA/ROPA/DPO assessment | Owner/DPO/counsel | |
 | Processor DPAs and transfer assessments | Owner/legal/ops | |

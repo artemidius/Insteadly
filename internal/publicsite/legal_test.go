@@ -19,16 +19,9 @@ var allLegalPageIDs = []string{
 
 func completeLegalIdentity() LegalIdentity {
 	return LegalIdentity{
-		EntityName:          "Example Operator GmbH",
-		RegisteredAddress:   "Example Street 1, 1010 Vienna",
-		ContactEmail:        "contact@example.test",
-		VATNumber:           "ATU00000000",
-		TaxCode:             "ATU00000000",
-		REANumber:           "REA-000",
-		RegistrationCourt:   "Example Court",
-		ShareCapital:        "EUR 10,000",
-		PEC:                 "pec@example.test",
-		LegalRepresentative: "Example Director",
+		EntityName:        "Example Operator GmbH",
+		RegisteredAddress: "Example Street 1, 1010 Vienna",
+		ContactEmail:      "contact@example.test",
 	}
 }
 
@@ -100,9 +93,14 @@ func TestShippedProvisionalLegalDocsAreRequiredAndReady(t *testing.T) {
 		t.Errorf("owner-confirmed legal identity = %+v", content.Identity)
 	}
 	identityJSON := string(mustRead(t, embeddedFS, "content/legal-identity.json"))
-	for _, key := range []string{"vat_number", "tax_code", "rea_number", "registration_court", "share_capital", "pec", "legal_representative"} {
+	for _, key := range []string{"entity_name", "registered_address", "contact_email"} {
 		if !strings.Contains(identityJSON, `"`+key+`"`) {
 			t.Errorf("legal identity field %s is missing from the JSON", key)
+		}
+	}
+	for _, key := range []string{"vat_number", "tax_code", "rea_number", "registration_court", "share_capital", "pec", "legal_representative"} {
+		if strings.Contains(identityJSON, `"`+key+`"`) {
+			t.Errorf("removed registration field %s is still present in the JSON", key)
 		}
 	}
 	for _, id := range allLegalPageIDs {
@@ -173,10 +171,33 @@ func TestIdentityReplacementFlowsThroughPublicPages(t *testing.T) {
 			t.Errorf("%s leaked the shipped placeholder or a raw token", path)
 		}
 	}
-	// Registration fields remain draft tokens until the owner supplies them.
+	// The owner's 2026-12-20 decision removed the registration fields from the public
+	// site: the imprint may not advertise them or render a draft placeholder.
 	imprint := bodyOf(request(t, site, http.MethodGet, "/en/legal/imprint", "example.test"))
-	if got := strings.Count(imprint, "To be supplied by the owner"); got < 7 {
-		t.Errorf("imprint rendered %d draft registration markers, want at least seven", got)
+	for _, absent := range []string{
+		"To be supplied by the owner", "VAT number", "Tax code", "REA number",
+		"Registration court", "Share capital", "PEC (certified email)", "Legal representative",
+	} {
+		if strings.Contains(imprint, absent) {
+			t.Errorf("imprint contains removed registration content %q", absent)
+		}
+	}
+	about := bodyOf(request(t, site, http.MethodGet, "/en/about", "example.test"))
+	for _, absent := range []string{"Registration details and counsel review are still pending", "Registration details"} {
+		if strings.Contains(about, absent) {
+			t.Errorf("about contains removed pending-registration notice %q", absent)
+		}
+	}
+	notice := bodyOf(request(t, site, http.MethodGet, "/en/legal/privacy", "example.test"))
+	for _, absent := range []string{"placeholder operator details", "registration details"} {
+		if strings.Contains(notice, absent) {
+			t.Errorf("provisional notice contains removed wording %q", absent)
+		}
+	}
+	for _, want := range []string{"This is a provisional legal document", "not final legal or compliance approval"} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("provisional notice missing %q", want)
+		}
 	}
 }
 
@@ -309,7 +330,7 @@ func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
 				t.Errorf("%s missing %q", path, needle)
 			}
 		}
-		for _, stale := range []string{"Dohn Doe", "Foobar GmbH", "phase6-placeholder-1", "placeholder operator details", "{{legal."} {
+		for _, stale := range []string{"Dohn Doe", "Foobar GmbH", "phase6-placeholder-1", "placeholder operator details", "registration details", "{{legal."} {
 			if strings.Contains(body, stale) {
 				t.Errorf("%s contains stale content %q", path, stale)
 			}
@@ -322,22 +343,16 @@ func TestCallConsentScopeIsSeparateProvisionalAndReady(t *testing.T) {
 		}
 	}
 	imprint := bodyOf(request(t, site, http.MethodGet, "/en/legal/imprint", "example.test"))
-	for _, label := range []string{"VAT number", "Tax code", "REA number", "Registration court", "Share capital", "PEC (certified email)", "Legal representative"} {
-		if !strings.Contains(imprint, label) {
-			t.Errorf("imprint missing registration field %q", label)
-		}
-	}
-	for _, needle := range []string{
-		"Information about the provider of the website and Service, provided under applicable Italian e-commerce and company-information law.",
-		"Tax code (if different)",
-		"Share capital (if applicable)",
+	for _, absent := range []string{
+		"To be supplied by the owner", "VAT number", "Tax code", "REA number",
+		"Registration court", "Share capital", "PEC (certified email)", "Legal representative",
 	} {
-		if !strings.Contains(imprint, needle) {
-			t.Errorf("imprint missing pack wording %q", needle)
+		if strings.Contains(imprint, absent) {
+			t.Errorf("imprint contains removed registration content %q", absent)
 		}
 	}
-	if got := strings.Count(imprint, "To be supplied by the owner"); got < 7 {
-		t.Errorf("imprint rendered %d draft registration markers, want at least seven", got)
+	if !strings.Contains(imprint, "Information about the provider of the website and Service, provided under applicable Italian e-commerce and company-information law.") {
+		t.Error("imprint missing the provider-information sentence")
 	}
 	// The footer must link every legal page, including the call consents and new pages.
 	body := bodyOf(request(t, site, http.MethodGet, "/en/legal/terms", "example.test"))
@@ -403,25 +418,18 @@ func TestLegalIdentityCompleteRequiresEveryFieldAndRejectsPlaceholders(t *testin
 		{"entity_name", func(l *LegalIdentity) *string { return &l.EntityName }},
 		{"registered_address", func(l *LegalIdentity) *string { return &l.RegisteredAddress }},
 		{"contact_email", func(l *LegalIdentity) *string { return &l.ContactEmail }},
-		{"vat_number", func(l *LegalIdentity) *string { return &l.VATNumber }},
-		{"tax_code", func(l *LegalIdentity) *string { return &l.TaxCode }},
-		{"rea_number", func(l *LegalIdentity) *string { return &l.REANumber }},
-		{"registration_court", func(l *LegalIdentity) *string { return &l.RegistrationCourt }},
-		{"share_capital", func(l *LegalIdentity) *string { return &l.ShareCapital }},
-		{"pec", func(l *LegalIdentity) *string { return &l.PEC }},
-		{"legal_representative", func(l *LegalIdentity) *string { return &l.LegalRepresentative }},
 	}
 	t.Run("valid value containing a marker substring", func(t *testing.T) {
 		identity := completeLegalIdentity()
-		identity.LegalRepresentative = "Todor Petrov"
+		identity.EntityName = "Todor Petrov"
 		if err := identity.IdentityComplete(); err != nil {
-			t.Fatalf("valid legal representative rejected: %v", err)
+			t.Fatalf("valid entity name rejected: %v", err)
 		}
 	})
 	t.Run("bare placeholder word", func(t *testing.T) {
 		identity := completeLegalIdentity()
-		identity.LegalRepresentative = "TBD"
-		if err := identity.IdentityComplete(); err == nil || !strings.Contains(err.Error(), "legal_representative (placeholder)") {
+		identity.EntityName = "TBD"
+		if err := identity.IdentityComplete(); err == nil || !strings.Contains(err.Error(), "entity_name (placeholder)") {
 			t.Fatalf("bare placeholder err = %v", err)
 		}
 	})
@@ -451,9 +459,14 @@ func TestValidateProductionLegalRejectsShippedContent(t *testing.T) {
 	if err == nil {
 		t.Fatal("shipped provisional content passed the production legal gate")
 	}
-	for _, want := range []string{"legal identity incomplete", "vat_number", "privacy: provisional", "imprint: provisional", "call-consent required set"} {
+	for _, want := range []string{"privacy: provisional", "imprint: provisional", "call-consent required set"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want %q", err, want)
+		}
+	}
+	for _, absent := range []string{"legal identity incomplete", "vat_number", "tax_code", "rea_number", "registration_court", "share_capital", "pec", "legal_representative"} {
+		if strings.Contains(err.Error(), absent) {
+			t.Errorf("error = %v, must not mention removed registration content %q", err, absent)
 		}
 	}
 }
@@ -472,13 +485,6 @@ func TestValidateProductionLegalRejectsEveryMissingIdentityField(t *testing.T) {
 		{"entity_name", func(l *LegalIdentity) *string { return &l.EntityName }},
 		{"registered_address", func(l *LegalIdentity) *string { return &l.RegisteredAddress }},
 		{"contact_email", func(l *LegalIdentity) *string { return &l.ContactEmail }},
-		{"vat_number", func(l *LegalIdentity) *string { return &l.VATNumber }},
-		{"tax_code", func(l *LegalIdentity) *string { return &l.TaxCode }},
-		{"rea_number", func(l *LegalIdentity) *string { return &l.REANumber }},
-		{"registration_court", func(l *LegalIdentity) *string { return &l.RegistrationCourt }},
-		{"share_capital", func(l *LegalIdentity) *string { return &l.ShareCapital }},
-		{"pec", func(l *LegalIdentity) *string { return &l.PEC }},
-		{"legal_representative", func(l *LegalIdentity) *string { return &l.LegalRepresentative }},
 	}
 	for _, field := range fields {
 		t.Run(field.name+"/missing", func(t *testing.T) {
@@ -526,56 +532,16 @@ func TestValidateProductionLegalAcceptsCompleteFixture(t *testing.T) {
 	}
 }
 
-func TestUnresolvedLegalTokenOnlyAllowedOnProvisionalPage(t *testing.T) {
-	base := func() fstest.MapFS {
-		fsys := embeddedMap(t)
-		reviewFixtureLegal(t, fsys)
-		identity := completeLegalIdentity()
-		identity.VATNumber = ""
-		writeFixtureLegalIdentity(t, fsys, identity)
-		// Keep the imprint provisional so the only unresolved registration token can
-		// live there while another page proves the final/non-provisional rule.
-		imprint := readMapJSON(t, fsys, "content/en/legal/imprint.json")
-		imprint["provisional"] = true
-		imprint["version"] = "test-imprint-provisional-1"
-		imprint["blocks"] = append([]any{map[string]any{"type": "provisional_notice"}}, imprint["blocks"].([]any)...)
-		writeMapJSON(t, fsys, "content/en/legal/imprint.json", imprint)
-		return fsys
+func TestRemovedRegistrationTokensAreRejected(t *testing.T) {
+	for _, token := range []string{"vat_number", "tax_code", "rea_number", "registration_court", "share_capital", "pec", "legal_representative"} {
+		t.Run(token, func(t *testing.T) {
+			fsys := embeddedMap(t)
+			page := readMapJSON(t, fsys, "content/en/legal/imprint.json")
+			page["description"] = "Registration: {{legal." + token + "}}"
+			writeMapJSON(t, fsys, "content/en/legal/imprint.json", page)
+			if _, err := Load(fsys); err == nil || !strings.Contains(err.Error(), "unknown legal token") {
+				t.Fatalf("removed legal token %s load err = %v", token, err)
+			}
+		})
 	}
-	t.Run("final legal page", func(t *testing.T) {
-		fsys := base()
-		page := readMapJSON(t, fsys, "content/en/legal/privacy.json")
-		page["description"] = "VAT: {{legal.vat_number}}"
-		writeMapJSON(t, fsys, "content/en/legal/privacy.json", page)
-		if _, err := Load(fsys); err == nil || !strings.Contains(err.Error(), "unresolved legal token") {
-			t.Fatalf("final legal page load err = %v", err)
-		}
-	})
-	t.Run("reviewed non-legal page", func(t *testing.T) {
-		fsys := base()
-		page := readMapJSON(t, fsys, "content/en/pages/about.json")
-		page["description"] = "VAT: {{legal.vat_number}}"
-		writeMapJSON(t, fsys, "content/en/pages/about.json", page)
-		if _, err := Load(fsys); err == nil || !strings.Contains(err.Error(), "unresolved legal token") {
-			t.Fatalf("reviewed non-legal page load err = %v", err)
-		}
-	})
-	t.Run("provisional legal page", func(t *testing.T) {
-		fsys := base()
-		page := readMapJSON(t, fsys, "content/en/legal/privacy.json")
-		page["description"] = "VAT: {{legal.vat_number}}"
-		page["provisional"] = true
-		page["version"] = "test-provisional-1"
-		blocks := append([]any{map[string]any{"type": "provisional_notice"}}, page["blocks"].([]any)...)
-		page["blocks"] = blocks
-		writeMapJSON(t, fsys, "content/en/legal/privacy.json", page)
-		site := siteFor(t, fsys, defaultCfg(), nil)
-		body := bodyOf(request(t, site, http.MethodGet, "/en/legal/privacy", "example.test"))
-		if !strings.Contains(body, "VAT: To be supplied by the owner") {
-			t.Error("provisional page did not render the draft-token message")
-		}
-		if strings.Contains(body, "{{legal.") {
-			t.Error("provisional page rendered a raw legal token")
-		}
-	})
 }

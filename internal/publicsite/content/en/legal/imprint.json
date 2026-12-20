@@ -4,7 +4,7 @@
   "locale": "en",
   "title": "Imprint (provisional)",
   "eyebrow": "Legal",
-  "description": "Provisional imprint information for Insteadly under the owner-confirmed operator identity. Registration details and counsel review are still pending; this is not final legal or compliance approval.",
+  "description": "Provisional imprint information for Insteadly under the owner-confirmed operator identity. Counsel review is still pending; this is not final legal or compliance approval.",
   "reviewed": true,
   "provisional": true,
   "updated": "2026-12-19",
@@ -42,69 +42,6 @@
     {
       "type": "paragraph",
       "text": "{{legal.registered_address}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "VAT number"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.vat_number}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Tax code (if different)"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.tax_code}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "REA number"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.rea_number}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Registration court"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.registration_court}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Share capital (if applicable)"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.share_capital}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "PEC (certified email)"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.pec}}"
-    },
-    {
-      "type": "heading",
-      "level": 2,
-      "text": "Legal representative"
-    },
-    {
-      "type": "paragraph",
-      "text": "{{legal.legal_representative}}"
     },
     {
       "type": "heading",

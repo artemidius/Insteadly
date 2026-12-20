@@ -11,6 +11,13 @@ Melito di Napoli (NA), Italy. Contact: **contact@insteadly.org**. The live Resen
 `insteadly.org` is verified for sending and receiving and the `contact@insteadly.org` inbox
 exists. Do not publish the earlier `insteadly@job-adapter.com` address.
 
+**Owner decision (2026-12-20):** the public site must not display the VAT number, tax
+code, REA number/court, share capital, PEC, legal representative or DPO. The public legal
+identity model and the production legal gate require only `entity_name`,
+`registered_address` and `contact_email`. This records an owner publication instruction,
+not counsel approval: the drafting pack and its bracketed fields remain as history, and
+counsel should confirm the legal effect of omitting these fields from the public imprint.
+
 ## Documents
 
 | File | Purpose | Live page / use |
@@ -41,7 +48,7 @@ is not legal approval, counsel review or an acceptance record for final terms.
 | [privacy-policy.md](privacy-policy.md) | `privacy` / `/en/legal/privacy` | Ported; provisional |
 | [terms-of-service.md](terms-of-service.md) | `terms` / `/en/legal/terms` | Ported including Annex A model withdrawal form; provisional |
 | [cookie-policy.md](cookie-policy.md) | `cookies` / `/en/legal/cookies` | Ported; provisional |
-| [legal-notice.md](legal-notice.md) | `imprint` / `/en/legal/imprint` | Ported; owner-confirmed name/address/contact, all seven registration fields remain unresolved until supplied |
+| [legal-notice.md](legal-notice.md) | `imprint` / `/en/legal/imprint` | Ported; owner-confirmed name/address/contact only; the seven registration fields were removed from the public site by the 2026-12-20 owner decision and remain only in the drafting pack |
 | [subprocessors.md](subprocessors.md) | `subprocessors` / `/en/legal/subprocessors` | Ported; final provider list and contracts still pending |
 | [call-consent-and-ai-disclosure.md](call-consent-and-ai-disclosure.md) | `call-consent` / `/en/legal/call-consent` | Ported; provisional; one of the three call-card consents |
 | [health-data-consent.md](health-data-consent.md) | `health-data-consent` / `/en/legal/health-data-consent` | Ported; provisional; one of the three call-card consents |
@@ -53,15 +60,18 @@ is not legal approval, counsel review or an acceptance record for final terms.
 The account-creation consent manifest remains privacy + terms only. The call-card consent
 manifest requires the three separate documents in the fixed order `call-consent`,
 `health-data-consent`, `call-transcript-consent`. Production startup now runs a strict
-read-only legal gate: it refuses while the registration identity fields are incomplete or
-any legal page is provisional, unresolved or not versioned/dated. With today's content,
+read-only legal gate: it requires the three known identity fields and refuses while any
+legal page is provisional, unresolved or not versioned/dated. With today's content,
 production startup is intentionally refused.
 
-## Non-negotiable placeholders to complete before publication
+## Drafting-pack placeholders and owner decision
 
-The owner supplied the company name and registered address. The following are still needed
-for a production imprint and for counsel/contracts. Replace every bracketed field and check
-the affected sentences before publishing:
+The owner supplied the company name, registered address and contact email. **Owner
+decision (2026-12-20):** the company-registration and legal fields below are not displayed
+on the public site and are no longer required by the production legal gate. They remain in
+this drafting pack and its bracketed placeholders as history; counsel should confirm the
+legal effect of omitting them from the public imprint. The remaining items are still
+needed for counsel/contracts or production:
 
 - **VAT number** and tax code (if different)
 - **REA number** and the Italian chamber/court of registration
@@ -129,7 +139,8 @@ These are not optional polish items.
 
 ## Publishing checklist
 
-- [ ] Final legal identity and all bracketed fields complete
+- [ ] Public legal identity (name, registered address, contact email) complete; owner
+  decision on registration fields recorded; counsel confirms the legal effect of omission
 - [ ] Counsel approval recorded for privacy, terms, cookie, imprint, subprocessors and all
   three call consents (call, health-data and transcript)
 - [ ] DPIA, DPO assessment, ROPA and processor DPAs/TIAs complete
