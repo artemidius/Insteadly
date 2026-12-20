@@ -239,24 +239,6 @@ func New(cfg config.Config) (*App, error) {
 	}
 	hub := events.NewHub(events.DefaultBuffer)
 
-	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, callFactory, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log)
-	if err != nil {
-		return nil, fmt.Errorf("storage: %w", err)
-	}
-	var notificationStore ports.NotificationStore
-	var notificationSource ports.NotificationSource
-	if factory, ok := callFactory.(ports.NotificationStoreFactory); ok {
-		notificationStore = factory.NotificationStore()
-		notificationSource = factory.NotificationSource()
-	}
-	var supportStore ports.SupportStore
-	if factory, ok := callFactory.(ports.SupportStoreFactory); ok {
-		supportStore = factory.SupportStore()
-	}
-	var privacyStore ports.DataPrivacyStore
-	if factory, ok := callFactory.(ports.DataPrivacyStoreFactory); ok {
-		privacyStore = factory.DataPrivacyStore()
-	}
 	telephony, webhooks, err := buildTelephony(cfg.Telephony, cfg.HTTP.PublicURL, log)
 	if err != nil {
 		return nil, fmt.Errorf("telephony: %w", err)
@@ -311,6 +293,29 @@ func New(cfg config.Config) (*App, error) {
 		if err := validateProductionLegal(publicSite); err != nil {
 			return nil, err
 		}
+	}
+	// Open storage only after the production legal gate. Production never auto-migrates:
+	// buildStorage verifies the exact compiled migration set, table count and clean-store
+	// state and refuses otherwise. Pending migrations belong to the controlled
+	// insteadly-migrate --apply path after an approved backup. Development keeps the
+	// startup migration behavior.
+	storage, schedulerStore, authStore, identityStore, directoryStore, callCardStore, creditStore, callFactory, storageCloser, err := buildStorage(context.Background(), cfg.Storage, log, cfg.Environment == "production")
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
+	var notificationStore ports.NotificationStore
+	var notificationSource ports.NotificationSource
+	if factory, ok := callFactory.(ports.NotificationStoreFactory); ok {
+		notificationStore = factory.NotificationStore()
+		notificationSource = factory.NotificationSource()
+	}
+	var supportStore ports.SupportStore
+	if factory, ok := callFactory.(ports.SupportStoreFactory); ok {
+		supportStore = factory.SupportStore()
+	}
+	var privacyStore ports.DataPrivacyStore
+	if factory, ok := callFactory.(ports.DataPrivacyStoreFactory); ok {
+		privacyStore = factory.DataPrivacyStore()
 	}
 	// Production notifications require the final versioned policy, an explicit
 	// owner/counsel approval record and final legal versions. The 7A legal gate above

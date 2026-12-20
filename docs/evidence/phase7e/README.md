@@ -241,3 +241,105 @@ mailbox or provider was contacted.
 | Final 7A terms/privacy versions and counsel sign-off | **BLOCKED** — shipped legal content remains provisional |
 | Deletion-confirmation legal decision / approved receipt design and copy | **BLOCKED** — only the safe no-post-deletion-email decision is implemented |
 | Production retention/export enabled path and any destructive production drill | **BLOCKED** — no production credentials, host access or data touched |
+
+---
+
+# Stage 7E PR4 — store, migrations, secrets and backups evidence
+
+**Scope:** Stage 7E PR4 code only. Production is not enabled: no production migration,
+restore, credential installation/rotation, backup timer/key/destination change or host
+operation was performed. The production database/host facts were not rechecked; the
+plan's 2026-12-20 baseline remains production Postgres 18 `insteadly_prod` at 1–16/44
+tables with local plain 14-day backups, the old demo/local service and provisional legal
+artifacts.
+
+## What is implemented (code, not approval)
+
+- `cmd/insteadly-migrate` controlled operator path: read-only `--check` requires the exact
+  compiled migration set (`1,2,4,...,18`; reserved version 3 absent), exact table count
+  (47 public base tables including `schema_migrations`) and zero clean-store markers;
+  read-only `--clean-store` prints counts only; explicit `--apply` requires a recorded
+  baseline with its exact table count and a clean store, applies only pending compiled
+  migrations transactionally, and re-verifies the exact final set, table count and clean
+  store. It refuses unknown applied sets and table-count drift rather than guessing.
+- Read-only `Store.CleanStoreCounts` counts demo/test accounts, test-mode purchases,
+  demo-seeded credit lots/ledger rows, call cards/requests/appointments/notifications and
+  synthetic directory practices/doctors. It selects no row content and never mutates.
+- `ExpectedMigrationVersions`/`ExpectedTableCount`/`ExpectedTableCountForVersions` record
+  the exact compiled and production-baseline sets; `insteadly-preflight` now reports the
+  expected/applied table count and clean-store state and fails on set, table-count or
+  clean-store drift.
+- Production app startup and Postgres operator CLIs no longer auto-migrate. The 7A legal
+  gate runs before storage is opened; production then calls the read-only
+  `Store.VerifyProductionReady` (exact compiled set, table count and clean-store markers)
+  and refuses otherwise. Development/test keeps startup migration behavior. Tests cover
+  production app startup and all Postgres CLI open paths against the 1-16/44 baseline
+  (refuse without applying), the compiled clean store (start/open), a dirty store, table
+  count drift and the legal gate preceding storage.
+- `pg-backup-encrypted.sh` / `pg-restore-encrypted.sh` add owner-supplied authenticated
+  encryption and off-site command capability. The owner supplies
+  `INSTEADLY_BACKUP_CRYPT_CMD` and `INSTEADLY_BACKUP_OFFSITE_CMD`; the crypt command must
+  provide `encrypt`/`verify`/`decrypt` with authenticated ciphertext (AEAD or a verified
+  MAC bound to the ciphertext). The wrappers verify the ciphertext before upload and
+  before decrypt/restore; tampered, wrong-key and missing-key restores fail closed with no
+  target change and no temporary plaintext. Encryption method/key custody, destination,
+  final retention and restore approval remain owner/ops gates and no value is invented.
+  Plain local backup/restore scripts remain as interim support and are not claimed as the
+  production exit. `pg-restore.sh` adds `--require-empty`; the encrypted wrapper always
+  fetches from off-site, verifies, decrypts into a private temp directory and restores
+  only into a fresh empty target.
+- Production runbooks updated: [production-migration.md](../../runbooks/production-migration.md)
+  (controlled checks and order), [backup-restore.md](../../runbooks/backup-restore.md)
+  (plain interim vs encrypted/off-site capability plus the Postgres 18 production restore
+  drill recipe), [secrets.md](../../runbooks/secrets.md) (ownership, presence/verification
+  and rotation without values), plus pilot/auth/cleanup expected-set references.
+- Local backup/restore tests now target genuinely separate fresh databases (the prior DSN
+  helper could silently reuse the source database) and verify the authenticated
+  encrypted/off-site path including tamper, wrong-key, missing-key, missing-command,
+  non-empty-target and no-secret-output refusals.
+
+## Local verification (all observed on this host, 2026-12-20)
+
+| Command | Result |
+|---|---|
+| `gofmt -l .` | clean |
+| `go vet ./...` | pass |
+| `go test -count=1 ./...` | pass |
+| `go test -race -count=1 ./...` | pass |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./...` | pass (testcontainers; includes Postgres 18 production startup/CLI migration-guard tests) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore/...` | pass (Postgres 16 local test image; plain and authenticated encrypted/off-site restore drills plus tamper/wrong-key/missing-key refusals) |
+| `cd web && npm run typecheck && npm test -- --run && npm run build` | pass (27 files, 168 tests; Vite build pass) |
+| `cd web && npx playwright test` | pass (131 tests, loopback fixtures only) |
+| `CGO_ENABLED=0 go build ./...` and `-tags webembed` binary build | pass |
+| `go list -deps ./internal/core/...` adapter check | pass (core imports no adapter) |
+
+Local synthetic Postgres 18 migration checks (temporary containers, no production
+credentials or data; automated by `cmd/insteadly-migrate`, `internal/app` and the CLI
+packages): applying migrations 1–16 and `schema_migrations` confirmed 44 tables;
+`insteadly-migrate --apply` moved the set to 1–18 with 47 tables and zero clean-store
+counts; `--check` returned `migration_check=ok`. A seeded demo/test account made
+`--clean-store`, `--check` and `--apply` refuse. Production app startup and every Postgres
+CLI open path refused the 1–16/44 baseline without applying migrations, opened the clean
+1–18/47 store, and refused the dirty store and table-count drift; the legal gate ran before
+storage. This is local synthetic evidence, not the production migration.
+
+The local host's `pg_dump` is Postgres 16, so the local backuprestore harness uses a
+Postgres 16 container; the production restore recipe in
+[backup-restore.md](../../runbooks/backup-restore.md) requires Postgres 18 client tools
+and a fresh Postgres 18 target and remains an owner-authorized drill. Local testcontainers
+are not production restore evidence.
+
+## Production host facts and blocked rows
+
+| Required input / exit item | Status |
+|---|---|
+| Owner authorization for the production migration window; production Postgres DSN/role | **BLOCKED** — no production migration/DSN credential used or created |
+| Confirm production baseline 1–16/44 and clean-store counts | **BLOCKED** — not rechecked; requires the owner-authorized read-only checks |
+| Apply 0017/0018 and verify exact 1–18/47 | **BLOCKED** — not run against production |
+| Backup encryption method/key custody, off-site destination, final retention | **BLOCKED** — configured as owner-supplied command capability only; no key/destination/retention invented |
+| Production Postgres 18 restore drill and restore approval | **BLOCKED** — recipe only; no production restore performed |
+| Production timer coverage of `insteadly_prod`, backup age/alerting and final retention | **BLOCKED** — owner/ops inputs; current local plain 14-day backup remains interim |
+| Production secret installation/rotation (Postgres, Firebase, Resend, Stripe, notification hash key, backup/off-site credentials) | **BLOCKED** — no credential installed, rotated or printed by this PR |
+
+No production host, database, backup destination, key or credential was touched. No
+production migration or restore was run, and 7E remains open.

@@ -92,26 +92,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	var store ports.DirectoryStore
-	switch cfg.Storage.Provider {
-	case "local":
-		store, err = local.New(cfg.Storage.Local.Dir)
-		if err != nil {
-			return err
-		}
-	case "postgres":
-		pg, openErr := postgres.New(ctx, postgres.Config{DSN: cfg.Storage.Postgres.DSN})
-		if openErr != nil {
-			return openErr
-		}
-		defer func() { _ = pg.Close() }()
-		if migrateErr := pg.Migrate(ctx); migrateErr != nil {
-			return migrateErr
-		}
-		store = pg
-	default:
-		return fmt.Errorf("unsupported storage provider %q", cfg.Storage.Provider)
+	store, closer, err := openDirectoryStore(ctx, cfg)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = closer.Close() }()
 	if err := store.ImportDirectory(ctx, runRecord, batch); err != nil {
 		return err
 	}
@@ -119,6 +104,41 @@ func run(args []string, stdout, stderr io.Writer) error {
 		runRecord.ID, len(batch.Practices), len(batch.Doctors), len(batch.Specialties))
 	return nil
 }
+
+// openDirectoryStore opens the configured directory store. Production verifies the
+// controlled compiled migration state and never auto-migrates; development/test keeps
+// the startup migration behavior.
+func openDirectoryStore(ctx context.Context, cfg config.Config) (ports.DirectoryStore, io.Closer, error) {
+	switch cfg.Storage.Provider {
+	case "local":
+		store, err := local.New(cfg.Storage.Local.Dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		return store, nopCloser{}, nil
+	case "postgres":
+		pg, err := postgres.New(ctx, postgres.Config{DSN: cfg.Storage.Postgres.DSN})
+		if err != nil {
+			return nil, nil, err
+		}
+		if cfg.Environment == "production" {
+			if err := pg.VerifyProductionReady(ctx); err != nil {
+				_ = pg.Close()
+				return nil, nil, err
+			}
+		} else if err := pg.Migrate(ctx); err != nil {
+			_ = pg.Close()
+			return nil, nil, err
+		}
+		return pg, pg, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported storage provider %q", cfg.Storage.Provider)
+	}
+}
+
+type nopCloser struct{}
+
+func (nopCloser) Close() error { return nil }
 
 // ioReader wraps a byte slice without importing bytes just for the reader.
 type byteReader struct {

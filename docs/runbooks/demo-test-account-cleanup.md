@@ -8,7 +8,7 @@ did not migrate the local demo store. Read the decision and risks in
 
 ## Non-negotiable preconditions
 
-- Production uses a **fresh Postgres store** migrated through `0013`, not a copy of
+- Production uses a **fresh Postgres store** migrated through `0018` (47 tables), not a copy of
   `./data` or the demo database. Demo credits, purchases, requests, appointments,
   transcripts, cards and the old test-phone marker must never be migrated.
 - The owner has explicitly authorized deletion or disabling of the synthetic Firebase
@@ -32,7 +32,7 @@ On the planned production database, using a read-only connection or `psql` with
 
 ```sql
 SELECT version FROM schema_migrations ORDER BY version;
--- expect {1,2,4,5,6,7,8,9,10,11,12,13}; version 3 is reserved and absent
+-- expect {1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}; version 3 is reserved and absent
 
 SELECT column_name FROM information_schema.columns
 WHERE table_name = 'users' AND column_name = 'test_phone_verified_at';

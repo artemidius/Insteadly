@@ -121,7 +121,12 @@ func openService() (*support.Service, io.Closer, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := pg.Migrate(ctx); err != nil {
+		if cfg.Environment == "production" {
+			if err := pg.VerifyProductionReady(ctx); err != nil {
+				_ = pg.Close()
+				return nil, nil, err
+			}
+		} else if err := pg.Migrate(ctx); err != nil {
 			_ = pg.Close()
 			return nil, nil, err
 		}

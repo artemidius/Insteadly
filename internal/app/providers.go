@@ -40,8 +40,10 @@ import (
 
 // buildStorage returns the order/blob storage, the scheduler store, the auth store, and a
 // closer for the durable handle. In postgres mode blobs stay on the local adapter (C5 does
-// not build a Postgres blob store), so Local.Dir remains required.
-func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, ports.DirectoryStore, ports.CallCardStore, ports.CreditStore, ports.CallStoreFactory, io.Closer, error) {
+// not build a Postgres blob store), so Local.Dir remains required. Development applies
+// pending migrations; production verifies the controlled compiled schema and never
+// migrates.
+func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger, production bool) (ports.Storage, ports.SchedulerStore, ports.AuthStore, ports.IdentityStore, ports.DirectoryStore, ports.CallCardStore, ports.CreditStore, ports.CallStoreFactory, io.Closer, error) {
 	switch c.Provider {
 	case "local":
 		store, err := local.New(c.Local.Dir)
@@ -60,7 +62,12 @@ func buildStorage(ctx context.Context, c config.Storage, log *slog.Logger) (port
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
-		if err := store.Migrate(openCtx); err != nil {
+		if production {
+			if err := store.VerifyProductionReady(openCtx); err != nil {
+				_ = store.Close()
+				return nil, nil, nil, nil, nil, nil, nil, nil, nil, err
+			}
+		} else if err := store.Migrate(openCtx); err != nil {
 			_ = store.Close()
 			return nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
