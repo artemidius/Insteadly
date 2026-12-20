@@ -1,7 +1,7 @@
-// Package demo is the production-importable deterministic Stage 6E translator. It
-// translates only the fixed mock-call script lines and its two parameterised lines
-// (practice name and confirmation reference). It has no network, model or credential;
-// the demo composition selects it only by demo.mode=mock.
+// Package demo is the deterministic Stage 6E translator. It is retained only as a test
+// fixture; production composition no longer selects it. It translates only the fixed
+// mock-call script lines and its two parameterised lines (practice name and confirmation
+// reference). It has no network, model or credential.
 package demo
 
 import (

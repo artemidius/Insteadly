@@ -1,7 +1,8 @@
-// Package demo is the production-importable Stage 6E demo directory dataset. It is the
-// "Demo data only — not a real directory" dataset selected only by demo.mode=mock while
-// the shipping catalogue is payment_test. The dataset is in-memory, read-only and never
-// imported into the real directory store. The shared synthetic reader and label
+// Package demo is the Stage 6E demo directory dataset. It is retained only as a test
+// fixture; production composition no longer selects it. It is the "Demo data only — not
+// a real directory" dataset for the payment-test fixture catalogue. The dataset is
+// in-memory, read-only and never imported into the real directory store. The shared
+// synthetic reader and label
 // validation keep its search/visibility semantics identical to the test fixture.
 //
 // Every practice and doctor is labelled synthetic_fixture with IsSynthetic=true, uses a

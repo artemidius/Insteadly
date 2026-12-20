@@ -9,7 +9,6 @@ import type {
   CreditWithdrawalRequest,
   CreditsCheckoutInput,
   CreditsCheckoutResponse,
-  DemoSeedResult,
   CreditsPacksResponse,
   CallCardFields,
   CallCardRequirements,
@@ -138,12 +137,6 @@ export const api = {
       body: JSON.stringify({ id_token: idToken }),
     })
     return body.user
-  },
-
-  // Demo-only first-run seed. The server returns 404 outside demo.mode=mock and requires
-  // the account session plus the verified-phone gate.
-  demoSeed(): Promise<DemoSeedResult> {
-    return request<DemoSeedResult>('/api/v1/demo/seed', { method: 'POST' })
   },
 
   consents(): Promise<ConsentsResponse> {

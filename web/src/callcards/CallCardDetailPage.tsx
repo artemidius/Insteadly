@@ -37,9 +37,8 @@ function StopCallCardSummary({ card }: { card: CallCard }) {
 export function CallCardDetailPage() {
   const { t } = useI18n()
   const { navigate } = useRouter()
-  const { user, config } = useAuth()
+  const { user } = useAuth()
   const phoneReady = phoneRequirementMet(user)
-  const demoMode = config?.demo?.mode === 'mock'
   const [card, setCard] = useState<CallCard | null>(null)
   const [requirements, setRequirements] = useState<CallCardRequirements | null>(null)
   const [loading, setLoading] = useState(true)
@@ -148,11 +147,6 @@ export function CallCardDetailPage() {
               <section className="confirm-panel" aria-labelledby="confirm-heading">
                 <h2 id="confirm-heading">{t('card_review_title')}</h2>
                 <p>{t('card_review_body')}</p>
-                {demoMode && (
-                  <p className="notice" data-testid="card-consent-demo-note">
-                    {t('card_consent_demo_note')}
-                  </p>
-                )}
                 {requirements && !requirements.legal.ready ? (
                   <div role="note" className="notice">
                     <h3>{t('legal_unavailable_title')}</h3>

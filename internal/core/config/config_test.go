@@ -223,7 +223,8 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"call_packs.live_prices_configured", "call_packs.tax_treatment",
 		"call_packs.stripe_tax", "call_packs.invoice_creation",
 		"call_packs.tax_display_configured", "call_packs.product_tax_code_configured",
-		"call_packs.live_webhook_secret", "catalogue.mode", "demo.mode",
+		"call_packs.pre_call_notice_configured",
+		"call_packs.live_webhook_secret", "catalogue.mode",
 		"stripe.credits_webhook_secret",
 		"calls.enabled", "calls.tick", "calls.max_concurrent", "calls.max_candidates",
 		"calls.lease", "calls.window_horizon_days",
@@ -915,6 +916,7 @@ func TestFirebaseEnvironmentAndMethods(t *testing.T) {
 func productionFirebaseEnv() []string {
 	env := append([]string{}, firebaseEnv()...)
 	env = replaceEnv(env, "INSTEADLY_ENVIRONMENT=production")
+	env = replaceEnv(env, "INSTEADLY_AUTH_METHODS=password,google")
 	env = replaceEnv(env, "INSTEADLY_STORAGE_PROVIDER=postgres")
 	env = replaceEnv(env, "INSTEADLY_POSTGRES_DSN=postgres://insteadly:test@127.0.0.1:5432/insteadly?sslmode=disable")
 	env = replaceEnv(env, "INSTEADLY_HTTP_PUBLIC_URL=https://insteadly.example.test")
@@ -953,7 +955,7 @@ func TestProductionRequiresFirebaseAndRejectsEmulator(t *testing.T) {
 			t.Errorf("production/%s err = %v", mode, err)
 		}
 	}
-	env := append(firebaseEnv(), "INSTEADLY_ENVIRONMENT=production",
+	env := append(productionFirebaseEnv(),
 		"FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099")
 	_, err := load("", env)
 	if err == nil || !strings.Contains(err.Error(), "emulator") {

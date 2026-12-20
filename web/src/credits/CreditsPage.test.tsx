@@ -86,9 +86,10 @@ function installFetch(
     packsErrorCode?: string
     purchaseStatus?: string
     packs?: (typeof serverPack)[]
-    markets?: { id: string; city: string; available: boolean }[]
+    markets?: { id: string; city: string; available: boolean; checkout_available?: boolean }[]
     phoneVerified?: boolean
-    testMode?: boolean
+    temporaryCheckout?: boolean
+    preCallNotice?: string
     taxDisplay?: string
     invoiceURL?: string
     withdrawalsAvailable?: boolean
@@ -105,6 +106,18 @@ function installFetch(
         auth: { mode: 'firebase', available: true, methods: ['password'], firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
         legal: { ready: false, required: [] },
         analytics: { provider: 'off', measurement_id: '' },
+        ...(options.temporaryCheckout
+          ? {
+              operations: {
+                account_export: false,
+                account_deletion: true,
+                support_intake: false,
+                calls_available: false,
+                temporary_checkout_only: true,
+                pre_call_notice: options.preCallNotice ?? '',
+              },
+            }
+          : {}),
       })
     }
     if (url.endsWith('/api/v1/auth/me')) {
@@ -112,7 +125,7 @@ function installFetch(
     }
     if (url.endsWith('/api/v1/public/markets')) {
       const markets = options.markets ?? [{ id: 'at-vienna', city: 'Vienna', available: true }]
-      return json({ markets: markets.map((market) => ({ id: market.id, country_code: 'AT', city: market.city, city_slug: market.id, timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de'], available: market.available })) })
+      return json({ markets: markets.map((market) => ({ id: market.id, country_code: 'AT', city: market.city, city_slug: market.id, timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de'], available: market.available, checkout_available: market.checkout_available ?? false })) })
     }
     if (url.includes('/api/v1/credits/packs')) {
       if (options.packsStatus) {
@@ -120,9 +133,9 @@ function installFetch(
       }
       return json({
         packs: options.packs ?? [serverPack],
-        ...(options.testMode === false ? {} : { test_mode: true }),
         checkout_available: true,
         ...(options.taxDisplay ? { tax_display: options.taxDisplay } : {}),
+        ...(options.preCallNotice ? { pre_call_notice: options.preCallNotice } : {}),
       })
     }
     if (url.endsWith('/api/v1/credits/balance')) {
@@ -169,13 +182,12 @@ afterEach(() => {
 })
 
 describe('CreditsPage', () => {
-  it('renders server-sourced pack facts, test-mode banner, balance, ledger and purchase receipt', async () => {
+  it('renders server-sourced pack facts, balance, ledger and purchase receipt', async () => {
     installFetch()
     renderCredits()
     expect(await screen.findByRole('heading', { name: 'Call credits' })).toBeInTheDocument()
-    expect(await screen.findByText(/Test mode: payments use Stripe test mode/)).toBeInTheDocument()
     expect((await screen.findAllByText(/server-pack/)).length).toBeGreaterThan(0)
-    expect(screen.getByText('fixture-version')).toBeInTheDocument()
+    expect(await screen.findByText('fixture-version')).toBeInTheDocument()
     expect(screen.getByText('Included')).toBeInTheDocument()
     expect(await screen.findByText('Active')).toBeInTheDocument()
     expect(screen.getByText('Grant')).toBeInTheDocument()
@@ -273,11 +285,28 @@ describe('CreditsPage', () => {
     expect(screen.getByText('View receipt')).toHaveAttribute('href', 'https://receipt.test/pur-1')
   })
 
+  it('shows the owner pre-call notice and allows the scoped checkout without a phone', async () => {
+    installFetch({
+      temporaryCheckout: true,
+      phoneVerified: false,
+      preCallNotice: 'Owner-approved pre-call notice',
+      markets: [{ id: 'at-vienna', city: 'Vienna', available: false, checkout_available: true }],
+    })
+    renderCredits()
+    expect(await screen.findByTestId('pre-call-notice')).toHaveTextContent('Owner-approved pre-call notice')
+    expect(await screen.findByRole('option', { name: /Vienna/ })).toBeInTheDocument()
+    expect(screen.queryByText(/Verify your phone in your account before buying/)).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Buy' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: 'Refund and withdrawal policy' })).toHaveAttribute(
+      'href',
+      '/en/refund-and-withdrawal',
+    )
+  })
+
   it('renders a live purchase path without test notices or provisional copy and shows provider invoice data', async () => {
-    installFetch({ testMode: false, taxDisplay: 'Approved synthetic live tax display', invoiceURL: 'https://invoice.test/pur-1' })
+    installFetch({ taxDisplay: 'Approved synthetic live tax display', invoiceURL: 'https://invoice.test/pur-1' })
     renderCredits()
     expect(await screen.findByText('Approved synthetic live tax display')).toBeInTheDocument()
-    expect(screen.queryByText(/Test mode: payments use Stripe test mode/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Credit and refund terms are provisional/)).not.toBeInTheDocument()
     expect(screen.queryByText('Included')).not.toBeInTheDocument()
     const invoice = await screen.findByRole('link', { name: 'View invoice' })
@@ -286,7 +315,7 @@ describe('CreditsPage', () => {
   })
 
   it('does not render an invoice link without provider invoice data', async () => {
-    installFetch({ testMode: false })
+    installFetch()
     renderCredits()
     await screen.findByRole('heading', { name: 'Call credits' })
     expect(screen.queryByRole('link', { name: 'View invoice' })).not.toBeInTheDocument()
@@ -424,7 +453,7 @@ describe('CreditsPage', () => {
         return json({ markets: [{ id: 'at-vienna', country_code: 'AT', city: 'Vienna', city_slug: 'at-vienna', timezone: 'Europe/Vienna', phone_country_code: '+43', currency: 'EUR', call_languages: ['de'], available: true }] })
       }
       if (url.includes('/api/v1/credits/packs')) {
-        return json({ packs: [serverPack], test_mode: true, checkout_available: true })
+        return json({ packs: [serverPack], checkout_available: true })
       }
       if (url.endsWith('/api/v1/credits/balance')) {
         return json({ ...balance, held: 0, withdrawals_available: true })

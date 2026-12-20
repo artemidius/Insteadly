@@ -7,15 +7,16 @@ import { useRouter } from '../router'
 interface NavItem {
   href: string
   labelKey: string
+  callsOnly?: boolean
 }
 
 const navItems: NavItem[] = [
   { href: '/app/', labelKey: 'nav_overview' },
-  { href: '/app/search', labelKey: 'nav_search' },
-  { href: '/app/call-cards', labelKey: 'nav_call_cards' },
-  { href: '/app/requests', labelKey: 'nav_requests' },
+  { href: '/app/search', labelKey: 'nav_search', callsOnly: true },
+  { href: '/app/call-cards', labelKey: 'nav_call_cards', callsOnly: true },
+  { href: '/app/requests', labelKey: 'nav_requests', callsOnly: true },
   { href: '/app/credits', labelKey: 'nav_credits' },
-  { href: '/app/appointments', labelKey: 'nav_appointments' },
+  { href: '/app/appointments', labelKey: 'nav_appointments', callsOnly: true },
   { href: '/app/notifications', labelKey: 'nav_notifications' },
 ]
 
@@ -30,6 +31,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout, config } = useAuth()
   const { t, locale } = useI18n()
   const { path, navigate } = useRouter()
+  const callsAvailable = config?.operations?.calls_available !== false
+  const visibleNavItems = navItems.filter((item) => callsAvailable || !item.callsOnly)
   const [navOpen, setNavOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const navButtonRef = useRef<HTMLButtonElement>(null)
@@ -128,7 +131,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label={t('nav_primary')}
           >
             <ul>
-              {navItems.map((item) => (
+              {visibleNavItems.map((item) => (
                 <li key={item.href}>
                   <a
                     className="ds-nav__link"
@@ -192,17 +195,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </div>
-        {config?.demo?.mode === 'mock' && (
-          <div
-            className="ds-notice ds-notice--warning app-shell__banner"
-            role="note"
-            data-testid="demo-banner"
-          >
-            <p>
-              <strong>{t('demo_banner_title')}</strong> {t('demo_banner_body')}
-            </p>
-          </div>
-        )}
         {user && !user.email_verified && (
           <div className="ds-notice ds-notice--warning app-shell__banner" role="note">
             <p>{t('verify_email_banner')}</p>

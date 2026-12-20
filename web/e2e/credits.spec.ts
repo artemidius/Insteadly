@@ -53,11 +53,9 @@ test('public pricing CTA leads to the preselected test-mode purchase, balance, l
 
   await page.goto('/en/pricing')
   await expect(page.getByRole('heading', { name: 'Pricing' })).toBeVisible()
-  await expect(page.getByText(/Test mode: pricing and checkout use Stripe test mode only/)).toBeVisible()
   await page.locator('a[href="/app/credits?pack=calls-5"]').click()
   await expect(page).toHaveURL(/\/app\/credits\?pack=calls-5$/)
   await expect(page.getByRole('heading', { name: 'Call credits' })).toBeVisible()
-  await expect(page.getByText(/Test mode: payments use Stripe test mode/)).toBeVisible()
   const selectedRow = page.locator('tr.credits-pack-selected')
   await expect(selectedRow).toContainText('5')
   const buy = selectedRow.getByRole('button', { name: 'Buy' })

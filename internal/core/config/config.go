@@ -46,7 +46,6 @@ type Config struct {
 	CallCards       CallCards
 	CallPacks       CallPacks
 	Catalogue       Catalogue
-	Demo            Demo
 	Calls           Calls
 	Transcript      Transcript
 	Translator      Translator
@@ -290,6 +289,7 @@ type CallPacks struct {
 	InvoiceCreation                string // "enabled" | "disabled" required in live
 	TaxDisplay                     string // owner/counsel-approved live tax display text
 	ProductTaxCode                 string // approved Stripe product tax code for live tax
+	PreCallNotice                  string // owner-approved temporary pre-call/credit-use notice
 }
 
 // LivePriceIDs returns the explicit offer -> live Price binding map. Missing values stay
@@ -308,15 +308,6 @@ func (c CallPacks) LivePriceIDs() map[string]string {
 // the same seed. Neither is selectable per request.
 type Catalogue struct {
 	Mode string // "shipping" | "payment_test" | "live"
-}
-
-// Demo selects the dev-only mock customer-flow composition. Mode "off" is the default:
-// the shipping product is composed. "mock" is development-only, requires the 6D
-// payment_test catalogue and refuses real providers. It is never a production selector.
-// The mode forces the mock call runner, scheduler, transcript and in-app notifications
-// at composition; no second catalogue or real provider is selectable.
-type Demo struct {
-	Mode string // "off" | "mock"
 }
 
 // Calls configures the Stage 4A call-request scheduler. Enabled is the master feature
@@ -472,7 +463,6 @@ var (
 	intakeAssistantProviders   = []string{"off", "openai", "deepseek"}
 	callPackModes              = []string{"disabled", "test", "live"}
 	catalogueModes             = []string{"shipping", "payment_test", "live"}
-	demoModes                  = []string{"off", "mock"}
 	notifyChannels             = []string{"email", "sms"}
 	translatorProviders        = []string{"off", "openai", "deepseek"}
 	notificationEmailProviders = []string{"off", "log", "resend"}
@@ -595,9 +585,6 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateLaunch(); err != nil {
-		return err
-	}
-	if err := c.validateDemo(); err != nil {
 		return err
 	}
 	if err := c.validateCatalogue(); err != nil {
@@ -1015,6 +1002,13 @@ func (c Config) validateAuth() error {
 		}
 		seen[method] = struct{}{}
 	}
+	if environment == "production" {
+		for method := range seen {
+			if method != "password" && method != "google" {
+				return fmt.Errorf("config: auth.methods: production only admits live-verified password and google, not %q", method)
+			}
+		}
+	}
 	if mode == "firebase" {
 		if len(c.Auth.Methods) == 0 {
 			return fmt.Errorf("config: auth.methods: at least one method is required in firebase mode")
@@ -1172,6 +1166,9 @@ func (c Config) validateLiveCallPacks(environment string) error {
 	if strings.TrimSpace(c.CallPacks.TaxDisplay) == "" {
 		return fmt.Errorf("config: call_packs mode live requires an approved tax_display")
 	}
+	if strings.TrimSpace(c.Launch.AuthorizationFile) != "" && strings.TrimSpace(c.CallPacks.PreCallNotice) == "" {
+		return fmt.Errorf("config: temporary launch checkout requires an owner-approved call_packs.pre_call_notice")
+	}
 	return nil
 }
 
@@ -1214,7 +1211,8 @@ func (c Config) hasLiveOnlyPackInputs() bool {
 		strings.TrimSpace(c.CallPacks.StripeTax) != "" ||
 		strings.TrimSpace(c.CallPacks.InvoiceCreation) != "" ||
 		strings.TrimSpace(c.CallPacks.TaxDisplay) != "" ||
-		strings.TrimSpace(c.CallPacks.ProductTaxCode) != ""
+		strings.TrimSpace(c.CallPacks.ProductTaxCode) != "" ||
+		strings.TrimSpace(c.CallPacks.PreCallNotice) != ""
 }
 
 // isLiveStripeKey accepts a live-scoped secret or restricted key. Restricted keys let the
@@ -1232,54 +1230,6 @@ func validateLivePublicURL(raw string) error {
 	}
 	if err := validatePublicURL(raw); err != nil {
 		return err
-	}
-	return nil
-}
-
-// validateDemo enforces the dev-only mock customer-flow boundary. The mode is a single
-// selector: it requires 6D's payment_test catalogue (no second catalogue exists), refuses
-// production and refuses every real provider so a misplaced credential cannot produce
-// real egress while the UI promises mock data. Calls are forced by the composition, not
-// refused here; the mock runner is the only call path in the mode. Non-mock configs are
-// unchanged.
-func (c Config) validateDemo() error {
-	mode := strings.TrimSpace(c.Demo.Mode)
-	if mode == "" {
-		mode = "off"
-	}
-	if err := checkEnum("demo.mode", mode, demoModes); err != nil {
-		return err
-	}
-	if mode != "mock" {
-		return nil
-	}
-	environment := c.Environment
-	if environment == "" {
-		environment = "development"
-	}
-	if environment == "production" {
-		return fmt.Errorf("config: demo.mode=mock is refused in production")
-	}
-	if strings.TrimSpace(c.Catalogue.Mode) != "payment_test" {
-		return fmt.Errorf("config: demo.mode=mock requires catalogue.mode=payment_test (Stage 6D payment-test catalogue)")
-	}
-	if c.Telephony.Provider != "stub" {
-		return fmt.Errorf("config: demo.mode=mock refuses a real telephony provider %q (use stub)", c.Telephony.Provider)
-	}
-	if c.STT.Provider != "stub" {
-		return fmt.Errorf("config: demo.mode=mock refuses a real STT provider %q (use stub)", c.STT.Provider)
-	}
-	if c.TTS.Provider != "stub" {
-		return fmt.Errorf("config: demo.mode=mock refuses a real TTS provider %q (use stub)", c.TTS.Provider)
-	}
-	if c.Dialogue.Provider != "stub" {
-		return fmt.Errorf("config: demo.mode=mock refuses a real dialogue provider %q (use stub)", c.Dialogue.Provider)
-	}
-	if c.Translator.Provider != "" && c.Translator.Provider != "off" {
-		return fmt.Errorf("config: demo.mode=mock refuses the real translator provider %q", c.Translator.Provider)
-	}
-	if c.IntakeAssistant.Provider != "" && c.IntakeAssistant.Provider != "off" {
-		return fmt.Errorf("config: demo.mode=mock refuses the external intake provider %q (the deterministic demo assistant is used)", c.IntakeAssistant.Provider)
 	}
 	return nil
 }
@@ -1318,7 +1268,7 @@ func (c Config) validateCatalogue() error {
 		if strings.TrimSpace(c.HTTP.PublicURL) == "" {
 			return fmt.Errorf("config: catalogue.mode=payment_test requires http.public_url")
 		}
-		if c.Calls.Enabled && strings.TrimSpace(c.Demo.Mode) != "mock" {
+		if c.Calls.Enabled {
 			return fmt.Errorf("config: catalogue.mode=payment_test is refused while calls are enabled")
 		}
 		return nil
@@ -1785,9 +1735,9 @@ func (c Config) Summary() map[string]any {
 		"call_packs.invoice_creation":             c.CallPacks.InvoiceCreation,
 		"call_packs.tax_display_configured":       strings.TrimSpace(c.CallPacks.TaxDisplay) != "",
 		"call_packs.product_tax_code_configured":  strings.TrimSpace(c.CallPacks.ProductTaxCode) != "",
+		"call_packs.pre_call_notice_configured":   strings.TrimSpace(c.CallPacks.PreCallNotice) != "",
 		"call_packs.live_webhook_secret":          redacted(c.CallPacks.StripeCreditsLiveWebhookSecret),
 		"catalogue.mode":                          c.Catalogue.Mode,
-		"demo.mode":                               c.Demo.Mode,
 		"calls.enabled":                           c.Calls.Enabled,
 		"calls.tick":                              c.Calls.Tick.String(),
 		"calls.max_concurrent":                    c.Calls.MaxConcurrent,

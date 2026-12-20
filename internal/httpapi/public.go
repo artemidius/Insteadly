@@ -40,6 +40,9 @@ type publicMarket struct {
 	Currency         string   `json:"currency"`
 	CallLanguages    []string `json:"call_languages"`
 	Available        bool     `json:"available"`
+	// CheckoutAvailable is true only for the exact temporary at-vienna credit
+	// checkout scope. It never makes the market call-available.
+	CheckoutAvailable bool `json:"checkout_available,omitempty"`
 }
 
 type publicMarketsResponse struct {
@@ -101,16 +104,23 @@ func (a *API) publicMarkets(w http.ResponseWriter, r *http.Request) {
 		if languages == nil {
 			languages = []string{}
 		}
+		checkoutAvailable := false
+		if a.app != nil && a.app.TemporaryCheckoutOnly && market.ID == catalogue.TemporaryCheckoutMarketID {
+			if _, packs, err := a.catalogue.ActiveTemporaryCheckoutPacks(r.Context(), market.ID, a.now()); err == nil && len(packs) == 3 {
+				checkoutAvailable = true
+			}
+		}
 		resp.Markets = append(resp.Markets, publicMarket{
-			ID:               market.ID,
-			CountryCode:      market.CountryCode,
-			City:             market.City,
-			CitySlug:         market.CitySlug,
-			Timezone:         market.Timezone,
-			PhoneCountryCode: market.PhoneCountryCode,
-			Currency:         market.Currency,
-			CallLanguages:    languages,
-			Available:        market.Enabled && market.Gates.All(),
+			ID:                market.ID,
+			CountryCode:       market.CountryCode,
+			City:              market.City,
+			CitySlug:          market.CitySlug,
+			Timezone:          market.Timezone,
+			PhoneCountryCode:  market.PhoneCountryCode,
+			Currency:          market.Currency,
+			CallLanguages:     languages,
+			Available:         market.Enabled && market.Gates.All(),
+			CheckoutAvailable: checkoutAvailable,
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)

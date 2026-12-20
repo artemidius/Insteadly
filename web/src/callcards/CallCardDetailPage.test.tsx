@@ -53,7 +53,6 @@ describe('CallCardDetailPage confirmation', () => {
         return json({
           locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
           default_locale: 'en',
-          demo: { mode: 'mock' },
           auth: { mode: 'firebase', available: true, methods: ['password'], firebase: { project_id: 'demo', api_key: 'key', auth_domain: 'demo.test', app_id: 'app', emulator_host: null } },
           legal: { ready: false, required: [] },
           analytics: { provider: 'off', measurement_id: '' },
@@ -91,8 +90,6 @@ describe('CallCardDetailPage confirmation', () => {
     )
     expect(await screen.findByRole('heading', { name: 'Edit call card' })).toBeInTheDocument()
     expect(await screen.findByTestId('card-synthetic-banner')).toHaveTextContent('Demo data — not real practices')
-    expect(await screen.findByTestId('assistant-demo-label')).toHaveTextContent('Demo assistant')
-    expect(await screen.findByTestId('card-consent-demo-note')).toHaveTextContent('provisional placeholders')
     expect(screen.getAllByText(/Availability is confirmed by calling/).length).toBeGreaterThan(0)
     const confirmButton = await screen.findByRole('button', { name: 'Review and confirm' })
     const review = await screen.findByLabelText('I reviewed this call card revision.')

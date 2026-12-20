@@ -87,27 +87,27 @@ func (a *API) routes() *http.ServeMux {
 
 	// Stage 3A directory routes: authenticated account only (phone not required). Search
 	// text is in the POST body, never in the URL or logs; no public directory route exists.
-	mux.HandleFunc("POST /api/v1/directory/search", noStore(a.requireAccountSession(a.rateLimited("general", a.directorySearch))))
-	mux.HandleFunc("GET /api/v1/directory/practices/{id}", noStore(a.requireAccountSession(a.rateLimited("general", a.directoryPractice))))
+	mux.HandleFunc("POST /api/v1/directory/search", noStore(a.callSurface(a.requireAccountSession(a.rateLimited("general", a.directorySearch)))))
+	mux.HandleFunc("GET /api/v1/directory/practices/{id}", noStore(a.callSurface(a.requireAccountSession(a.rateLimited("general", a.directoryPractice)))))
 
 	// Stage 3A call-card/request/assistant routes require a Firebase account session AND
 	// the server-verified phone. They fail closed in off/cookie modes via the account
 	// middleware and never accept a client phone flag.
-	mux.HandleFunc("GET /api/v1/call-cards/requirements", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.callCardRequirements))))
-	mux.HandleFunc("POST /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.createCallCard))))
-	mux.HandleFunc("GET /api/v1/call-cards", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.listCallCards))))
-	mux.HandleFunc("GET /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.getCallCard))))
-	mux.HandleFunc("PUT /api/v1/call-cards/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.updateCallCard))))
-	mux.HandleFunc("POST /api/v1/call-cards/{id}/confirm", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.confirmCallCard))))
-	mux.HandleFunc("POST /api/v1/intake/assistant/drafts", noStore(a.requireAccountSession(a.requireVerifiedPhone(a.rateLimited("intake", a.assistantDraft)))))
-	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.listCallRequests))))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.getCallRequest))))
-	mux.HandleFunc("POST /api/v1/call-requests/{id}/cancel", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.cancelCallRequest))))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.callRequestEvents))))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript", noStore(a.accountWithVerifiedPhone(a.rateLimited("transcript", a.getCallRequestTranscript))))
-	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript/stream", noStore(a.accountWithVerifiedPhone(a.rateLimited("transcript", a.callRequestTranscriptEvents))))
-	mux.HandleFunc("GET /api/v1/appointments", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.listAppointments))))
-	mux.HandleFunc("GET /api/v1/appointments/{id}", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.getAppointment))))
+	mux.HandleFunc("GET /api/v1/call-cards/requirements", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.callCardRequirements)))))
+	mux.HandleFunc("POST /api/v1/call-cards", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.createCallCard)))))
+	mux.HandleFunc("GET /api/v1/call-cards", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.listCallCards)))))
+	mux.HandleFunc("GET /api/v1/call-cards/{id}", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.getCallCard)))))
+	mux.HandleFunc("PUT /api/v1/call-cards/{id}", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.updateCallCard)))))
+	mux.HandleFunc("POST /api/v1/call-cards/{id}/confirm", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.confirmCallCard)))))
+	mux.HandleFunc("POST /api/v1/intake/assistant/drafts", noStore(a.callSurface(a.requireAccountSession(a.requireVerifiedPhone(a.rateLimited("intake", a.assistantDraft))))))
+	mux.HandleFunc("GET /api/v1/call-requests", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.listCallRequests)))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.getCallRequest)))))
+	mux.HandleFunc("POST /api/v1/call-requests/{id}/cancel", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.cancelCallRequest)))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/events", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.callRequestEvents)))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("transcript", a.getCallRequestTranscript)))))
+	mux.HandleFunc("GET /api/v1/call-requests/{id}/transcript/stream", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("transcript", a.callRequestTranscriptEvents)))))
+	mux.HandleFunc("GET /api/v1/appointments", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.listAppointments)))))
+	mux.HandleFunc("GET /api/v1/appointments/{id}", noStore(a.callSurface(a.accountWithVerifiedPhone(a.rateLimited("general", a.getAppointment)))))
 
 	// Stage 5A notification centre/preferences: owner account session, safe fields only.
 	mux.HandleFunc("GET /api/v1/notifications", noStore(a.requireAccountSession(a.rateLimited("account", a.listNotifications))))
@@ -125,8 +125,8 @@ func (a *API) routes() *http.ServeMux {
 	// no-store/nosniff, fail closed when support is disabled.
 	mux.HandleFunc("GET /api/v1/support/me", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportMe))))
 	mux.HandleFunc("GET /api/v1/support/grants", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportGrants))))
-	mux.HandleFunc("GET /api/v1/support/call-requests/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCallRequest))))
-	mux.HandleFunc("GET /api/v1/support/call-requests/{id}/transcript", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCallRequestTranscript))))
+	mux.HandleFunc("GET /api/v1/support/call-requests/{id}", noSniffNoStore(a.callSurface(a.requireAccountSession(a.rateLimited("support", a.supportCallRequest)))))
+	mux.HandleFunc("GET /api/v1/support/call-requests/{id}/transcript", noSniffNoStore(a.callSurface(a.requireAccountSession(a.rateLimited("support", a.supportCallRequestTranscript)))))
 	mux.HandleFunc("GET /api/v1/support/purchases/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportPurchase))))
 	mux.HandleFunc("GET /api/v1/support/credit-lots/{id}", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportCreditLot))))
 	mux.HandleFunc("GET /api/v1/support/audit", noSniffNoStore(a.requireAccountSession(a.rateLimited("support", a.supportAudit))))
@@ -141,7 +141,13 @@ func (a *API) routes() *http.ServeMux {
 	// Stage 3B credit routes: owner account session; checkout also requires verified
 	// phone. Pack facts and prices come from the server catalogue; no Stripe IDs leak.
 	mux.HandleFunc("GET /api/v1/credits/packs", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPacks))))
-	mux.HandleFunc("POST /api/v1/credits/checkout", noStore(a.requireAccountSession(a.requireVerifiedPhone(a.rateLimited("checkout", a.creditsCheckout)))))
+	checkoutHandler := a.requireVerifiedPhone(a.rateLimited("checkout", a.creditsCheckout))
+	if a.app != nil && a.app.TemporaryCheckoutOnly {
+		// The temporary launch does not require phone verification for a credit
+		// purchase; account/session authentication remains mandatory.
+		checkoutHandler = a.rateLimited("checkout", a.creditsCheckout)
+	}
+	mux.HandleFunc("POST /api/v1/credits/checkout", noStore(a.requireAccountSession(checkoutHandler)))
 	mux.HandleFunc("GET /api/v1/credits/balance", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsBalance))))
 	mux.HandleFunc("GET /api/v1/credits/ledger", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsLedger))))
 	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchases))))
@@ -157,13 +163,9 @@ func (a *API) routes() *http.ServeMux {
 		mux.HandleFunc("POST /api/v1/credits/purchases/{id}/withdrawal-requests", notFound)
 	}
 
-	// Stage 6E first-run demo seed: only registered in demo.mode=mock. It shares the
-	// call-card session + verified-phone gate and has no client-supplied body/ids/amounts.
-	if a.app != nil && a.app.DemoSeeder != nil && a.cfg.Demo.Mode == "mock" {
-		mux.HandleFunc("POST /api/v1/demo/seed", noStore(a.accountWithVerifiedPhone(a.rateLimited("general", a.demoSeed))))
-	} else {
-		mux.HandleFunc("POST /api/v1/demo/seed", notFound)
-	}
+	// The 6E demo seed route is retired. Keep an explicit JSON 404 so a stale client
+	// never receives the SPA fallback or a confusing 405.
+	mux.HandleFunc("POST /api/v1/demo/seed", notFound)
 
 	// Stage 2 account routes use their own fail-closed middleware, never sessionAuth.
 	mux.HandleFunc("POST /api/v1/account/identity-sync", noStore(a.requireAccountSession(a.rateLimited("account", a.identitySync))))
@@ -186,7 +188,7 @@ func (a *API) routes() *http.ServeMux {
 	// C5 orchestration surface. Place-call is an eligibility endpoint, never a direct
 	// dial: the scheduler picks the order up on its next tick. It stays API-key-gated and
 	// is deliberately not the user payment path.
-	mux.HandleFunc("POST /api/v1/orders/{id}/call", a.apiKeyAuth(a.callOrder))
+	mux.HandleFunc("POST /api/v1/orders/{id}/call", a.callSurface(a.apiKeyAuth(a.callOrder)))
 
 	// Read-only public catalogue/market projections. No auth, no writes, no CORS.
 	mux.HandleFunc("GET /api/v1/public/catalogue", a.publicCatalogue)
@@ -239,6 +241,17 @@ func (a *API) routes() *http.ServeMux {
 		mux.Handle("GET /", publicNotFound())
 	}
 	return mux
+}
+
+// callSurface is the Stage 7F server-side shutdown for the call, directory, intake and
+// transcript surfaces. When the temporary checkout-only scope is active the route is
+// replaced by an explicit JSON 404 before any session/phone middleware runs, so no
+// handler, row read or create path is reachable.
+func (a *API) callSurface(handler http.HandlerFunc) http.HandlerFunc {
+	if a.app != nil && a.app.TemporaryCheckoutOnly {
+		return notFound
+	}
+	return handler
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {

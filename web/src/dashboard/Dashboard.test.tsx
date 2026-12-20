@@ -204,81 +204,27 @@ describe('Dashboard', () => {
     expect(await screen.findByText('No expiring credits')).toBeInTheDocument()
   })
 
-  it('seeds demo data once per demo user and refreshes the dashboard afterwards', async () => {
-    window.sessionStorage.clear()
-    let seedCalls = 0
-    let requestsAfterSeed = 0
-    const config = { ...makeConfig(), demo: { mode: 'mock' as const } }
-    const fetchMock = renderDashboard(
-      { ...testUser, phone_verified: true, phone_number: '+99900000000' },
-      {
-        ...emptyRoutes,
-        '/api/v1/demo/seed': () => {
-          seedCalls += 1
-          if (seedCalls > 1) requestsAfterSeed += 1
-          return json({ request_id: 'r'.repeat(32), already_seeded: false })
-        },
+  it('does not load or expose call actions when the server reports calls unavailable', async () => {
+    const config = {
+      ...makeConfig(),
+      operations: {
+        account_export: false,
+        account_deletion: true,
+        support_intake: false,
+        calls_available: false,
+        temporary_checkout_only: true,
+        pre_call_notice: 'Owner-approved pre-call notice',
       },
-      config,
-    )
+    }
+    const fetchMock = renderDashboard(testUser, emptyRoutes, config)
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument()
-    await waitFor(() => expect(seedCalls).toBe(1))
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/v1/call-requests')).length).toBeGreaterThanOrEqual(2),
-    )
-    expect(requestsAfterSeed).toBe(0)
-    // A remount in the same browser session does not seed again.
-    document.body.innerHTML = ''
-    render(
-      <AuthProvider>
-        <RouterProvider>
-          <I18nProvider serverLocales={config.locales}>
-            <Dashboard />
-          </I18nProvider>
-        </RouterProvider>
-      </AuthProvider>,
-    )
-    await waitFor(() => expect(seedCalls).toBe(1))
-  })
-
-  it('shows a retryable non-blocking notice when the demo seed fails', async () => {
-    window.sessionStorage.clear()
-    let seedCalls = 0
-    const config = { ...makeConfig(), demo: { mode: 'mock' as const } }
-    renderDashboard(
-      { ...testUser, phone_verified: true, phone_number: '+99900000000' },
-      {
-        ...emptyRoutes,
-        '/api/v1/demo/seed': () => {
-          seedCalls += 1
-          return seedCalls === 1
-            ? json({ error: { code: 'demo_seed_failed', message: 'try again' } }, 503)
-            : json({ request_id: 'r'.repeat(32), already_seeded: true })
-        },
-        '/api/v1/credits/balance': () => json({ available: 5, reserved: 0, lots: [] }),
-      },
-      config,
-    )
-    expect(await screen.findByTestId('demo-seed-error')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(seedCalls).toBe(2))
-    await waitFor(() => expect(screen.queryByTestId('demo-seed-error')).not.toBeInTheDocument())
-  })
-
-  it('does not call the demo seed without the shared phone gate', async () => {
-    window.sessionStorage.clear()
-    const config = { ...makeConfig(), demo: { mode: 'mock' as const } }
-    const fetchMock = renderDashboard(
-      { ...testUser, phone_verified: false, phone_number: '+99900000000' },
-      emptyRoutes,
-      config,
-    )
-    expect(await screen.findByTestId('demo-seed-phone')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Find a practice' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'New call card' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Buy credits' })).toBeInTheDocument()
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/v1/call-requests'))).toBe(false),
     )
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/v1/demo/seed'))).toBe(false)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/v1/appointments'))).toBe(false)
   })
 
   it('keeps other sections when one API fails and retries only that section', async () => {

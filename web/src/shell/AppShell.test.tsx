@@ -145,16 +145,22 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Verify your email' })).toHaveAttribute('href', '/app/verify-email')
   })
 
-  it('shows the persistent demo data notice when the client config reports mock mode', async () => {
-    renderShell('/app/search', testUser, undefined, { ...config, demo: { mode: 'mock' } })
-    expect(await screen.findByTestId('demo-banner')).toHaveTextContent(
-      'Not real practices. Use sample details only and do not enter real patient information.',
-    )
-  })
-
-  it('does not show the demo data notice in the shipping configuration', async () => {
-    renderShell('/app/search')
+  it('hides call and directory navigation when the server reports calls unavailable', async () => {
+    renderShell('/app/', testUser, undefined, {
+      ...config,
+      operations: {
+        account_export: false,
+        account_deletion: true,
+        support_intake: false,
+        calls_available: false,
+        temporary_checkout_only: true,
+      },
+    })
     await screen.findByRole('navigation', { name: 'Primary navigation' })
-    expect(screen.queryByTestId('demo-banner')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Find a practice' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Call cards' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Requests' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Appointments' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Call credits' })).toBeInTheDocument()
   })
 })

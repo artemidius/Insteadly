@@ -24,7 +24,7 @@ import { RequestDetailPage } from './requests/RequestDetailPage'
 import { RequestsPage } from './requests/RequestsPage'
 import { I18nProvider, useI18n } from './i18n'
 import { RouterProvider, returnPathFromSearch, signInPath, useRouter } from './router'
-import { AppShell } from './shell/AppShell'
+import { AppShell, PageHeader } from './shell/AppShell'
 
 function Redirect({ to, replace = true }: { to: string; replace?: boolean }) {
   const { navigate } = useRouter()
@@ -90,6 +90,22 @@ function SignUpRoute() {
   return <FirebaseSignUp />
 }
 
+function CallsUnavailable() {
+  const { t } = useI18n()
+  const { config } = useAuth()
+  const notice = config?.operations?.pre_call_notice?.trim()
+  return (
+    <div className="app-page">
+      <PageHeader title={t('calls_unavailable_title')} />
+      <div className="page-body">
+        <p className="notice" role="note">
+          {notice || t('calls_unavailable_body')}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 // Customer app routes require a Firebase account session and render inside the app
 // shell. Non-Firebase/legacy modes stay explicit fail-closed screens.
 function FirebaseRequired({ children }: { children: ReactNode }) {
@@ -152,6 +168,7 @@ function Routes() {
   const { config } = useAuth()
   const { path } = useRouter()
   const authMode = config?.auth.mode
+  const callsAvailable = config?.operations?.calls_available !== false
   if (path === '/app/sign-in') return <SignInRoute />
   if (path === '/app/sign-up') return <SignUpRoute />
   if (path === '/app/forgot-password') {
@@ -180,21 +197,21 @@ function Routes() {
   if (path === '/app/search') {
     return (
       <CustomerRoute>
-        <SearchPage />
+        {callsAvailable ? <SearchPage /> : <CallsUnavailable />}
       </CustomerRoute>
     )
   }
   if (path === '/app/call-cards' || path === '/app/call-cards/' || path.startsWith('/app/call-cards/')) {
     return (
       <CustomerRoute>
-        <CallCardRoute />
+        {callsAvailable ? <CallCardRoute /> : <CallsUnavailable />}
       </CustomerRoute>
     )
   }
   if (path === '/app/requests' || path === '/app/requests/' || path.startsWith('/app/requests/')) {
     return (
       <CustomerRoute>
-        <RequestRoute />
+        {callsAvailable ? <RequestRoute /> : <CallsUnavailable />}
       </CustomerRoute>
     )
   }
@@ -215,7 +232,7 @@ function Routes() {
   if (path === '/app/appointments' || path === '/app/appointments/') {
     return (
       <CustomerRoute>
-        <AppointmentsPage />
+        {callsAvailable ? <AppointmentsPage /> : <CallsUnavailable />}
       </CustomerRoute>
     )
   }

@@ -397,11 +397,11 @@ var registry = map[string]setter{
 	"INSTEADLY_CALL_PACKS_PRODUCT_TAX_CODE": {
 		apply: strSetter(func(c *Config, v string) { c.CallPacks.ProductTaxCode = v }),
 	},
+	"INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE": {
+		apply: strSetter(func(c *Config, v string) { c.CallPacks.PreCallNotice = v }),
+	},
 	"INSTEADLY_CATALOGUE_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.Catalogue.Mode = v }),
-	},
-	"INSTEADLY_DEMO_MODE": {
-		apply: strSetter(func(c *Config, v string) { c.Demo.Mode = v }),
 	},
 	"INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET": {
 		apply:  strSetter(func(c *Config, v string) { c.CallPacks.StripeCreditsWebhookSecret = v }),
@@ -510,7 +510,6 @@ func defaults() Config {
 		CallCards: CallCards{MaxCreditSpend: 1},
 		CallPacks: CallPacks{Mode: "disabled"},
 		Catalogue: Catalogue{Mode: "shipping"},
-		Demo:      Demo{Mode: "off"},
 		Calls: Calls{
 			Enabled:                       false,
 			Tick:                          5 * time.Second,
@@ -632,8 +631,8 @@ func load(path string, environ []string) (Config, error) {
 	c.CallPacks.InvoiceCreation = strings.TrimSpace(c.CallPacks.InvoiceCreation)
 	c.CallPacks.TaxDisplay = strings.TrimSpace(c.CallPacks.TaxDisplay)
 	c.CallPacks.ProductTaxCode = strings.TrimSpace(c.CallPacks.ProductTaxCode)
+	c.CallPacks.PreCallNotice = strings.TrimSpace(c.CallPacks.PreCallNotice)
 	c.Catalogue.Mode = strings.TrimSpace(c.Catalogue.Mode)
-	c.Demo.Mode = strings.TrimSpace(c.Demo.Mode)
 	c.Notify.Provider = strings.TrimSpace(c.Notify.Provider)
 	c.Notifications.PolicyFile = strings.TrimSpace(c.Notifications.PolicyFile)
 	c.Notifications.EmailProvider = strings.TrimSpace(c.Notifications.EmailProvider)

@@ -99,6 +99,19 @@ provider-first sign-in/account deletion request is the Stage 2 entry point and r
 available when Firebase identity is configured; only the later data-deletion worker and
 the owner export are behind the retention policy/approval/legal gate.
 
+**Stage 7F PR2 (temporary checkout-only launch and call-surface shutdown)** pins the temporary
+credit checkout to `at-vienna` and `calls-5`/`calls-10`/`calls-20` through a dedicated
+resolver while the market stays `enabled:false` with all call gates false; the public
+market API/table stays call-unavailable. The temporary scope unmounts call-card, intake,
+call-request, appointment, transcript and directory routes (plus call-specific support
+reads), refuses active call/scheduler/transcript/provider/GA4 composition, and needs the
+owner-approved `INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE` for the live temporary Buy path.
+It removes the 6E demo selector/composition/seeder/route/client labels and the
+customer test-mode banner/test-market labels; development remains able to exercise
+test-mode fixtures. Production auth methods are limited to `password` and `google`; no
+phone/Apple, host operation, deployment, live purchase or owner/legal content is added.
+See [docs/runbooks/launch-authorization.md](docs/runbooks/launch-authorization.md).
+
 **Stage 7E PR4 (store, migrations, secrets and backups)** adds the controlled
 `cmd/insteadly-migrate` operator path (`--check`, `--clean-store`, explicit `--apply`)
 with exact compiled migration-set verification (`1,2,4,...,18`; version 3 absent) and
@@ -402,7 +415,8 @@ ignored.
 | `INSTEADLY_API_IDEMPOTENCY_TTL` | `10m` | in-process idempotency-key lifetime |
 | `INSTEADLY_ENVIRONMENT` | `development` | `development` or `production`; production requires `auth.mode=firebase`, `storage.provider=postgres` and an `https://` `http.public_url` |
 | `INSTEADLY_AUTH_MODE` | `off` | `off` (C5 unauthenticated API), legacy dev/test `cookie`, or `firebase` |
-| `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode; omit `apple` while its provider configuration is incomplete |
+| `INSTEADLY_AUTH_METHODS` | `password` | comma list of `password,phone,google,apple`; non-empty in firebase mode; production admits only live-verified `password` and `google` (phone/Apple are refused until their provider configuration and smokes exist) |
+| `INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE` | — | owner-approved temporary pre-call/credit-use notice required with the 7F temporary live checkout; no copy is invented here |
 | `INSTEADLY_AUTH_SESSION_TTL` | `24h` | session lifetime; also the cookie `Max-Age` |
 | `INSTEADLY_AUTH_COOKIE_NAME` | `insteadly_session` | 1–64 letters/digits/`_`/`-` |
 | `INSTEADLY_AUTH_BCRYPT_COST` | `12` | bcrypt cost, 4–31 (not built in firebase mode) |

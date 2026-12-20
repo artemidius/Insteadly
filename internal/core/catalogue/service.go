@@ -31,6 +31,21 @@ type Service struct {
 // enabled. A market-specific active offer overrides the market-agnostic offer with the
 // same offer_id; an active but disabled winner suppresses that offer.
 func (s *Service) ActivePacks(ctx context.Context, marketID string, at time.Time) (domain.CatalogueSnapshot, []domain.PackOffer, error) {
+	return s.activePacks(ctx, marketID, at, false)
+}
+
+// ActiveTemporaryCheckoutPacks is the dedicated Stage 7F temporary checkout resolver. It
+// returns only the three pinned offers for the exact at-vienna market while the market's
+// call gates stay false. Every other market or offer is refused. It is deliberately a
+// separate method so the public/call/directory resolvers keep ActivePacks unchanged.
+func (s *Service) ActiveTemporaryCheckoutPacks(ctx context.Context, marketID string, at time.Time) (domain.CatalogueSnapshot, []domain.PackOffer, error) {
+	if marketID != TemporaryCheckoutMarketID {
+		return domain.CatalogueSnapshot{}, nil, ErrMarketUnavailable
+	}
+	return s.activePacks(ctx, marketID, at, true)
+}
+
+func (s *Service) activePacks(ctx context.Context, marketID string, at time.Time, temporary bool) (domain.CatalogueSnapshot, []domain.PackOffer, error) {
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
 		return domain.CatalogueSnapshot{}, nil, err
@@ -45,7 +60,7 @@ func (s *Service) ActivePacks(ctx context.Context, marketID string, at time.Time
 				break
 			}
 		}
-		if market == nil || !market.Enabled {
+		if market == nil || (!market.Enabled && !(temporary && market.ID == TemporaryCheckoutMarketID)) {
 			return snapshot, nil, ErrMarketUnavailable
 		}
 	}
@@ -84,6 +99,12 @@ func (s *Service) ActivePacks(ctx context.Context, marketID string, at time.Time
 
 	packs := make([]domain.PackOffer, 0, len(winners))
 	for _, p := range winners {
+		if temporary {
+			if market != nil && TemporaryCheckoutPurchasable(p, *market) {
+				packs = append(packs, p)
+			}
+			continue
+		}
 		if p.Enabled {
 			packs = append(packs, p)
 		}

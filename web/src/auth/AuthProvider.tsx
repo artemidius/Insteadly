@@ -39,11 +39,16 @@ function fallbackConfig(): PublicClientConfig {
   return {
     locales: [],
     default_locale: 'en',
-    demo: { mode: 'off' },
     auth: { mode: 'off', available: false, methods: [] },
     legal: { ready: false, required: [] },
     analytics: { provider: 'off', measurement_id: '' },
-    operations: { account_export: false, account_deletion: false, support_intake: false },
+    operations: {
+      account_export: false,
+      account_deletion: false,
+      support_intake: false,
+      calls_available: true,
+      temporary_checkout_only: false,
+    },
   }
 }
 

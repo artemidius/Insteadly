@@ -14,6 +14,14 @@ resolution mechanism and temporary withdrawal gate are implemented with tests an
 authorization record, temporary legal/tax/withdrawal wording or deployment is supplied by
 this PR; production without a matching record still refuses and the final legal exit
 remains blocked.
+**7F-PR2 implementation note (2026-12-20):** the scoped temporary checkout resolver,
+server-side call/directory surface shutdown, demo/test surface retirement, production
+auth-method restriction and the required owner-approved
+`INSTEADLY_CALL_PACKS_PRE_CALL_NOTICE` are implemented with tests and runbook updates.
+No host operation, deployment, live purchase, test-identity deletion or owner/legal
+content is supplied by this PR. Production without the matching launch authorization and
+notice still refuses the temporary checkout path.
+
 **Inputs:** [Phase 7 production plan](mvp-phase7-production.md) §5.7, §6 and §7;
 [7A](7a-legal-decisions.md), [7B](7b-firebase-auth.md), [7C](7c-stripe-live.md) and
 [7E](7e-account-ops.md); [legal pack](../legal/README.md); the

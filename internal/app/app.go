@@ -15,12 +15,9 @@ import (
 	"sync"
 	"time"
 
-	callsdemo "github.com/artemidius/insteadly/internal/adapters/calls/demo"
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	cataloguelive "github.com/artemidius/insteadly/internal/adapters/catalogue/live"
 	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
-	intakedemo "github.com/artemidius/insteadly/internal/adapters/intake/demo"
-	translatordemo "github.com/artemidius/insteadly/internal/adapters/translator/demo"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
@@ -141,10 +138,6 @@ type App struct {
 	Assistant   *intake.Service
 	CallConsent ports.CallConsentSource
 
-	// DemoSeeder is the per-user idempotent first-run seeder, wired only in demo.mode=mock.
-	// It creates data through the real services; the HTTP route is registered only then.
-	DemoSeeder *DemoSeeder
-
 	// Stage 3B credits. Credits reads balances/lots/ledger/purchases and owns the
 	// checkout/webhook service; PackPayments is nil unless call_packs.mode=test in
 	// development with the test-mode gate satisfied.
@@ -153,6 +146,11 @@ type App struct {
 
 	// PublicSite is the server-rendered public site (nil for hand-built test Apps).
 	PublicSite *publicsite.Site
+
+	// TemporaryCheckoutOnly is true only after the production launch authorization
+	// succeeds. It unmounts the call/directory/intake surfaces and keeps the scoped
+	// checkout path while the market gates stay false.
+	TemporaryCheckoutOnly bool
 
 	// notifyWorker turns terminal outcomes into outbound notifications. It is nil when
 	// notifications are off (the default). Start/Close own its lifecycle.
@@ -178,15 +176,26 @@ type App struct {
 // catalogue boundary and fails when a configured provider has no adapter yet: a clear
 // "not implemented" beats a half-wired binary.
 func New(cfg config.Config) (*App, error) {
-	if err := validateDemoComposition(cfg); err != nil {
-		return nil, err
-	}
 	if strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" && cfg.Environment != "production" {
 		return nil, fmt.Errorf("launch authorization: production-only")
 	}
-	demoMock := demoModeEnabled(cfg)
-	if demoMock {
-		cfg = applyDemoRuntimeConfig(cfg)
+	if cfg.Environment == "production" {
+		for _, method := range cfg.Auth.Methods {
+			if method != "password" && method != "google" {
+				return nil, fmt.Errorf("auth: production only admits live-verified password and google methods")
+			}
+		}
+	}
+	var launchAuthorization *launch.Authorization
+	if cfg.Environment == "production" && strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" {
+		auth, err := launch.LoadAuthorization(cfg.Launch.AuthorizationFile)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateTemporaryLaunchComposition(cfg); err != nil {
+			return nil, err
+		}
+		launchAuthorization = &auth
 	}
 	catalogueMode, err := validateCatalogueComposition(cfg)
 	if err != nil {
@@ -280,42 +289,29 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("translator: %w", err)
 	}
-	if demoMock {
-		translatorPort = translatordemo.New()
-	}
 
 	catalogueSource, err := buildCatalogue(catalogueMode, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}
-	if demoMock {
-		if err := validateDemoCatalogue(catalogueSource, cfg); err != nil {
-			return nil, err
-		}
-	}
 	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource, publicsite.Options{
-		CheckoutEnabled: packMode == "test" || packMode == "live",
-		PaymentTest:     catalogueMode == "payment_test",
-		Live:            packMode == "live",
-		TaxDisplay:      cfg.CallPacks.TaxDisplay,
+		CheckoutEnabled:   packMode == "test" || packMode == "live",
+		Live:              packMode == "live",
+		TaxDisplay:        cfg.CallPacks.TaxDisplay,
+		TemporaryCheckout: launchAuthorization != nil,
+		PreCallNotice:     cfg.CallPacks.PreCallNotice,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("public site: %w", err)
 	}
 	// The production legal gate reads the loaded content and is independent of the
-	// Firebase branch: another auth composition cannot bypass it. Development/demo
+	// Firebase branch: another auth composition cannot bypass it. Development
 	// content stays provisional and keeps its explicit legal-unavailable states.
-	var launchAuthorization *launch.Authorization
 	if cfg.Environment == "production" {
-		if strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" {
-			auth, err := launch.LoadAuthorization(cfg.Launch.AuthorizationFile)
-			if err != nil {
+		if launchAuthorization != nil {
+			if err := applyTemporaryPublication(publicSite, launchAuthorization); err != nil {
 				return nil, err
 			}
-			if err := applyTemporaryPublication(publicSite, &auth); err != nil {
-				return nil, err
-			}
-			launchAuthorization = &auth
 		} else if err := validateProductionLegal(publicSite); err != nil {
 			return nil, err
 		}
@@ -436,6 +432,12 @@ func New(cfg config.Config) (*App, error) {
 		}
 		return nil, fmt.Errorf("call_packs mode live requires an approved withdrawal gate")
 	}
+	if launchAuthorization != nil && packMode == "live" && strings.TrimSpace(cfg.CallPacks.PreCallNotice) == "" {
+		if storageCloser != nil {
+			_ = storageCloser.Close()
+		}
+		return nil, fmt.Errorf("temporary checkout requires an owner-approved pre-call notice")
+	}
 	reviewedLocales := []string{"en"}
 	if site := publicSite; site != nil {
 		locales := site.ReviewedLocales()
@@ -446,22 +448,10 @@ func New(cfg config.Config) (*App, error) {
 			}
 		}
 	}
-	var directoryService *directory.Service
-	if demoMock {
-		directoryService, err = newDemoDirectory(catalogueSource)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		directoryService = &directory.Service{Reader: directoryStore, Catalogue: catalogueSource}
-	}
+	directoryService := &directory.Service{Reader: directoryStore, Catalogue: catalogueSource}
 	// The shipping call-consent scope is deliberately absent in the shipping composition;
-	// only demo.mode=mock wires the provisional call/transcript scope (and the test-only
-	// fixture supplies its own fixture consent versions).
+	// a test fixture supplies its own fixture consent versions.
 	var callConsent ports.CallConsentSource
-	if demoMock && publicSite != nil {
-		callConsent = publicSite
-	}
 	callCardService := &callcard.Service{
 		Store:           callCardStore,
 		Directory:       directoryService,
@@ -470,14 +460,9 @@ func New(cfg config.Config) (*App, error) {
 		MaxCreditSpend:  cfg.CallCards.MaxCreditSpend,
 		ReviewedLocales: reviewedLocales,
 	}
-	var assistantPort ports.IntakeAssistant
-	if demoMock {
-		assistantPort = intakedemo.New()
-	} else {
-		assistantPort, err = buildIntakeAssistant(cfg.IntakeAssistant, cfg.OpenAI, cfg.DeepSeek)
-		if err != nil {
-			return nil, fmt.Errorf("intake assistant: %w", err)
-		}
+	assistantPort, err := buildIntakeAssistant(cfg.IntakeAssistant, cfg.OpenAI, cfg.DeepSeek)
+	if err != nil {
+		return nil, fmt.Errorf("intake assistant: %w", err)
 	}
 	assistantService := &intake.Service{
 		Assistant:        assistantPort,
@@ -489,7 +474,9 @@ func New(cfg config.Config) (*App, error) {
 	creditsService := &corecredits.Service{
 		Store: creditStore, Catalogue: catalogueSource, Requests: callCardStore,
 		Mode: domain.PaymentMode(packMode), TaxDisplay: cfg.CallPacks.TaxDisplay,
-		Withdrawals: withdrawalGate,
+		Withdrawals:       withdrawalGate,
+		TemporaryCheckout: launchAuthorization != nil,
+		PreCallNotice:     cfg.CallPacks.PreCallNotice,
 	}
 	if privacyStore != nil {
 		creditsService.Restrictions = privacyStore
@@ -628,7 +615,7 @@ func New(cfg config.Config) (*App, error) {
 		Credits:   creditsService,
 		Resolver:  directoryService,
 		Catalogue: catalogueSource,
-		Consent:   callConsent, // nil unless demo.mode=mock; shipping stays fail-closed
+		Consent:   callConsent, // nil unless a test fixture wires one; shipping stays fail-closed
 		Users:     authStore,
 		Cards:     callCardStore,
 		Events:    calls.NewStatusHub(32),
@@ -647,7 +634,7 @@ func New(cfg config.Config) (*App, error) {
 			MaxAttemptsPerPractice24h:     cfg.Calls.MaxAttemptsPerPractice24h,
 			WindowHorizonDays:             cfg.Calls.WindowHorizonDays,
 			CreditRetry:                   cfg.Calls.CreditRetry,
-			IgnoreCallWindows:             demoMock,
+			IgnoreCallWindows:             false,
 		},
 		Profiles: parseCallProfiles(cfg.Calls.LanguageProfilesJSON),
 		Log:      log,
@@ -657,18 +644,7 @@ func New(cfg config.Config) (*App, error) {
 	}
 	var callsAgent *agent.Agent
 	var callsRunner *runner.Runner
-	if demoMock {
-		// The demo call path is structurally non-dialling: the mock runner has no
-		// telephony, STT, TTS, dialogue or recorder dependency. No real CallsAgent or
-		// CallsRunner is constructed in the mode.
-		var transcriptSink ports.TranscriptSink
-		if transcriptService != nil {
-			transcriptSink = transcriptService
-		}
-		callsService.Runner = callsdemo.New(callsdemo.Config{
-			Attempts: callFactory.CallAttemptStore(), Transcript: transcriptSink, Pacing: callsdemo.DemoPacing,
-		})
-	} else if cfg.Calls.Enabled {
+	if cfg.Calls.Enabled {
 		attemptStore := callFactory.CallAttemptStore()
 		var transcriptSink ports.TranscriptSink
 		if transcriptService != nil {
@@ -689,16 +665,6 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("calls runner: %w", err)
 		}
 		callsService.Runner = callsRunner
-	}
-	if demoMock {
-		// The durable dialing switch is enabled only alongside the mock runner. With no
-		// real runner and only stub providers the switch cannot place a real call.
-		if err := callFactory.CallStore().WriteCallControl(context.Background(), domain.CallControl{
-			DialingEnabled: true, Actor: "demo-seeder", Reason: "demo.mode=mock mock calls only",
-			UpdatedAt: time.Now().UTC(),
-		}); err != nil {
-			return nil, fmt.Errorf("demo call control: %w", err)
-		}
 	}
 
 	windowsJSON := cfg.Scheduler.WindowsJSON
@@ -734,11 +700,7 @@ func New(cfg config.Config) (*App, error) {
 	if cfg.Notifications.Enabled {
 		policy := productionNotificationPolicy
 		if policy.Version == "" {
-			if demoMock && strings.TrimSpace(cfg.Notifications.PolicyFile) == "" {
-				policy, err = notifications.ParsePolicy([]byte(demoNotificationPolicyJSON))
-			} else {
-				policy, err = notifications.LoadPolicy(cfg.Notifications.PolicyFile)
-			}
+			policy, err = notifications.LoadPolicy(cfg.Notifications.PolicyFile)
 			if err != nil {
 				return nil, fmt.Errorf("notifications: %w", err)
 			}
@@ -856,45 +818,43 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	application := &App{
-		Config:        cfg,
-		Storage:       storage,
-		Telephony:     telephony,
-		STT:           stt,
-		TTS:           tts,
-		Dialogue:      dialogue,
-		Payments:      payments,
-		Auth:          authService,
-		Identity:      firebaseAuth,
-		Legal:         publicSite,
-		Notify:        notifier,
-		Log:           log,
-		Agent:         ag,
-		Runner:        run,
-		Scheduler:     sched,
-		Calls:         callsService,
-		CallsAgent:    callsAgent,
-		CallsRunner:   callsRunner,
-		Transcript:    transcriptService,
-		Notifications: notificationsService,
-		Support:       supportService,
-		DataPrivacy:   dataPrivacy,
-		Metrics:       metricsRegistry,
-		readiness:     storeReadiness,
-		Events:        hub,
-		Webhooks:      webhooks,
-		Catalogue:     catalogueSource,
-		Directory:     directoryService,
-		CallCards:     callCardService,
-		Assistant:     assistantService,
-		CallConsent:   callConsent,
-		Credits:       creditsService,
-		PackPayments:  packPayments,
-		PublicSite:    publicSite,
-		notifyWorker:  notifyWorker,
-		storageCloser: storageCloser,
-	}
-	if demoMock {
-		application.DemoSeeder = NewDemoSeeder(application)
+		Config:                cfg,
+		Storage:               storage,
+		Telephony:             telephony,
+		STT:                   stt,
+		TTS:                   tts,
+		Dialogue:              dialogue,
+		Payments:              payments,
+		Auth:                  authService,
+		Identity:              firebaseAuth,
+		Legal:                 publicSite,
+		Notify:                notifier,
+		Log:                   log,
+		Agent:                 ag,
+		Runner:                run,
+		Scheduler:             sched,
+		Calls:                 callsService,
+		CallsAgent:            callsAgent,
+		CallsRunner:           callsRunner,
+		Transcript:            transcriptService,
+		Notifications:         notificationsService,
+		Support:               supportService,
+		DataPrivacy:           dataPrivacy,
+		Metrics:               metricsRegistry,
+		readiness:             storeReadiness,
+		Events:                hub,
+		Webhooks:              webhooks,
+		Catalogue:             catalogueSource,
+		Directory:             directoryService,
+		CallCards:             callCardService,
+		Assistant:             assistantService,
+		CallConsent:           callConsent,
+		Credits:               creditsService,
+		PackPayments:          packPayments,
+		PublicSite:            publicSite,
+		notifyWorker:          notifyWorker,
+		storageCloser:         storageCloser,
+		TemporaryCheckoutOnly: launchAuthorization != nil,
 	}
 	return application, nil
 }
@@ -1178,6 +1138,38 @@ func normaliseCallPackMode(mode string) string {
 	return mode
 }
 
+// validateTemporaryLaunchComposition is the server-side shutdown for the Stage 7F
+// temporary checkout-only scope. Calls, the scheduler, transcript capture, call
+// providers and the intake/translator providers must be off before the scoped checkout
+// path may start. There is no config flag that can bypass this check.
+func validateTemporaryLaunchComposition(cfg config.Config) error {
+	if cfg.Calls.Enabled {
+		return fmt.Errorf("temporary checkout launch refuses calls.enabled")
+	}
+	if cfg.Scheduler.Enabled {
+		return fmt.Errorf("temporary checkout launch refuses scheduler.enabled")
+	}
+	if cfg.Transcript.Enabled {
+		return fmt.Errorf("temporary checkout launch refuses call_transcript.enabled")
+	}
+	if cfg.Telephony.Provider != "stub" {
+		return fmt.Errorf("temporary checkout launch refuses an active telephony provider")
+	}
+	if cfg.STT.Provider != "stub" || cfg.TTS.Provider != "stub" || cfg.Dialogue.Provider != "stub" {
+		return fmt.Errorf("temporary checkout launch refuses active speech/dialogue providers")
+	}
+	if cfg.IntakeAssistant.Provider != "" && cfg.IntakeAssistant.Provider != "off" {
+		return fmt.Errorf("temporary checkout launch refuses an active intake assistant provider")
+	}
+	if cfg.Translator.Provider != "" && cfg.Translator.Provider != "off" {
+		return fmt.Errorf("temporary checkout launch refuses an active translator provider")
+	}
+	if cfg.PublicSite.AnalyticsProvider == "ga4" {
+		return fmt.Errorf("temporary checkout launch refuses GA4 analytics")
+	}
+	return nil
+}
+
 // validateCatalogueComposition independently refuses the payment-test and live
 // catalogue boundaries. The config loader applies the same rules; this is defence in
 // depth for hand-built configs.
@@ -1206,7 +1198,7 @@ func validateCatalogueComposition(cfg config.Config) (string, error) {
 		if strings.TrimSpace(cfg.HTTP.PublicURL) == "" {
 			return "", fmt.Errorf("catalogue mode payment_test requires http.public_url")
 		}
-		if cfg.Calls.Enabled && strings.TrimSpace(cfg.Demo.Mode) != "mock" {
+		if cfg.Calls.Enabled {
 			return "", fmt.Errorf("catalogue mode payment_test is refused while calls are enabled")
 		}
 		return mode, nil

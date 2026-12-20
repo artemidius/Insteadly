@@ -21,19 +21,14 @@ import (
 	"testing"
 	"time"
 
-	callsdemo "github.com/artemidius/insteadly/internal/adapters/calls/demo"
 	cataloguefixture "github.com/artemidius/insteadly/internal/adapters/catalogue/fixture"
-	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
-	directorydemo "github.com/artemidius/insteadly/internal/adapters/directory/demo"
 	directoryfixture "github.com/artemidius/insteadly/internal/adapters/directory/fixture"
 	emailfake "github.com/artemidius/insteadly/internal/adapters/email/fake"
 	idfake "github.com/artemidius/insteadly/internal/adapters/identity/fake"
-	intakedemo "github.com/artemidius/insteadly/internal/adapters/intake/demo"
 	intakefake "github.com/artemidius/insteadly/internal/adapters/intake/fake"
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
 	paymentsstripe "github.com/artemidius/insteadly/internal/adapters/payments/stripe"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
-	translatordemo "github.com/artemidius/insteadly/internal/adapters/translator/demo"
 	translatorfake "github.com/artemidius/insteadly/internal/adapters/translator/fake"
 	"github.com/artemidius/insteadly/internal/app"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
@@ -216,7 +211,6 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		port = "18082"
 	}
 	pilotMode := os.Getenv("INSTEADLY_E2E_PILOT") == "1"
-	demoMode := os.Getenv("INSTEADLY_E2E_DEMO") == "1"
 	cfg := config.Config{
 		Environment: "development",
 		HTTP:        config.HTTP{Addr: "127.0.0.1:" + port, PublicURL: "http://127.0.0.1:" + port},
@@ -245,28 +239,16 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		CallPacks: config.CallPacks{Mode: "test", StripeCreditsWebhookSecret: "whsec_e2e_fixture"},
 		Log:       config.Log{Level: "error", Format: "text"},
 	}
-	if demoMode {
-		cfg.Demo = config.Demo{Mode: "mock"}
-		cfg.Catalogue = config.Catalogue{Mode: "payment_test"}
-		cfg.Calls.Enabled = true
-		cfg.Transcript.Enabled = true
-	}
 	store, err := local.New(cfg.Storage.Local.Dir)
 	if err != nil {
 		t.Fatalf("local.New: %v", err)
 	}
-	var testCatalogue ports.CatalogueSource
-	if demoMode {
-		testCatalogue, err = paymenttest.New()
-	} else {
-		testCatalogue, err = cataloguefixture.New()
-	}
+	testCatalogue, err := cataloguefixture.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	site, err := publicsite.New(cfg.PublicSite, testCatalogue, publicsite.Options{
 		CheckoutEnabled: cfg.CallPacks.Mode == "test",
-		PaymentTest:     true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -275,23 +257,13 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	provider := idfake.New()
 	provider.SetTokenResolver(e2eVerifyToken)
 	identity := coreauth.NewFirebaseService(store, store, provider, legal, cfg.Auth.SessionTTL)
-	// Test-only 3A composition. The default fixture uses the synthetic test dataset,
-	// fixture catalogue and fake assistant. The separate demo fixture (INSTEADLY_E2E_DEMO)
-	// shares the production-importable demo directory, assistant, mock runner and
-	// translator while keeping the test-only auth provider and local test database.
-	var directoryReader ports.DirectoryReader
-	if demoMode {
-		directoryReader, err = directorydemo.New()
-	} else {
-		directoryReader, err = directoryfixture.New()
-	}
+	// Test-only 3A composition. The fixture uses the synthetic test dataset, fixture
+	// catalogue and fake assistant with the test-only auth provider and local test DB.
+	directoryReader, err := directoryfixture.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var callConsent ports.CallConsentSource = legal
-	if demoMode {
-		callConsent = site
-	}
 	directoryService := &directory.Service{Reader: directoryReader, Catalogue: testCatalogue, AllowSynthetic: true}
 	callCardService := &callcard.Service{
 		Store:           store,
@@ -302,9 +274,6 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		ReviewedLocales: []string{"en"},
 	}
 	var assistantPort ports.IntakeAssistant = intakefake.New()
-	if demoMode {
-		assistantPort = intakedemo.New()
-	}
 	assistantService := &intake.Service{
 		Assistant:        assistantPort,
 		Validator:        callCardService,
@@ -383,12 +352,6 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	callsNow := time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
 	clock := &fixtureClock{base: callsNow}
 	clockNow := clock.Now
-	if demoMode {
-		// The demo fixture needs distinct completion timestamps across first-run seeds so
-		// the notification source watermark advances; real time is safe here because the
-		// demo scheduler explicitly ignores call windows.
-		clockNow = func() time.Time { return time.Now().UTC() }
-	}
 	store.SetClock(clockNow)
 	if pilotMode {
 		creditsService.Now = clockNow
@@ -399,12 +362,8 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		logWriter = logBuf
 	}
 	testLog := slog.New(slog.NewTextHandler(logWriter, nil))
-	var demoTranslator ports.Translator = translatorfake.New()
-	if demoMode {
-		demoTranslator = translatordemo.New()
-	}
 	transcriptService := &transcript.Service{
-		Store: store.TranscriptStore(), Consent: callConsent, Translator: demoTranslator,
+		Store: store.TranscriptStore(), Consent: callConsent, Translator: translatorfake.New(),
 		Events: transcript.NewHub(32), Clock: clockNow,
 		Log: testLog,
 		Config: transcript.Config{
@@ -416,18 +375,13 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 	transcriptService.Start(context.Background())
 	t.Cleanup(func() { _ = transcriptService.Close(context.Background()) })
 	var callsRunner calls.Runner = &e2eCallsRunner{store: store, now: clockNow, transcript: transcriptService}
-	if demoMode {
-		callsRunner = callsdemo.New(callsdemo.Config{
-			Attempts: store.CallAttemptStore(), Transcript: transcriptService, Clock: clockNow, Pacing: callsdemo.DemoPacing,
-		})
-	}
 	callsService := &calls.Service{
 		Store: store.CallStore(), Credits: creditsService, Resolver: directoryService,
 		Catalogue: testCatalogue, Consent: callConsent, Users: store, Cards: store,
 		Runner: callsRunner,
 		Events: calls.NewStatusHub(32), Registry: calls.NewActiveRegistry(),
 		Clock: clockNow, Profiles: calls.DefaultProfiles(),
-		Config: calls.Config{Tick: 100 * time.Millisecond, IgnoreCallWindows: demoMode},
+		Config: calls.Config{Tick: 100 * time.Millisecond},
 	}
 	// Test-only Stage 5A composition. Both fixtures use an in-memory fake sender (no
 	// network, never config-selectable), so the notification page reports email
@@ -531,19 +485,6 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		DataPrivacy:   privacyService,
 		PackPayments:  packAdapter,
 		Log:           testLog,
-	}
-	if demoMode {
-		application.DemoSeeder = app.NewDemoSeeder(application)
-		if err := store.CallStore().WriteCallControl(context.Background(), domain.CallControl{
-			DialingEnabled: true, Actor: "e2e-demo", Reason: "demo fixture mock calls only",
-			UpdatedAt: clockNow(),
-		}); err != nil {
-			t.Fatalf("demo fixture call control: %v", err)
-		}
-	}
-	if demoMode {
-		callsService.Start(context.Background())
-		notificationService.Start(context.Background())
 	}
 	apiServer := httpapi.New(cfg, application, "e2e")
 
