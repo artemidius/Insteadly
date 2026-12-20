@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -71,5 +73,30 @@ func TestStage7CLiveCatalogueCompositionUsesLiveBindingsWithoutEnablingMarkets(t
 	cfg.CallPacks.Mode = "disabled"
 	if _, err := validateCatalogueComposition(cfg); err == nil {
 		t.Error("live catalogue accepted without live pack mode")
+	}
+}
+
+func TestStage7CWithdrawalGateStaysClosedOverProvisionalPolicy(t *testing.T) {
+	cfg := testConfig(t)
+	approval := filepath.Join(t.TempDir(), "withdrawal-approval.json")
+	if err := os.WriteFile(approval, []byte(`{"policy_version":"phase7-provisional-1","terms_version":"phase7-provisional-1","calculation_version":"pro-rata-floor-v1","withdrawal_window_days":14,"approved_by":"synthetic","approved_at":"2026-12-20T10:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Withdrawals = config.Withdrawals{Enabled: true, ApprovalFile: approval}
+	_, err := New(cfg)
+	if err == nil {
+		t.Fatal("withdrawals opened over a provisional policy")
+	}
+	if !strings.Contains(err.Error(), "withdrawals") || !strings.Contains(err.Error(), "not final") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// With the gate disabled the composition still succeeds and carries no gate.
+	cfg.Withdrawals = config.Withdrawals{}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("disabled withdrawals broke composition: %v", err)
+	}
+	if a.Credits == nil || a.Credits.WithdrawalsOpen() {
+		t.Fatal("disabled withdrawal gate opened")
 	}
 }

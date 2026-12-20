@@ -53,6 +53,7 @@ type Config struct {
 	Notifications   Notifications
 	Support         Support
 	Retention       Retention
+	Withdrawals     Withdrawals
 	Metrics         Metrics
 	RateLimits      RateLimits
 	Log             Log
@@ -343,6 +344,16 @@ type Calls struct {
 // German behavior. No new language or provider is claimed.
 const DefaultCallLanguageProfiles = `[{"call_language":"de","prompt_pack":"de","stt_language":"de-AT","tts_voice":""}]`
 
+// Withdrawals configures the consumer withdrawal function. It is fail-closed: disabled
+// (the default) means no route, no UI and no operator workflow. Enabling it requires an
+// explicit approval file whose versions must match the published final legal documents;
+// a configuration flag alone is never treated as legal approval. The approval file is
+// read and validated by the composition root.
+type Withdrawals struct {
+	Enabled      bool
+	ApprovalFile string // owner/counsel approval record; required when enabled
+}
+
 // Transcript configures the Stage 4B owner transcript. Enabled defaults false and a
 // positive reviewed Retention is required when enabled; there is no invented default.
 type Transcript struct {
@@ -548,6 +559,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("config: call_cards.max_credit_spend: must be at least 1")
 	}
 	if err := c.validateCallPacks(); err != nil {
+		return err
+	}
+	if err := c.validateWithdrawals(); err != nil {
 		return err
 	}
 	if err := c.validateDemo(); err != nil {
@@ -1062,6 +1076,24 @@ func (c Config) validateLiveCallPacks(environment string) error {
 	}
 	if strings.TrimSpace(c.CallPacks.TaxDisplay) == "" {
 		return fmt.Errorf("config: call_packs mode live requires an approved tax_display")
+	}
+	return nil
+}
+
+// validateWithdrawals keeps the legal gate closed unless explicitly enabled with an
+// approval record. Live checkout additionally requires the withdrawal gate to be enabled
+// so a live key/Price configuration alone cannot expose live checkout while counsel's
+// digital-withdrawal decision is unresolved.
+func (c Config) validateWithdrawals() error {
+	if c.Withdrawals.Enabled {
+		if strings.TrimSpace(c.Withdrawals.ApprovalFile) == "" {
+			return fmt.Errorf("config: withdrawals.approval_file: required when withdrawals are enabled")
+		}
+	} else if strings.TrimSpace(c.Withdrawals.ApprovalFile) != "" {
+		return fmt.Errorf("config: withdrawals.approval_file requires withdrawals.enabled")
+	}
+	if c.CallPacks.Mode == "live" && !c.Withdrawals.Enabled {
+		return fmt.Errorf("config: call_packs.mode=live requires withdrawals.enabled (the withdrawal legal gate must be approved)")
 	}
 	return nil
 }
@@ -1656,6 +1688,8 @@ func (c Config) Summary() map[string]any {
 		"retention.tick":                         c.Retention.Tick.String(),
 		"retention.batch":                        c.Retention.Batch,
 		"retention.account_deletion_tick":        c.Retention.AccountDeletionTick.String(),
+		"withdrawals.enabled":                    c.Withdrawals.Enabled,
+		"withdrawals.approval_file_configured":   strings.TrimSpace(c.Withdrawals.ApprovalFile) != "",
 		"metrics.enabled":                        c.Metrics.Enabled,
 		"metrics.addr":                           c.Metrics.Addr,
 		"rate_limits.enabled":                    c.RateLimits.Enabled,

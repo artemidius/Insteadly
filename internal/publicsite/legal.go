@@ -216,3 +216,51 @@ func (s *Site) String() string {
 	}
 	return fmt.Sprintf("publicsite<%s>", s.content.DefaultLocale)
 }
+
+// WithdrawalPolicyStatus reports the published refund/withdrawal policy and terms
+// versions and whether both are final. It is read-only: the caller must still have an
+// explicit owner/counsel approval record. Provisional, unreviewed, undated or
+// placeholder text is never final.
+type WithdrawalPolicyStatus struct {
+	PolicyVersion string
+	TermsVersion  string
+	PolicyFinal   bool
+	TermsFinal    bool
+	Issue         string
+}
+
+// WithdrawalPolicyStatus returns the default policy facts used to validate the
+// withdrawal legal gate. Missing pages or non-final content yield a non-empty Issue.
+func (s *Site) WithdrawalPolicyStatus(locale string) WithdrawalPolicyStatus {
+	var status WithdrawalPolicyStatus
+	if s == nil || s.content == nil {
+		status.Issue = "content unavailable"
+		return status
+	}
+	if strings.TrimSpace(locale) == "" {
+		locale = s.content.DefaultLocale
+	}
+	policy := s.content.PageByID(locale, "refund-and-withdrawal")
+	terms := s.content.PageByID(locale, "terms")
+	if policy == nil {
+		status.Issue = "refund-and-withdrawal page missing"
+		return status
+	}
+	if terms == nil {
+		status.Issue = "terms page missing"
+		return status
+	}
+	status.PolicyVersion = strings.TrimSpace(policy.Version)
+	status.TermsVersion = strings.TrimSpace(terms.Version)
+	policyIssue := finalLegalPageIssue(policy, s.content.Identity)
+	termsIssue := finalLegalPageIssue(terms, s.content.Identity)
+	status.PolicyFinal = policyIssue == ""
+	status.TermsFinal = termsIssue == ""
+	switch {
+	case policyIssue != "":
+		status.Issue = "refund-and-withdrawal: " + policyIssue
+	case termsIssue != "":
+		status.Issue = "terms: " + termsIssue
+	}
+	return status
+}

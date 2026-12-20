@@ -40,15 +40,18 @@ type creditLotView struct {
 	CreditsGranted int       `json:"credits_granted"`
 	Available      int       `json:"available"`
 	Reserved       int       `json:"reserved"`
+	Held           int       `json:"held"`
 	ExpiresAt      time.Time `json:"expires_at"`
 	State          string    `json:"state"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
 type creditsBalanceResponse struct {
-	Available int             `json:"available"`
-	Reserved  int             `json:"reserved"`
-	Lots      []creditLotView `json:"lots"`
+	Available            int             `json:"available"`
+	Reserved             int             `json:"reserved"`
+	Held                 int             `json:"held"`
+	WithdrawalsAvailable bool            `json:"withdrawals_available"`
+	Lots                 []creditLotView `json:"lots"`
 }
 
 type creditLedgerView struct {
@@ -143,8 +146,9 @@ func (a *API) creditsBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := creditsBalanceResponse{
-		Available: balance.Available, Reserved: balance.Reserved,
-		Lots: make([]creditLotView, 0, len(balance.Lots)),
+		Available: balance.Available, Reserved: balance.Reserved, Held: balance.Held,
+		WithdrawalsAvailable: credits.WithdrawalsOpen(),
+		Lots:                 make([]creditLotView, 0, len(balance.Lots)),
 	}
 	for _, lot := range balance.Lots {
 		view := creditLotView{
@@ -152,7 +156,7 @@ func (a *API) creditsBalance(w http.ResponseWriter, r *http.Request) {
 			OfferID: lot.Lot.OfferID, OfferVersion: lot.Lot.OfferVersion,
 			MarketID: lot.Lot.MarketID, MarketTimezone: lot.Lot.MarketTimezone,
 			CreditsGranted: lot.CreditsGranted, Available: lot.Available,
-			Reserved: lot.Reserved, ExpiresAt: lot.Lot.ExpiresAt,
+			Reserved: lot.Reserved, Held: lot.Held, ExpiresAt: lot.Lot.ExpiresAt,
 			State: lot.State, CreatedAt: lot.Lot.CreatedAt,
 		}
 		if lot.Lot.PurchaseID != nil {
@@ -238,6 +242,135 @@ func (a *API) creditsPurchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, purchaseView(purchase))
+}
+
+type creditsWithdrawalSubmitRequest struct {
+	IdempotencyKey string `json:"idempotency_key"`
+	IDToken        string `json:"id_token"`
+}
+
+type creditWithdrawalView struct {
+	ID                 string     `json:"id"`
+	ReceiptReference   string     `json:"receipt_reference"`
+	PurchaseID         string     `json:"purchase_id"`
+	Status             string     `json:"status"`
+	Source             string     `json:"source"`
+	Currency           string     `json:"currency"`
+	PolicyVersion      string     `json:"policy_version"`
+	TermsVersion       string     `json:"terms_version"`
+	CalculationVersion string     `json:"calculation_version"`
+	GrantedCredits     int        `json:"granted_credits"`
+	UnusedCredits      int        `json:"unused_credits"`
+	ConsumedCredits    int        `json:"consumed_credits"`
+	ExpiredCredits     int        `json:"expired_credits"`
+	CapturedGrossMinor int64      `json:"captured_gross_minor"`
+	PriorRefundedMinor int64      `json:"prior_refunded_minor"`
+	RefundAmountMinor  int64      `json:"refund_amount_minor"`
+	RequestedAt        time.Time  `json:"requested_at"`
+	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty"`
+}
+
+func withdrawalView(req domain.WithdrawalRequest) creditWithdrawalView {
+	return creditWithdrawalView{
+		ID: string(req.ID), ReceiptReference: req.ReceiptReference,
+		PurchaseID: string(req.PurchaseID), Status: string(req.Status), Source: string(req.Source),
+		Currency: req.Currency, PolicyVersion: req.PolicyVersion, TermsVersion: req.TermsVersion,
+		CalculationVersion: req.CalculationVersion, GrantedCredits: req.GrantedCredits,
+		UnusedCredits: req.UnusedCredits, ConsumedCredits: req.ConsumedCredits,
+		ExpiredCredits: req.ExpiredCredits, CapturedGrossMinor: req.CapturedGrossMinor,
+		PriorRefundedMinor: req.PriorRefundedMinor, RefundAmountMinor: req.RefundAmountMinor,
+		RequestedAt: req.RequestedAt, ApprovedAt: req.ApprovedAt, ClosedAt: req.ClosedAt,
+	}
+}
+
+func (a *API) creditsWithdrawalRequests(w http.ResponseWriter, r *http.Request) {
+	if a.app == nil || a.app.Credits == nil || !a.app.Credits.WithdrawalsOpen() {
+		notFound(w, r)
+		return
+	}
+	user, ok := currentUser(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
+		return
+	}
+	requests, err := a.app.Credits.WithdrawalRequests(r.Context(), user.ID)
+	if err != nil {
+		a.writeWithdrawalError(w, r, err)
+		return
+	}
+	views := make([]creditWithdrawalView, 0, len(requests))
+	for _, request := range requests {
+		views = append(views, withdrawalView(request))
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+func (a *API) creditsWithdrawalSubmit(w http.ResponseWriter, r *http.Request) {
+	if a.app == nil || a.app.Credits == nil || !a.app.Credits.WithdrawalsOpen() {
+		notFound(w, r)
+		return
+	}
+	user, ok := currentUser(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
+		return
+	}
+	if a.app.Identity == nil {
+		writeError(w, http.StatusNotImplemented, "not_implemented", "firebase auth is not configured")
+		return
+	}
+	var req creditsWithdrawalSubmitRequest
+	if !a.decodeStrictJSONMax(w, r, &req, maxCreditsBodyBytes) {
+		return
+	}
+	if strings.TrimSpace(req.IDToken) == "" {
+		writeError(w, http.StatusUnauthorized, "reauth_required", "recent authentication is required")
+		return
+	}
+	if _, err := a.app.Identity.RequireFreshIdentity(r.Context(), user.ID, req.IDToken); err != nil {
+		a.writeIdentityError(w, r, err)
+		return
+	}
+	request, duplicate, err := a.app.Credits.SubmitWithdrawal(r.Context(), corecredits.WithdrawalRequestInput{
+		UserID: user.ID, PurchaseID: domain.PurchaseID(strings.TrimSpace(r.PathValue("id"))),
+		IdempotencyKey: strings.TrimSpace(req.IdempotencyKey),
+	})
+	if err != nil {
+		a.writeWithdrawalError(w, r, err)
+		return
+	}
+	status := http.StatusCreated
+	if duplicate {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, withdrawalView(request))
+}
+
+func (a *API) writeWithdrawalError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ports.ErrWithdrawalsClosed):
+		notFound(w, r)
+	case errors.Is(err, ports.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "requested resource was not found")
+	case errors.Is(err, ports.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
+	case errors.Is(err, ports.ErrConflict):
+		writeError(w, http.StatusConflict, "withdrawal_conflict", "a withdrawal request already exists for this purchase")
+	case errors.Is(err, ports.ErrWithdrawalBlocked):
+		writeError(w, http.StatusConflict, "withdrawal_blocked", "the purchase cannot be withdrawn while a credit reservation or purchase state blocks it")
+	case errors.Is(err, ports.ErrWithdrawalState):
+		writeError(w, http.StatusConflict, "withdrawal_state_conflict", "the withdrawal request is not in the required state")
+	case errors.Is(err, ports.ErrAccountRestricted):
+		writeError(w, http.StatusForbidden, "account_restricted", "this account is restricted")
+	default:
+		if a.log != nil {
+			a.log.Error("withdrawal request failed",
+				"method", r.Method, "path", r.URL.Path,
+				"request_id", requestIDFrom(r.Context()))
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "internal error")
+	}
 }
 
 func (a *API) creditsForRequest(w http.ResponseWriter, r *http.Request) (domain.User, *corecredits.Service) {

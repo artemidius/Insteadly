@@ -81,6 +81,8 @@ function installFetch(
     testMode?: boolean
     taxDisplay?: string
     invoiceURL?: string
+    withdrawalsAvailable?: boolean
+    withdrawals?: Record<string, unknown>[]
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -112,7 +114,16 @@ function installFetch(
         ...(options.taxDisplay ? { tax_display: options.taxDisplay } : {}),
       })
     }
-    if (url.endsWith('/api/v1/credits/balance')) return json(balance)
+    if (url.endsWith('/api/v1/credits/balance')) {
+      return json({
+        ...balance,
+        held: 0,
+        withdrawals_available: options.withdrawalsAvailable ?? false,
+      })
+    }
+    if (url.endsWith('/api/v1/credits/withdrawal-requests')) {
+      return json(options.withdrawals ?? [])
+    }
     if (url.endsWith('/api/v1/credits/ledger')) return json(ledger)
     if (url.endsWith('/api/v1/credits/purchases')) {
       return json([options.invoiceURL ? { ...purchase, invoice_url: options.invoiceURL } : purchase])
@@ -267,6 +278,48 @@ describe('CreditsPage', () => {
     renderCredits()
     await screen.findByRole('heading', { name: 'Call credits' })
     expect(screen.queryByRole('link', { name: 'View invoice' })).not.toBeInTheDocument()
+  })
+
+  it('does not render or fetch withdrawal UI while the legal gate is closed', async () => {
+    const fetchMock = installFetch()
+    renderCredits()
+    await screen.findByRole('heading', { name: 'Call credits' })
+    await screen.findByText('Paid')
+    expect(screen.queryByRole('heading', { name: 'Withdrawal requests' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Request withdrawal' })).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/credits/withdrawal-requests')),
+    ).toBe(false)
+  })
+
+  it('renders durable withdrawal receipts and the request action only behind the server gate', async () => {
+    const withdrawals = [
+      {
+        id: 'wr-1',
+        receipt_reference: 'WR-receipt-1',
+        purchase_id: 'pur-1',
+        status: 'received',
+        source: 'account',
+        currency: 'EUR',
+        policy_version: 'policy-final-1',
+        terms_version: 'terms-final-1',
+        calculation_version: 'pro-rata-floor-v1',
+        granted_credits: 7,
+        unused_credits: 0,
+        consumed_credits: 0,
+        expired_credits: 0,
+        captured_gross_minor: 0,
+        prior_refunded_minor: 0,
+        refund_amount_minor: 0,
+        requested_at: '2026-12-19T09:10:00Z',
+      },
+    ]
+    installFetch({ withdrawalsAvailable: true, withdrawals })
+    renderCredits()
+    expect(await screen.findByRole('heading', { name: 'Withdrawal requests' })).toBeInTheDocument()
+    expect(await screen.findByText('WR-receipt-1')).toBeInTheDocument()
+    expect(screen.getByText('policy-final-1')).toBeInTheDocument()
+    expect(screen.getByText('Received')).toBeInTheDocument()
   })
 
   it('shows the disabled state when pack checkout is unavailable', async () => {

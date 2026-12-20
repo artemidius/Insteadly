@@ -545,3 +545,24 @@ func TestRemovedRegistrationTokensAreRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestWithdrawalPolicyStatusRequiresFinalPublishedDocuments(t *testing.T) {
+	shipped := siteFor(t, embeddedFS, defaultCfg(), nil)
+	status := shipped.WithdrawalPolicyStatus("en")
+	if status.PolicyFinal || status.TermsFinal || status.PolicyVersion == "" || status.TermsVersion == "" {
+		t.Fatalf("shipped provisional policy status = %+v", status)
+	}
+	if !strings.Contains(status.Issue, "provisional") {
+		t.Errorf("shipped issue = %q, want provisional", status.Issue)
+	}
+	fsys := embeddedMap(t)
+	reviewFixtureLegal(t, fsys)
+	finalSite := siteFor(t, fsys, defaultCfg(), nil)
+	status = finalSite.WithdrawalPolicyStatus("en")
+	if !status.PolicyFinal || !status.TermsFinal || status.Issue != "" {
+		t.Fatalf("final fixture policy status = %+v", status)
+	}
+	if status.PolicyVersion != "test-refund-and-withdrawal-final-1" || status.TermsVersion != "test-terms-final-1" {
+		t.Fatalf("final versions = %+v", status)
+	}
+}

@@ -161,6 +161,7 @@ type CreditLotBalance struct {
 	CreditsGranted int
 	Available      int
 	Reserved       int
+	Held           int
 	State          string // active | expired | refunded | voided
 }
 
@@ -168,6 +169,7 @@ type CreditLotBalance struct {
 type CreditBalance struct {
 	Available int
 	Reserved  int
+	Held      int
 	Lots      []CreditLotBalance
 }
 

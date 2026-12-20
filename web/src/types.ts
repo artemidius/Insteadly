@@ -502,6 +502,7 @@ export interface CreditLot {
   credits_granted: number
   available: number
   reserved: number
+  held: number
   expires_at: string
   state: string
   created_at: string
@@ -510,7 +511,31 @@ export interface CreditLot {
 export interface CreditBalance {
   available: number
   reserved: number
+  held: number
+  withdrawals_available?: boolean
   lots: CreditLot[]
+}
+
+export interface CreditWithdrawalRequest {
+  id: string
+  receipt_reference: string
+  purchase_id: string
+  status: string
+  source: string
+  currency: string
+  policy_version: string
+  terms_version: string
+  calculation_version: string
+  granted_credits: number
+  unused_credits: number
+  consumed_credits: number
+  expired_credits: number
+  captured_gross_minor: number
+  prior_refunded_minor: number
+  refund_amount_minor: number
+  requested_at: string
+  approved_at?: string
+  closed_at?: string
 }
 
 export interface CreditLedgerEntry {

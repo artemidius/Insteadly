@@ -133,6 +133,16 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/credits/ledger", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsLedger))))
 	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchases))))
 	mux.HandleFunc("GET /api/v1/credits/purchases/{id}", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchase))))
+	// Stage 7C PR2 consumer withdrawal routes. They are mounted only when the explicit
+	// legal gate is open; otherwise the same paths answer a JSON 404. Submission also
+	// requires a fresh Firebase reauthentication and never accepts amounts or Stripe ids.
+	if a.app != nil && a.app.Credits != nil && a.app.Credits.WithdrawalsOpen() {
+		mux.HandleFunc("GET /api/v1/credits/withdrawal-requests", noStore(a.requireAccountSession(a.rateLimited("account", a.creditsWithdrawalRequests))))
+		mux.HandleFunc("POST /api/v1/credits/purchases/{id}/withdrawal-requests", noStore(a.requireAccountSession(a.rateLimited("account", a.creditsWithdrawalSubmit))))
+	} else {
+		mux.HandleFunc("GET /api/v1/credits/withdrawal-requests", notFound)
+		mux.HandleFunc("POST /api/v1/credits/purchases/{id}/withdrawal-requests", notFound)
+	}
 
 	// Stage 6E first-run demo seed: only registered in demo.mode=mock. It shares the
 	// call-card session + verified-phone gate and has no client-supplied body/ids/amounts.

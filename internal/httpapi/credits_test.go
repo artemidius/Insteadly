@@ -141,6 +141,12 @@ func newCreditsStageWithCatalogue(t *testing.T, mutate func(*config.Config), sou
 		Store: store, Catalogue: cat, Payments: adapter, Reconciler: adapter,
 		Requests: store, Mode: domain.PaymentMode(cfg.CallPacks.Mode), TaxDisplay: cfg.CallPacks.TaxDisplay,
 	}
+	if cfg.Withdrawals.Enabled {
+		svc.Withdrawals = &corecredits.WithdrawalGate{
+			PolicyVersion: "policy-test", TermsVersion: "terms-test", WindowDays: 14,
+			CalculationVersion: corecredits.WithdrawalCalculationVersion,
+		}
+	}
 	a.Credits = svc
 	if cfg.CallPacks.Mode == "test" || cfg.CallPacks.Mode == "live" {
 		a.PackPayments = adapter

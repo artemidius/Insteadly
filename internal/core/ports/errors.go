@@ -54,4 +54,7 @@ var (
 	ErrInsufficientCredits = errors.New("insufficient credits")
 	ErrReservationState    = errors.New("reservation state conflict")
 	ErrLotNotActive        = errors.New("credit lot is not active")
+	ErrWithdrawalBlocked   = errors.New("withdrawal blocked by an open reservation or purchase state")
+	ErrWithdrawalState     = errors.New("withdrawal state conflict")
+	ErrWithdrawalsClosed   = errors.New("withdrawals are not approved")
 )

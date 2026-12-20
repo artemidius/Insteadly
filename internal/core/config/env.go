@@ -339,6 +339,12 @@ var registry = map[string]setter{
 	"INSTEADLY_TRANSLATOR_MAX_ATTEMPTS": {
 		apply: intSetter(func(c *Config, v int) { c.Translator.MaxAttempts = v }),
 	},
+	"INSTEADLY_WITHDRAWALS_ENABLED": {
+		apply: boolSetter(func(c *Config, v bool) { c.Withdrawals.Enabled = v }),
+	},
+	"INSTEADLY_WITHDRAWALS_APPROVAL_FILE": {
+		apply: strSetter(func(c *Config, v string) { c.Withdrawals.ApprovalFile = v }),
+	},
 	"INSTEADLY_CALL_PACKS_MODE": {
 		apply: strSetter(func(c *Config, v string) { c.CallPacks.Mode = v }),
 	},

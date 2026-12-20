@@ -4,8 +4,16 @@
 tax setting, receipt/invoice configuration, legal approval, live charge or live refund is
 created by this plan. Production checkout stays disabled until the gates in §1 and §6
 exist. The existing development/test pack mode must keep working.
-**Branch/base:** `phase7/stripe-live` from `origin/main` `2a6af35` (includes merged 7A/7B).
+**Branch/base:** `phase7/stripe-live` from `origin/main` `2a6af35` (includes merged 7A/7B);
+PR1 merged `b74ef36`; PR2 is delivered on `phase7/stripe-withdrawal` from `b74ef36`.
 Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
+**Delivery status (2026-12-20):** PR1 merged (live pack core/mode isolation). PR2
+(withdrawal request/credit lifecycle) implemented behind the closed legal gate: migration
+`0015`, service/ports, account API/UI, operator CLI, tests and docs; it calls no Stripe
+refund/refund execution and exposes no route/UI while approval is missing. PR3 (refund
+execution/reconciliation/live acceptance) is not started. All §1/§6 inputs remain **BLOCKED**
+and production/live checkout remains disabled. See
+[evidence](../evidence/phase7c/README.md).
 **Inputs:** [Phase 7 plan](mvp-phase7-production.md) §5.2 and the 7C exit gate;
 [refund and withdrawal policy](../legal/refund-and-withdrawal-policy.md);
 [Stage 7A decisions](7a-legal-decisions.md); Stage 6D

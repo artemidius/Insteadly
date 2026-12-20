@@ -1,3 +1,83 @@
+# Phase 7C evidence
+
+## PR2 — withdrawal request/credit lifecycle
+
+- **Branch:** `phase7/stripe-withdrawal`
+- **Base:** `origin/main` `fb5c3d4` (includes merged 7C-PR1 `b74ef36`)
+- **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4.5, §4.4/§4.6 withdrawal parts and §7 PR2
+- **PR:** opened against `main` from this branch; the URL is recorded in the PR record and updated here after opening.
+- **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
+
+### What PR2 delivers
+
+The legally gated consumer withdrawal request and credit lifecycle: config/env and an
+explicit approval-record gate (`INSTEADLY_WITHDRAWALS_ENABLED`,
+`INSTEADLY_WITHDRAWALS_APPROVAL_FILE`), approval validation against the final published
+refund/withdrawal policy and terms, migration `0015_withdrawals.sql`, local/Postgres
+request/receipt/audit/provider-refund storage, owner-scoped submission with fresh Firebase
+reauth and purchase ownership, idempotency/conflict handling, email/post operator intake,
+credit hold and balance display, server-side unused/partial-use/expiry/prior-refund
+calculation and approval, provider-result credit cancellation seam (no provider call),
+operator inspection/approval/rejection CLI, account API/UI that stay unmounted/hidden
+while the gate is closed, tests and docs.
+
+**Not in this PR:** Stripe Refund execution, refund webhooks/reconciliation, any provider
+money movement or live acceptance (7C-PR3). No live Stripe request, charge, refund, tax
+call, production enablement, final legal text, counsel/legal/tax approval or production
+configuration was created. The shipped policy remains provisional, so the withdrawal
+route/UI and live checkout remain disabled. No withdrawal button/route is exposed.
+
+### Commands actually run and observed results
+
+| Command | Result |
+|---|---|
+| `go test -race -count=1 ./...` | Passed (all Go packages, including new withdrawal gate/ownership/idempotency/hold/calculation/audit/no-provider-call tests and HTTP IDOR/reauth/unmounted-route tests) |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed, including migration 0015 expected-set coverage and local/Postgres withdrawal record/hold/provider-result parity |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with expected migration set including 0015 |
+| `go test ./internal/core/config ./internal/core/credits ./internal/httpapi ./internal/publicsite ./internal/app ./cmd/insteadly-credits -count=1` | Passed (focused gate, legal-policy finality, service, HTTP and CLI suites) |
+| `cd web && npm run typecheck` | Passed |
+| `cd web && npm test` | Passed: 26 test files, 152 tests (includes hidden-when-gated and receipt-rendering credits UI tests) |
+| `cd web && npm run build` | Passed |
+| `gofmt -l .` | No files listed |
+| `CGO_ENABLED=0 go vet ./...` | Passed |
+
+No real provider was contacted. All Go tests use local storage/fakes; the Postgres suite
+uses the existing ephemeral testcontainer. No live browser journey is claimed: the UI
+tests assert the gated-off state and the receipt list from server data only.
+
+### PR2 test coverage map
+
+- Gate/legal: disabled gate leaves no route/records; enabled gate refuses provisional or
+  non-final policy/terms or a version mismatch; CLI/app refuse the shipped provisional
+  policy; live mode requires the gate.
+- Ownership/IDOR: cross-user purchase submission and request read are `404`; cross-user
+  HTTP submission is `404`; owner lists contain only own requests.
+- Reauth/idempotency: missing and stale Firebase reauth rejected; duplicate key returns the
+  same receipt; conflicting active request rejected; body-supplied amounts rejected.
+- Hold/settlement: new reservations blocked; balance exposes held separately; approval
+  waits for an open reservation to consume/release; approval does not refund or cancel.
+- Calculation: all-unused, partial-use floor rounding, expired credits excluded, prior
+  refund cap, captured tax gross, zero-amount close without a provider refund.
+- Provider result seam: succeeded cancels only unused credits once (duplicate/ordering
+  idempotent with the full-refund webhook), failed keeps the hold until explicit close,
+  amount-mismatch refused; no provider method/port call is made.
+- Audit: append-only request events with actor/kind/action/reason; email/post source
+  record; no card/health fields.
+- Storage/migration: 0014→0015 migration sets, provider refund uniqueness, active-request
+  uniqueness, local/Postgres parity.
+
+### Blocked inputs (not supplied, not invented, not simulated in production)
+
+| Missing input | Status and consequence in this PR |
+|---|---|
+| Counsel's final digital-withdrawal function decision, receipt/status wording, 14-day/window and partial-use/calculation/rounding rule, immediate-performance request/acknowledgment | **BLOCKED** — the workflow, proposed calculation version and wording stay behind the gate; no final copy/approval is invented. The shipped policy is provisional, so the route and UI are unmounted/hidden. |
+| Explicit owner/counsel approval record matching final policy/terms versions | **BLOCKED** — no approval file was created. The gate refuses the shipped content and live composition requires the approved gate. |
+| Stripe refund execution, signed refund events, reconciliation and any live refund | **BLOCKED** — intentionally PR3; PR2 has no Refund API call or refund command. |
+| Email confirmation of a withdrawal (7E production notifications) | **BLOCKED** — only the durable in-account receipt is created; no email is promised or sent. |
+| Final 7A legal identity/documents and production legal gate | **BLOCKED** — production startup remains intentionally refused; live mode does not bypass the gate. |
+| Stripe live account/key/Price IDs/tax/accountant/receipt approval, controlled live purchase/refund | **BLOCKED** — no live credentials, Price, tax setting, charge or refund exists or was claimed. |
+| Enabled 7D market, production store/retention/backups, live acceptance | **BLOCKED** — no market/store was enabled and no live browser or provider journey was run. |
+
 # Phase 7C PR1 evidence — live pack core and mode isolation
 
 - **Branch:** `phase7/stripe-live`

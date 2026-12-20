@@ -233,6 +233,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"retention.batch", "retention.account_deletion_tick",
 		"metrics.enabled", "metrics.addr",
 		"rate_limits.enabled", "rate_limits.overrides_configured",
+		"withdrawals.enabled", "withdrawals.approval_file_configured",
 	}
 	for _, k := range wantKeys {
 		if _, ok := summary[k]; !ok {

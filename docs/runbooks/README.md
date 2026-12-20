@@ -26,6 +26,7 @@ data, real credentials or a live provider.
 | [session-restart-drill.md](session-restart-drill.md) | Local Postgres session-restart proof and manual process-restart recipe; production drill remains blocked |
 | [demo-test-account-cleanup.md](demo-test-account-cleanup.md) | Blocked owner-authorized cleanup of the synthetic Firebase test identity and fresh-store demo-data pre-check |
 | [stripe-live.md](stripe-live.md) | Stage 7C PR1 live pack inputs, webhook events, read-only readiness check, blocked owner/counsel gates; no live mode enabled |
+| [withdrawals.md](withdrawals.md) | Stage 7C PR2 withdrawal legal-gate inputs, operator command workflow, blocked counsel/notification/refund-execution gates; no provider refund call |
 
 All operator CLI mutations require `--actor` and `--reason`; audit and proof rows store
 safe codes/counts only, never content, emails, tokens or provider payloads.

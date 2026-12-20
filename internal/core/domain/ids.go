@@ -76,3 +76,22 @@ func NewDirectoryImportRunID() string { return newID() }
 
 // NewTranscriptSegmentID returns a fresh random transcript segment identifier.
 func NewTranscriptSegmentID() string { return newID() }
+
+// Withdrawal request, audit and provider refund identifiers.
+type WithdrawalRequestID string
+type WithdrawalRequestEventID string
+type ProviderRefundRecordID string
+
+// NewWithdrawalRequestID returns a fresh random withdrawal-request identifier.
+func NewWithdrawalRequestID() WithdrawalRequestID { return WithdrawalRequestID(newID()) }
+
+// NewWithdrawalRequestEventID returns a fresh random withdrawal audit-event identifier.
+func NewWithdrawalRequestEventID() WithdrawalRequestEventID {
+	return WithdrawalRequestEventID(newID())
+}
+
+// NewProviderRefundRecordID returns a fresh random provider-refund record identifier.
+func NewProviderRefundRecordID() ProviderRefundRecordID { return ProviderRefundRecordID(newID()) }
+
+// NewWithdrawalReceiptReference returns a customer-visible, non-secret receipt reference.
+func NewWithdrawalReceiptReference() string { return "WR-" + newID()[:20] }

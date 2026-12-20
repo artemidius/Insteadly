@@ -41,6 +41,13 @@ type CreditStore interface {
 	GetStripeEvent(ctx context.Context, eventID string) (domain.ProcessedStripeEvent, bool, error)
 	ListUserIDsWithDueLots(ctx context.Context, now time.Time) ([]domain.UserID, error)
 
+	GetWithdrawalRequest(ctx context.Context, userID domain.UserID, id domain.WithdrawalRequestID) (domain.WithdrawalRequest, error)
+	ListWithdrawalRequests(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRequest, error)
+	ListAllWithdrawalRequests(ctx context.Context) ([]domain.WithdrawalRequest, error)
+	ListWithdrawalEvents(ctx context.Context, userID domain.UserID) ([]domain.WithdrawalRequestEvent, error)
+	ListProviderRefundRecords(ctx context.Context, userID domain.UserID) ([]domain.ProviderRefundRecord, error)
+	ListAllProviderRefundRecords(ctx context.Context) ([]domain.ProviderRefundRecord, error)
+
 	WithUserLock(ctx context.Context, userID domain.UserID, fn func(CreditTx) error) error
 }
 
@@ -72,4 +79,17 @@ type CreditTx interface {
 
 	FindStripeEvent(eventID string) (domain.ProcessedStripeEvent, bool, error)
 	InsertStripeEvent(event domain.ProcessedStripeEvent) error
+
+	GetWithdrawalRequest(id domain.WithdrawalRequestID) (domain.WithdrawalRequest, error)
+	FindWithdrawalRequestByIdempotencyKey(userID domain.UserID, key string) (domain.WithdrawalRequest, bool, error)
+	ListWithdrawalRequests(userID domain.UserID) ([]domain.WithdrawalRequest, error)
+	ListWithdrawalEvents(userID domain.UserID) ([]domain.WithdrawalRequestEvent, error)
+	InsertWithdrawalRequest(r domain.WithdrawalRequest) error
+	UpdateWithdrawalRequest(r domain.WithdrawalRequest) error
+	InsertWithdrawalRequestEvent(e domain.WithdrawalRequestEvent) error
+
+	ListProviderRefundRecords(userID domain.UserID) ([]domain.ProviderRefundRecord, error)
+	FindProviderRefundByProviderID(providerRefundID string) (domain.ProviderRefundRecord, bool, error)
+	InsertProviderRefundRecord(r domain.ProviderRefundRecord) error
+	UpdateProviderRefundRecord(r domain.ProviderRefundRecord) error
 }

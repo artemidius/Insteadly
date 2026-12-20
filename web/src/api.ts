@@ -6,6 +6,7 @@ import type {
   CreditBalance,
   CreditLedgerResponse,
   CreditPurchase,
+  CreditWithdrawalRequest,
   CreditsCheckoutInput,
   CreditsCheckoutResponse,
   DemoSeedResult,
@@ -396,5 +397,23 @@ export const api = {
 
   creditPurchase(id: string): Promise<CreditPurchase> {
     return request<CreditPurchase>(`/api/v1/credits/purchases/${encodeURIComponent(id)}`)
+  },
+
+  creditWithdrawals(): Promise<CreditWithdrawalRequest[]> {
+    return request<CreditWithdrawalRequest[]>('/api/v1/credits/withdrawal-requests')
+  },
+
+  requestCreditWithdrawal(
+    purchaseID: string,
+    idToken: string,
+    idempotencyKey: string,
+  ): Promise<CreditWithdrawalRequest> {
+    return request<CreditWithdrawalRequest>(
+      `/api/v1/credits/purchases/${encodeURIComponent(purchaseID)}/withdrawal-requests`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ id_token: idToken, idempotency_key: idempotencyKey }),
+      },
+    )
   },
 }

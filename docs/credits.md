@@ -23,6 +23,8 @@ credit entitlement.
 | `INSTEADLY_CALL_PACKS_INVOICE_CREATION` | empty | Explicit `enabled` or `disabled` owner/accountant choice for Stripe Checkout invoice creation. |
 | `INSTEADLY_CALL_PACKS_PRODUCT_TAX_CODE` | empty | Approved Stripe product tax code; required when `INSTEADLY_CALL_PACKS_STRIPE_TAX=enabled`. |
 | `INSTEADLY_CALL_PACKS_TAX_DISPLAY` | empty | Explicit owner/counsel-approved live tax display text; required in live and rendered on pricing/credits. No default or final copy is invented by code. |
+| `INSTEADLY_WITHDRAWALS_ENABLED` | `false` | Consumer withdrawal legal gate. Disabled means no HTTP route, no UI action and no operator workflow. Enabling requires the explicit approval record below; config alone is never legal approval. Live pack mode also requires this gate to be enabled, so a live key/Price setup alone cannot expose live checkout. |
+| `INSTEADLY_WITHDRAWALS_APPROVAL_FILE` | empty | Required owner/counsel approval record when withdrawals are enabled. Strict JSON: `policy_version`, `terms_version`, `calculation_version`, `withdrawal_window_days`, `approved_by`, `approved_at` (RFC3339). It must match the final (non-provisional) published refund/withdrawal policy and terms versions; the code does not create this record. |
 
 Checkout additionally requires an active server-catalogue offer with a non-null test
 `stripe_price_id`, final tax treatment (`inclusive`/`exclusive`) and an enabled market with
@@ -105,7 +107,18 @@ insteadly-credits release -user <id> -reservation <id> -actor <actor> -reason <r
   -idempotency-key <key>
 insteadly-credits reconcile [-user <id>]
 insteadly-credits live-check
+insteadly-credits withdrawal-inspect -user <id> [-request <id>]
+insteadly-credits withdrawal-intake -user <id> -purchase <id> -source email|post \
+  -evidence <reference> -actor <actor> -reason <reason> -idempotency-key <key>
+insteadly-credits withdrawal-approve -user <id> -request <id> -actor <actor> \
+  -reason <reason> -idempotency-key <key>
+insteadly-credits withdrawal-reject -user <id> -request <id> -actor <actor> \
+  -reason <reason> -idempotency-key <key>
 ```
+
+The withdrawal commands require the open legal gate and never execute a provider refund.
+`withdrawal-approve` fixes the server-calculated amount and keeps the hold; PR3 adds the
+separate provider refund execution/reconciliation command.
 
 `reconcile` requires test or live pack mode and compares local purchases with the matching
 Stripe mode state; live mode first refuses a store containing any test purchase. It
@@ -127,10 +140,13 @@ audited support access design, approval workflow and admin console remain Phase 
 Migration `0006_purchases_credits.sql` is additive and depends on `0005`; it seeds no rows
 and contains no Price IDs or card data. Stage 3B applied `{1,2,4,5,6}`; Stage 4A added
 `0007_call_requests_scheduling.sql`; Stage 4B adds `0008_transcript_segments.sql` for the
-set at that point `{1,2,4,5,6,7,8}`; version 3 stays absent. Later stages add `0009`–`0014`
+set at that point `{1,2,4,5,6,7,8}`; version 3 stays absent. Later stages add `0009`–`0015`
 (see [architecture.md](architecture.md)). Stage 7C PR1's
 `0014_purchase_mode.sql` stamps every existing purchase as `test`, requires an explicit
-`test`/`live` mode on new inserts and adds the provider-hosted invoice URL column. Rolling back code disables pack mode and keeps purchased/lot/ledger rows for
+`test`/`live` mode on new inserts and adds the provider-hosted invoice URL column. PR2's
+`0015_withdrawals.sql` adds the withdrawal requests, append-only request events and
+individual provider refund records without changing existing tables. Rolling back code
+disables pack mode/withdrawals and keeps purchased/lot/ledger/withdrawal rows for
 reconciliation and audit (never drop them to roll back evidence). No down migration exists.
 
 ## Stage 6D payment-test catalogue and public purchase entry
@@ -219,6 +235,63 @@ owner approval for a controlled live purchase/refund. No live mode, live key, li
 tax setting, charge, refund or live provider call is enabled or claimed. See
 [docs/evidence/phase7c/README.md](evidence/phase7c/README.md) and
 [docs/runbooks/stripe-live.md](runbooks/stripe-live.md).
+
+## Stage 7C PR2 — consumer withdrawal request and credit hold
+
+The consumer withdrawal workflow is implemented behind an explicit legal gate. By default
+no route is mounted and no button is rendered; the 7A public policy link is unchanged. The
+gate opens only from `INSTEADLY_WITHDRAWALS_ENABLED` plus an approval record whose policy,
+terms and calculation versions match the final published legal pages. The shipped
+refund/withdrawal policy is still provisional, so the function stays closed. No counsel
+approval, final wording or legal conclusion is created by this code.
+
+Records (migration `0015_withdrawals.sql`, local and Postgres stores):
+
+- `withdrawal_requests`: owner-scoped request and durable receipt reference, channel
+  (`account`, `email`, `post`), source evidence for operator intake, status, idempotency
+  key, policy/terms/calculation versions, timestamps and the calculated inputs/amount
+  (`granted`, `unused`, `consumed`, `expired` credits, captured gross, prior refunds and
+  refund amount). A partial unique index permits one active request per purchase.
+- `withdrawal_request_events`: append-only audit trail with actor, actor kind, action,
+  reason and timestamp; no card or health data. It survives account deletion through the
+  same restricted financial-record references as purchases.
+- `provider_refund_records`: individual provider refund row (provider refund id, amount,
+  currency, status, timestamps, request/purchase links), separate from the cumulative
+  `purchases.refunded_amount_minor`. PR2 writes no provider refund; PR3 owns execution.
+
+Lifecycle:
+
+1. **Request / receipt.** An authenticated owner submits only the purchase id, an
+   idempotency key and a fresh Firebase reauth token (`POST
+   /api/v1/credits/purchases/{id}/withdrawal-requests`). Ownership is enforced by locking
+   the user and looking up both user and purchase id; a cross-user id is `404`. Duplicate
+   keys return the same request/receipt; a different active request or a conflicting
+   purchase is `409`. Operator email/post intake uses the same records and workflow with
+   source/evidence and actor. The request creates an in-account receipt immediately; email
+   delivery remains the 7E gate.
+2. **Hold.** While a request is active (`received`, `under_review`, `manual_review`,
+   `approved`), new reservations cannot use that purchase's lot. Existing reservations must
+   consume/release before approval. `GET /credits/balance` reports held credits separately
+   from available/reserved. The hold is a status flag and does not change the ledger.
+3. **Approval / calculation.** An explicit operator command (`withdrawal-approve`) fixes
+   the amount. It materializes due expiry, requires no open reservation on the lot, blocks
+   `needs_review`/open/chargeback-lost/refunded purchases, and records:
+   `unused = ledger-derived available at approval`, `consumed = consumed credits`,
+   `expired = expired credits`, and
+   `refund = min(floor(captured_gross * unused / granted), captured_gross - prior_refunds)`.
+   `calculation_version=pro-rata-floor-v1`; tax rates/registrations are never synthesized.
+   A zero amount closes the request with `closed_no_refund` and releases the hold. Approval
+   never calls a provider and never cancels credits.
+4. **Provider-confirmed result (PR3 seam).** Only a recorded provider-success result for the
+   approved amount/currency closes the request as `refunded` and appends one idempotent
+   `refund` ledger entry for the unused credits (capped by still-available credits, keyed
+   by the request). A failed/pending result keeps the hold; an explicit reject closes it and
+   releases the hold. Full-refund/lost-chargeback webhook revocation and this cancellation
+   are idempotent in either order. PR2 exposes no Stripe Refund call or CLI refund command.
+
+Operator CLI: `withdrawal-inspect`, `withdrawal-intake`, `withdrawal-approve` and
+`withdrawal-reject`, all requiring the enabled gate. No amount is accepted from the CLI.
+The withdrawal runbook documents the owner/counsel inputs and blocked state.
 
 ## Test-mode evidence
 
