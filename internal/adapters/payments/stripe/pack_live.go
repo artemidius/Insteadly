@@ -143,6 +143,9 @@ var livePackWebhookEvents = []string{
 	string(stripe.EventTypeChargeRefunded),
 	string(stripe.EventTypeChargeDisputeCreated),
 	string(stripe.EventTypeChargeDisputeClosed),
+	string(stripe.EventTypeRefundCreated),
+	string(stripe.EventTypeRefundUpdated),
+	string(stripe.EventTypeRefundFailed),
 }
 
 // CheckLiveReadiness performs read-only provider inspection for the three live Price

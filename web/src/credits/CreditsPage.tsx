@@ -317,6 +317,13 @@ export function CreditsPage() {
     return label === key ? status : label
   }
 
+  function withdrawalRefundStatusLabel(status?: string): string {
+    if (!status) return t('credits_withdrawal_refund_status_none')
+    const key = `credits_withdrawal_refund_status_${status}`
+    const label = t(key)
+    return label === key ? status : label
+  }
+
   function withdrawalAmountLabel(request: CreditWithdrawalRequest): string {
     if (request.status === 'approved' || request.status === 'refunded') {
       return formatMoney(locale, request.refund_amount_minor, request.currency)
@@ -638,6 +645,7 @@ export function CreditsPage() {
                       <th scope="col">{t('credits_withdrawal_reference')}</th>
                       <th scope="col">{t('credits_withdrawal_purchase')}</th>
                       <th scope="col">{t('credits_withdrawal_status')}</th>
+                      <th scope="col">{t('credits_withdrawal_refund_status')}</th>
                       <th scope="col">{t('credits_withdrawal_amount')}</th>
                       <th scope="col">{t('credits_withdrawal_requested')}</th>
                       <th scope="col">{t('credits_withdrawal_policy')}</th>
@@ -649,6 +657,7 @@ export function CreditsPage() {
                         <td>{request.receipt_reference}</td>
                         <td>{request.purchase_id}</td>
                         <td>{withdrawalStatusLabel(request.status)}</td>
+                        <td>{withdrawalRefundStatusLabel(request.provider_refund_status)}</td>
                         <td>{withdrawalAmountLabel(request)}</td>
                         <td>{formatDateTime(request.requested_at)}</td>
                         <td>{request.policy_version}</td>

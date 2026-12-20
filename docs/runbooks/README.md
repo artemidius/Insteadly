@@ -25,8 +25,8 @@ data, real credentials or a live provider.
 | [auth-production-readiness.md](auth-production-readiness.md) | Stage 7B production auth gates, owner readiness matrix, exact owner actions and cutover order; no production auth enabled |
 | [session-restart-drill.md](session-restart-drill.md) | Local Postgres session-restart proof and manual process-restart recipe; production drill remains blocked |
 | [demo-test-account-cleanup.md](demo-test-account-cleanup.md) | Blocked owner-authorized cleanup of the synthetic Firebase test identity and fresh-store demo-data pre-check |
-| [stripe-live.md](stripe-live.md) | Stage 7C PR1 live pack inputs, webhook events, read-only readiness check, blocked owner/counsel gates; no live mode enabled |
-| [withdrawals.md](withdrawals.md) | Stage 7C PR2 withdrawal legal-gate inputs, operator command workflow, blocked counsel/notification/refund-execution gates; no provider refund call |
+| [stripe-live.md](stripe-live.md) | Stage 7C PR1–PR3 live pack inputs (including least-privilege restricted `rk_live_` app key), webhook events, read-only readiness check, explicit withdrawal/refund execution and reconciliation, blocked owner/counsel gates; no live mode or live refund enabled |
+| [withdrawals.md](withdrawals.md) | Stage 7C PR2/PR3 withdrawal legal-gate inputs, operator approve/execute workflow, signed refund events, provider refund rows and reconciliation; blocked counsel/notification/live-acceptance gates; no real provider refund call |
 
 All operator CLI mutations require `--actor` and `--reason`; audit and proof rows store
 safe codes/counts only, never content, emails, tokens or provider payloads.

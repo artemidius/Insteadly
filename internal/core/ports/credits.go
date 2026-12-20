@@ -23,6 +23,13 @@ type PackPaymentReconciler interface {
 	InspectPackPayment(ctx context.Context, purchase domain.Purchase) (domain.PackPaymentInspection, error)
 }
 
+// CallPackRefunds is the separate provider refund execution port. It is only called by the
+// explicit operator withdrawal-refund action for an approved request; approval alone never
+// calls it and no automatic refund path exists.
+type CallPackRefunds interface {
+	CreatePackRefund(ctx context.Context, in domain.PackRefundInput) (domain.PackRefundResult, error)
+}
+
 // CreditStore persists purchases, credit lots, the append-only ledger, reservations and
 // processed Stripe events. WithUserLock serializes all credit writes for one user and
 // hands the callback a transaction-scoped view so the core service can enforce the exact

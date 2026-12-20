@@ -82,6 +82,16 @@ func TestLivePackConfigAcceptsOnlyExplicitProductionCombination(t *testing.T) {
 		t.Fatalf("explicit enabled tax/invoice inputs rejected: %v", err)
 	}
 
+	// A restricted live key is accepted for live mode (least privilege) and is redacted
+	// like any other secret; it never selects live mode by itself.
+	restricted, err := load("", setTestEnv(livePackEnv(), "INSTEADLY_STRIPE_SECRET_KEY", "rk_live_synthetic"))
+	if err != nil {
+		t.Fatalf("restricted live key rejected: %v", err)
+	}
+	if strings.Contains(toJSON(restricted.Summary()), "rk_live_synthetic") {
+		t.Error("summary leaked the restricted live key")
+	}
+
 	summary := cfg.Summary()
 	if summary["call_packs.mode"] != "live" || summary["call_packs.live_prices_configured"] != true {
 		t.Errorf("summary = %v", summary)
@@ -100,33 +110,33 @@ func TestLivePackConfigAcceptsOnlyExplicitProductionCombination(t *testing.T) {
 func TestLivePackConfigRejectsInvalidCrossCombinations(t *testing.T) {
 	base := livePackEnv()
 	cases := map[string][]string{
-		"live in development":          setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"),
-		"test mode in production":      setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "test"),
-		"test catalogue with live":     setTestEnv(base, "INSTEADLY_CATALOGUE_MODE", "payment_test"),
-		"live catalogue without packs": setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "disabled"),
-		"live packs without catalogue": setTestEnv(base, "INSTEADLY_CATALOGUE_MODE", "shipping"),
-		"test key with live mode":      setTestEnv(base, "INSTEADLY_STRIPE_SECRET_KEY", "sk_test_synthetic"),
-		"restricted live key":          setTestEnv(base, "INSTEADLY_STRIPE_SECRET_KEY", "rk_live_synthetic"),
-		"live key with test mode":      setTestEnv(setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"), "INSTEADLY_STRIPE_SECRET_KEY", "sk_live_synthetic"),
-		"missing live webhook":         withoutEnv(base, "INSTEADLY_STRIPE_CREDITS_LIVE_WEBHOOK_SECRET"),
-		"same test/live webhook":       append(base, "INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=whsec_live_synthetic"),
-		"http public url":              setTestEnv(base, "INSTEADLY_HTTP_PUBLIC_URL", "http://example.test"),
-		"missing price 5":              withoutEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5"),
-		"missing price 10":             withoutEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_10"),
-		"missing price 20":             withoutEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_20"),
-		"duplicate prices":             setTestEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_10", "price_live_5_synthetic"),
-		"embedded test price":          setTestEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5", "price_1UoBN4V05U9fZyxlPgkSbUXB"),
-		"price without prefix":         setTestEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5", "tok_live_5"),
-		"missing tax treatment":        withoutEnv(base, "INSTEADLY_CALL_PACKS_TAX_TREATMENT"),
-		"pending tax treatment":        setTestEnv(base, "INSTEADLY_CALL_PACKS_TAX_TREATMENT", "pending_review"),
-		"missing stripe tax choice":    withoutEnv(base, "INSTEADLY_CALL_PACKS_STRIPE_TAX"),
-		"unknown stripe tax choice":    setTestEnv(base, "INSTEADLY_CALL_PACKS_STRIPE_TAX", "auto"),
-		"missing invoice choice":       withoutEnv(base, "INSTEADLY_CALL_PACKS_INVOICE_CREATION"),
-		"unknown invoice choice":       setTestEnv(base, "INSTEADLY_CALL_PACKS_INVOICE_CREATION", "true"),
-		"missing tax display":          withoutEnv(base, "INSTEADLY_CALL_PACKS_TAX_DISPLAY"),
-		"test mode with live inputs":   setTestEnv(setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"), "INSTEADLY_CALL_PACKS_MODE", "test"),
-		"disabled with live inputs":    setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "disabled"),
-		"live without withdrawal gate": withoutEnv(base, "INSTEADLY_WITHDRAWALS_ENABLED"),
+		"live in development":                setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"),
+		"test mode in production":            setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "test"),
+		"test catalogue with live":           setTestEnv(base, "INSTEADLY_CATALOGUE_MODE", "payment_test"),
+		"live catalogue without packs":       setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "disabled"),
+		"live packs without catalogue":       setTestEnv(base, "INSTEADLY_CATALOGUE_MODE", "shipping"),
+		"test key with live mode":            setTestEnv(base, "INSTEADLY_STRIPE_SECRET_KEY", "sk_test_synthetic"),
+		"restricted test key with live mode": setTestEnv(base, "INSTEADLY_STRIPE_SECRET_KEY", "rk_test_synthetic"),
+		"live key with test mode":            setTestEnv(setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"), "INSTEADLY_STRIPE_SECRET_KEY", "sk_live_synthetic"),
+		"missing live webhook":               withoutEnv(base, "INSTEADLY_STRIPE_CREDITS_LIVE_WEBHOOK_SECRET"),
+		"same test/live webhook":             append(base, "INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET=whsec_live_synthetic"),
+		"http public url":                    setTestEnv(base, "INSTEADLY_HTTP_PUBLIC_URL", "http://example.test"),
+		"missing price 5":                    withoutEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5"),
+		"missing price 10":                   withoutEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_10"),
+		"missing price 20":                   withoutEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_20"),
+		"duplicate prices":                   setTestEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_10", "price_live_5_synthetic"),
+		"embedded test price":                setTestEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5", "price_1UoBN4V05U9fZyxlPgkSbUXB"),
+		"price without prefix":               setTestEnv(base, "INSTEADLY_CALL_PACKS_LIVE_PRICE_CALLS_5", "tok_live_5"),
+		"missing tax treatment":              withoutEnv(base, "INSTEADLY_CALL_PACKS_TAX_TREATMENT"),
+		"pending tax treatment":              setTestEnv(base, "INSTEADLY_CALL_PACKS_TAX_TREATMENT", "pending_review"),
+		"missing stripe tax choice":          withoutEnv(base, "INSTEADLY_CALL_PACKS_STRIPE_TAX"),
+		"unknown stripe tax choice":          setTestEnv(base, "INSTEADLY_CALL_PACKS_STRIPE_TAX", "auto"),
+		"missing invoice choice":             withoutEnv(base, "INSTEADLY_CALL_PACKS_INVOICE_CREATION"),
+		"unknown invoice choice":             setTestEnv(base, "INSTEADLY_CALL_PACKS_INVOICE_CREATION", "true"),
+		"missing tax display":                withoutEnv(base, "INSTEADLY_CALL_PACKS_TAX_DISPLAY"),
+		"test mode with live inputs":         setTestEnv(setTestEnv(base, "INSTEADLY_ENVIRONMENT", "development"), "INSTEADLY_CALL_PACKS_MODE", "test"),
+		"disabled with live inputs":          setTestEnv(base, "INSTEADLY_CALL_PACKS_MODE", "disabled"),
+		"live without withdrawal gate":       withoutEnv(base, "INSTEADLY_WITHDRAWALS_ENABLED"),
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

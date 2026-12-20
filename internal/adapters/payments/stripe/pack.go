@@ -17,12 +17,13 @@ import (
 )
 
 // PackConfig configures the separate call-pack payment adapter. Mode is explicit: test
-// requires sk_test_ and live requires sk_live_. WebhookSecret is the matching separate
-// pack endpoint secret and is never logged. Live tax/invoice inputs are explicit owner
-// choices; nothing is inferred from a Price or from the account.
+// requires sk_test_ and live requires a live-scoped sk_live_ or restricted rk_live_ key.
+// WebhookSecret is the matching separate pack endpoint secret and is never logged. Live
+// tax/invoice inputs are explicit owner choices; nothing is inferred from a Price or from
+// the account.
 type PackConfig struct {
 	Mode            domain.PaymentMode
-	SecretKey       string // sk_test_… / sk_live_… (secret; never logged)
+	SecretKey       string // sk_test_… / sk_live_… / rk_live_… (secret; never logged)
 	WebhookSecret   string // whsec_… for /webhooks/payments/stripe/credits (secret)
 	PublicURL       string // server origin for Checkout success/cancel URLs
 	BaseURL         string // fake-server API origin override; "" = Stripe default
@@ -44,9 +45,11 @@ type PackAdapter struct {
 
 var _ ports.CallPackPayments = (*PackAdapter)(nil)
 var _ ports.PackPaymentReconciler = (*PackAdapter)(nil)
+var _ ports.CallPackRefunds = (*PackAdapter)(nil)
 
 // NewPackAdapter validates the mode-specific configuration and builds a Stripe client. It
-// performs no network I/O and rejects wrong-mode/restricted keys.
+// performs no network I/O and rejects wrong-mode keys; a restricted live key is accepted
+// in live mode so the application can run with least privilege.
 func NewPackAdapter(cfg PackConfig) (*PackAdapter, error) {
 	cfg.SecretKey = strings.TrimSpace(cfg.SecretKey)
 	cfg.WebhookSecret = strings.TrimSpace(cfg.WebhookSecret)
@@ -62,8 +65,8 @@ func NewPackAdapter(cfg PackConfig) (*PackAdapter, error) {
 			return nil, fmt.Errorf("stripe pack: live tax/invoice settings are refused in test mode")
 		}
 	case domain.PaymentModeLive:
-		if !strings.HasPrefix(cfg.SecretKey, "sk_live_") {
-			return nil, fmt.Errorf("stripe pack: a live-mode secret key with prefix sk_live_ is required")
+		if !strings.HasPrefix(cfg.SecretKey, "sk_live_") && !strings.HasPrefix(cfg.SecretKey, "rk_live_") {
+			return nil, fmt.Errorf("stripe pack: a live-mode secret key with prefix sk_live_ or rk_live_ is required")
 		}
 		if cfg.TaxTreatment != domain.TaxTreatmentInclusive && cfg.TaxTreatment != domain.TaxTreatmentExclusive {
 			return nil, fmt.Errorf("stripe pack: live mode requires explicit inclusive or exclusive tax treatment")
@@ -313,6 +316,33 @@ func (a *PackAdapter) HandleWebhook(_ context.Context, payload []byte, signature
 		amount := dispute.Amount
 		ev.AmountTotalMinor = &amount
 		return ev, true, nil
+	case stripe.EventTypeRefundCreated, stripe.EventTypeRefundUpdated, stripe.EventTypeRefundFailed:
+		if event.Data == nil {
+			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: event has no data")
+		}
+		var refund stripe.Refund
+		if err := json.Unmarshal(event.Data.Raw, &refund); err != nil {
+			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: decode refund: %w", err)
+		}
+		// Stripe's Refund object has no livemode field. The signed event's livemode is
+		// mandatory, and the core additionally refuses a purchase stamped for the other
+		// mode; CreatePackRefund and InspectPackPayment verify the parent PaymentIntent.
+		status, ok := normalizeRefundStatus(refund.Status)
+		if !ok {
+			return domain.PackPaymentEvent{}, false, fmt.Errorf("stripe pack: refund has unsupported status %q", refund.Status)
+		}
+		result := refundInspectionFromStripe(&refund)
+		amount := result.AmountMinor
+		ev.PurchaseID = purchaseIDFromMetadata(refund.Metadata)
+		ev.WithdrawalRequestID = result.WithdrawalRequestID
+		ev.ProviderRefundID = result.RefundID
+		ev.ProviderRefundStatus = status
+		ev.ProviderRefundAmountMinor = &amount
+		ev.Currency = result.Currency
+		if refund.PaymentIntent != nil {
+			ev.PaymentIntentID = refund.PaymentIntent.ID
+		}
+		return ev, true, nil
 	default:
 		a.log.Debug("stripe pack: ignoring webhook event", "type", string(event.Type))
 		return domain.PackPaymentEvent{}, false, nil
@@ -333,24 +363,28 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 	if purchase.Mode != a.cfg.Mode {
 		return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: purchase mode does not match the adapter mode")
 	}
-	if strings.TrimSpace(purchase.StripeCheckoutSessionID) == "" {
-		return domain.PackPaymentInspection{}, nil
+	var session *stripe.CheckoutSession
+	if strings.TrimSpace(purchase.StripeCheckoutSessionID) != "" {
+		var err error
+		session, err = a.client.V1CheckoutSessions.Retrieve(ctx, purchase.StripeCheckoutSessionID, nil)
+		if err != nil {
+			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve checkout session: %w", err)
+		}
+		if !a.livemodeMatches(session.Livemode) {
+			return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: checkout session livemode does not match the adapter mode")
+		}
 	}
-	session, err := a.client.V1CheckoutSessions.Retrieve(ctx, purchase.StripeCheckoutSessionID, nil)
-	if err != nil {
-		return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: retrieve checkout session: %w", err)
-	}
-	if !a.livemodeMatches(session.Livemode) {
-		return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: checkout session livemode does not match the adapter mode")
-	}
-	out := domain.PackPaymentInspection{
-		SessionID:        session.ID,
-		PaymentStatus:    string(session.PaymentStatus),
-		AmountTotalMinor: session.AmountTotal,
-		Currency:         strings.ToUpper(string(session.Currency)),
+	out := domain.PackPaymentInspection{}
+	if session != nil {
+		out = domain.PackPaymentInspection{
+			SessionID:        session.ID,
+			PaymentStatus:    string(session.PaymentStatus),
+			AmountTotalMinor: session.AmountTotal,
+			Currency:         strings.ToUpper(string(session.Currency)),
+		}
 	}
 	paymentIntentID := strings.TrimSpace(purchase.StripePaymentIntentID)
-	if session.PaymentIntent != nil && strings.TrimSpace(session.PaymentIntent.ID) != "" {
+	if session != nil && session.PaymentIntent != nil && strings.TrimSpace(session.PaymentIntent.ID) != "" {
 		paymentIntentID = session.PaymentIntent.ID
 	}
 	chargeDisputed := false
@@ -369,7 +403,7 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 		if paymentIntent.LatestCharge != nil {
 			chargeID = strings.TrimSpace(paymentIntent.LatestCharge.ID)
 		}
-		if chargeID == "" && session.PaymentIntent != nil && session.PaymentIntent.LatestCharge != nil {
+		if chargeID == "" && session != nil && session.PaymentIntent != nil && session.PaymentIntent.LatestCharge != nil {
 			chargeID = strings.TrimSpace(session.PaymentIntent.LatestCharge.ID)
 		}
 		if chargeID != "" {
@@ -427,7 +461,7 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 			}
 		}
 	}
-	if session.Invoice != nil {
+	if session != nil && session.Invoice != nil {
 		out.InvoiceID = session.Invoice.ID
 		out.InvoiceURL = session.Invoice.HostedInvoiceURL
 		if strings.TrimSpace(out.InvoiceID) != "" && out.InvoiceURL == "" {
@@ -439,6 +473,22 @@ func (a *PackAdapter) InspectPackPayment(ctx context.Context, purchase domain.Pu
 				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: invoice livemode does not match the adapter mode")
 			}
 			out.InvoiceURL = invoice.HostedInvoiceURL
+		}
+	}
+	if paymentIntentID != "" {
+		// List every refund attached to the stored PaymentIntent. Real API responses
+		// return refunds through the list endpoint; this is read-only reconciliation data.
+		params := &stripe.RefundListParams{PaymentIntent: stripe.String(paymentIntentID)}
+		for refund, err := range a.client.V1Refunds.List(ctx, params).All(ctx) {
+			if err != nil {
+				return domain.PackPaymentInspection{}, fmt.Errorf("stripe pack: list refunds: %w", err)
+			}
+			if refund == nil {
+				continue
+			}
+			// Refund has no livemode field; the parent PaymentIntent livemode was already
+			// verified above for this purchase's inspection.
+			out.Refunds = append(out.Refunds, refundInspectionFromStripe(refund))
 		}
 	}
 	return out, nil

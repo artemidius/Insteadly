@@ -57,4 +57,5 @@ var (
 	ErrWithdrawalBlocked   = errors.New("withdrawal blocked by an open reservation or purchase state")
 	ErrWithdrawalState     = errors.New("withdrawal state conflict")
 	ErrWithdrawalsClosed   = errors.New("withdrawals are not approved")
+	ErrWithdrawalConfirm   = errors.New("withdrawal refund requires explicit confirmation")
 )

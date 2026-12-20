@@ -13,7 +13,7 @@ credit entitlement.
 |---|---|---|
 | `INSTEADLY_CALL_PACKS_MODE` | `disabled` | `disabled`, `test` or `live`. `test` is development-only; `live` is production-only. Each active mode uses its own key, webhook secret and catalogue binding and never falls back to the other; `disabled` refuses leftover live-only pack inputs. |
 | `INSTEADLY_CATALOGUE_MODE` | `shipping` | `shipping`, `payment_test` or `live`. `payment_test` is development-only and requires test pack mode with a test key/webhook/public URL and `calls.enabled=false`. `live` is production-only and requires live pack mode; both overlays are refused in the wrong environment. |
-| `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. `test` requires `sk_test_…`; `live` requires `sk_live_…`. Restricted and wrong-mode keys are rejected by both config and the adapter. |
+| `INSTEADLY_STRIPE_SECRET_KEY` | unchanged | Existing secret. `test` requires `sk_test_…`; `live` accepts a live-scoped `sk_live_…` or least-privilege restricted `rk_live_…` key. Test-scoped keys are rejected in live and live keys in test; restricted test keys remain unsupported. The prefix never selects a mode. |
 | `INSTEADLY_STRIPE_CREDITS_WEBHOOK_SECRET` | empty | Separate test pack webhook secret; required in test mode. |
 | `INSTEADLY_STRIPE_CREDITS_LIVE_WEBHOOK_SECRET` | empty | Separate live pack webhook secret; required in live mode and must differ from the test secret. |
 | `INSTEADLY_HTTP_PUBLIC_URL` | unchanged | Required to derive Checkout success/cancel URLs. Live mode requires an HTTPS origin. |
@@ -183,9 +183,10 @@ the provider receipt link only when supplied.
 The separate pack webhook handles `checkout.session.completed`,
 `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
 `checkout.session.expired`, `charge.succeeded`, `charge.refunded`,
-`charge.dispute.created` and `charge.dispute.closed`. `charge.succeeded` only updates
+`charge.dispute.created`, `charge.dispute.closed`, and (from PR3)
+`refund.created`, `refund.updated`, `refund.failed`. `charge.succeeded` only updates
 receipt/tax metadata and never grants a second lot. The host test-mode endpoint must
-subscribe to this set.
+subscribe to this set; the live readiness check requires the refund events too.
 
 Local verification in Stage 6D uses the in-repo loopback fake Stripe server and signed
 synthetic events. The real test-mode host purchase/refund evidence remains an owner
@@ -210,9 +211,10 @@ only the three Price bindings and live tax treatment, rejects missing/extra offe
 never enables a market. The live catalogue therefore remains unpurchasable until 7D and
 the owner gates exist: live pricing still renders no Buy action.
 
-The pack adapter is explicitly test or live. It rejects wrong-mode/restricted keys,
-checks live Checkout sessions, Charges, Disputes, PaymentIntents, invoices and webhook
-events for matching `livemode`, verifies the live Price amount/currency/one-time/tax
+The pack adapter is explicitly test or live. It rejects wrong-mode keys (test keys in
+live mode, live keys in test mode) and accepts a least-privilege restricted `rk_live_…`
+key for the live app; it checks live Checkout sessions, Charges, Disputes, PaymentIntents,
+invoices and webhook events for matching `livemode`, verifies the live Price amount/currency/one-time/tax
 behaviour and approved product tax code before creating Checkout, sets Automatic Tax and
 invoice creation only from explicit owner inputs (with required billing-address collection
 for Automatic Tax) and keeps the test-only Managed Payments workaround out of live. Live
@@ -286,14 +288,15 @@ Lifecycle:
    conflict and creates no second receipt. A `rejected` request is the only terminal case
    that may be re-requested with a new client idempotency key (the UI shows the action only
    for that case).
-4. **Provider-confirmed result (PR3 seam).** Only a recorded provider-success result for the
+4. **Provider-confirmed result.** Only a recorded provider-success result for the
    approved amount/currency closes the request as `refunded` and appends one idempotent
    `refund` ledger entry for the unused credits (capped by still-available credits, keyed
    by the request). A failed/pending result keeps the hold; a pending or succeeded provider
    refund blocks rejection/abandonment so a later provider success cannot be lost. Only a
    failed/canceled result permits an explicit reject that closes the request and releases
    the hold. Full-refund/lost-chargeback webhook revocation and this cancellation are
-   idempotent in either order. PR2 exposes no Stripe Refund call or CLI refund command.
+   idempotent in either order. PR2 alone exposed no Stripe Refund call; PR3 adds the
+   explicit operator execution command and signed refund-event handling below.
    Operator approve/reject idempotency keys are stored on the append-only audit event and
    deduped durably. Every successful operator decision—including a no-op approve/reject on
    an already-decided request—records and consumes its key; the same key/request/actor/action
@@ -304,6 +307,70 @@ Lifecycle:
 Operator CLI: `withdrawal-inspect`, `withdrawal-intake`, `withdrawal-approve` and
 `withdrawal-reject`, all requiring the enabled gate. No amount is accepted from the CLI.
 The withdrawal runbook documents the owner/counsel inputs and blocked state.
+
+## Stage 7C PR3 — refund execution and reconciliation
+
+PR3 adds the only code that can move refunded money, still behind the explicit withdrawal
+legal gate and the owner/counsel/Stripe inputs. Approval (`withdrawal-approve`) remains
+separate: it fixes the server amount and hold and never calls Stripe. Execution is a second
+explicit operator action (`withdrawal-refund`, alias `withdrawal-execute`) that requires
+`-confirm`, a `test` or `live` pack mode matching the purchase, an approved request, the
+stored PaymentIntent and the open gate. It prints the purchase, request, approved amount,
+currency, original-method target (the stored PaymentIntent) and provider status. No HTTP or
+customer route can execute a refund, and live mode never auto-refunds.
+
+- **Stripe Refunds adapter.** `PackAdapter.CreatePackRefund` refunds only the purchase's
+  stored PaymentIntent (original method; no alternative destination, transfer or card
+  data), with the request-derived provider idempotency key `pack-refund:<request-id>` and
+  `purchase_id`/`withdrawal_request_id` metadata. It verifies the purchase/adapter mode,
+  PaymentIntent `livemode`, currency, refundable state, amount cap, and the returned
+  refund id/amount/currency/status/PaymentIntent. Retries use the same key. Stripe's Refund
+  object has no `livemode` field; the signed event `livemode`, the parent PaymentIntent and
+  the purchase mode are checked instead.
+- **Signed refund events.** The pack webhook normalizes `refund.created`, `refund.updated`
+  and `refund.failed` (provider refund id, amount, currency, status, PaymentIntent and
+  purchase/request metadata). Live mode requires the live secret and a live event; a
+  wrong-mode event is acknowledged without mutation. Unknown events are acknowledged.
+  Refund metadata without a withdrawal request is ignored for credit mutation (an
+  out-of-band dashboard refund is reconciled, not converted into a withdrawal). Events with
+  an unknown/mismatched request, wrong amount/currency or non-approved state do not cancel
+  credits. Duplicate event ids are fenced by `processed_stripe_events`; duplicate refund
+  ids/status updates are idempotent.
+- **Provider result and credits.** A provider-confirmed `succeeded` refund closes the
+  request as `refunded` and appends one idempotent `refund` ledger entry keyed by the
+  request for the unused credits (capped by still-available credits). Pending/failed/
+  canceled results keep the `approved` hold and append no credit cancellation. A failed
+  provider call returns an error and is audited without consuming the operator key; a
+  provider-returned failed/canceled result consumes no successful-execution key and can be
+  retried with a new explicit action (the provider key remains request-derived) or
+  abandoned with `withdrawal-reject`, which releases the hold. An open dispute,
+  `needs_review`/chargeback-lost/refunded purchase or missing stored PaymentIntent blocks
+  execution before any provider call. A provider API error or pending/failed result is
+  never treated as a successful refund, and no credit is restored because none was
+  cancelled before provider success.
+- **Financial rows.** `provider_refund_records` stores the provider refund id, amount,
+  currency, status, timestamps and request/purchase/user links; `Purchase.RefundedAmountMinor`
+  remains the cumulative charge-level amount. The operator `withdrawal-inspect` output and
+  owner withdrawal receipt remain read-only.
+- **Reconciliation.** `reconcile` (mode-scoped, read-only) lists refunds by the stored
+  PaymentIntent through the adapter and now reports each withdrawal request, local provider
+  refund row and provider refund match/mismatch, including local-refund/provider-missing,
+  provider-success/local-settlement gaps, missing credit cancellation and
+  amount/currency/status/refund-id differences. It never auto-refunds or mutates credits.
+  The existing session/charge/dispute/receipt checks remain. `live-check` also requires
+  the `refund.created`, `refund.updated` and `refund.failed` webhook subscriptions.
+- **UI/API.** The owner withdrawal list adds `provider_refund_status`
+  (`pending`/`succeeded`/`failed`/`canceled`) from the server rows and the account page
+  shows a "Refund status" column; provider refund ids and amounts stay internal. The
+  customer still sees the request status (received/under review/approved/refunded/etc.).
+  Email confirmation remains blocked on 7E and the legal gate.
+
+Tests use only the in-repo fake Stripe server and signed synthetic events: execution
+idempotency, confirmation, failure/retry/abandonment, event ordering and duplicates,
+cross-mode purchases/events, amount/currency mismatches, refusal before provider calls,
+financial rows and reconciliation mismatches. No real Stripe call, live charge, live
+refund, live key, live Price, tax setting or production enablement was performed. The
+limited live acceptance remains **blocked** on owner/counsel/tax/live-account gates.
 
 ## Test-mode evidence
 

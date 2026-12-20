@@ -250,28 +250,29 @@ type creditsWithdrawalSubmitRequest struct {
 }
 
 type creditWithdrawalView struct {
-	ID                 string     `json:"id"`
-	ReceiptReference   string     `json:"receipt_reference"`
-	PurchaseID         string     `json:"purchase_id"`
-	Status             string     `json:"status"`
-	Source             string     `json:"source"`
-	Currency           string     `json:"currency"`
-	PolicyVersion      string     `json:"policy_version"`
-	TermsVersion       string     `json:"terms_version"`
-	CalculationVersion string     `json:"calculation_version"`
-	GrantedCredits     int        `json:"granted_credits"`
-	UnusedCredits      int        `json:"unused_credits"`
-	ConsumedCredits    int        `json:"consumed_credits"`
-	ExpiredCredits     int        `json:"expired_credits"`
-	CapturedGrossMinor int64      `json:"captured_gross_minor"`
-	PriorRefundedMinor int64      `json:"prior_refunded_minor"`
-	RefundAmountMinor  int64      `json:"refund_amount_minor"`
-	RequestedAt        time.Time  `json:"requested_at"`
-	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
-	ClosedAt           *time.Time `json:"closed_at,omitempty"`
+	ID                   string     `json:"id"`
+	ReceiptReference     string     `json:"receipt_reference"`
+	PurchaseID           string     `json:"purchase_id"`
+	Status               string     `json:"status"`
+	Source               string     `json:"source"`
+	Currency             string     `json:"currency"`
+	PolicyVersion        string     `json:"policy_version"`
+	TermsVersion         string     `json:"terms_version"`
+	CalculationVersion   string     `json:"calculation_version"`
+	GrantedCredits       int        `json:"granted_credits"`
+	UnusedCredits        int        `json:"unused_credits"`
+	ConsumedCredits      int        `json:"consumed_credits"`
+	ExpiredCredits       int        `json:"expired_credits"`
+	CapturedGrossMinor   int64      `json:"captured_gross_minor"`
+	PriorRefundedMinor   int64      `json:"prior_refunded_minor"`
+	RefundAmountMinor    int64      `json:"refund_amount_minor"`
+	RequestedAt          time.Time  `json:"requested_at"`
+	ApprovedAt           *time.Time `json:"approved_at,omitempty"`
+	ClosedAt             *time.Time `json:"closed_at,omitempty"`
+	ProviderRefundStatus string     `json:"provider_refund_status,omitempty"`
 }
 
-func withdrawalView(req domain.WithdrawalRequest) creditWithdrawalView {
+func withdrawalView(req domain.WithdrawalRequest, providerRefundStatus string) creditWithdrawalView {
 	return creditWithdrawalView{
 		ID: string(req.ID), ReceiptReference: req.ReceiptReference,
 		PurchaseID: string(req.PurchaseID), Status: string(req.Status), Source: string(req.Source),
@@ -281,7 +282,22 @@ func withdrawalView(req domain.WithdrawalRequest) creditWithdrawalView {
 		ExpiredCredits: req.ExpiredCredits, CapturedGrossMinor: req.CapturedGrossMinor,
 		PriorRefundedMinor: req.PriorRefundedMinor, RefundAmountMinor: req.RefundAmountMinor,
 		RequestedAt: req.RequestedAt, ApprovedAt: req.ApprovedAt, ClosedAt: req.ClosedAt,
+		ProviderRefundStatus: providerRefundStatus,
 	}
+}
+
+// withdrawalRefundStatuses returns the latest provider refund status per request. It is
+// owner-scoped and read-only; provider refund ids and amounts stay internal.
+func (a *API) withdrawalRefundStatuses(r *http.Request, userID domain.UserID) (map[domain.WithdrawalRequestID]string, error) {
+	refunds, err := a.app.Credits.WithdrawalRefunds(r.Context(), userID)
+	if err != nil {
+		return nil, err
+	}
+	statuses := make(map[domain.WithdrawalRequestID]string, len(refunds))
+	for _, refund := range refunds {
+		statuses[refund.RequestID] = refund.Status
+	}
+	return statuses, nil
 }
 
 func (a *API) creditsWithdrawalRequests(w http.ResponseWriter, r *http.Request) {
@@ -299,9 +315,14 @@ func (a *API) creditsWithdrawalRequests(w http.ResponseWriter, r *http.Request) 
 		a.writeWithdrawalError(w, r, err)
 		return
 	}
+	statuses, err := a.withdrawalRefundStatuses(r, user.ID)
+	if err != nil {
+		a.writeWithdrawalError(w, r, err)
+		return
+	}
 	views := make([]creditWithdrawalView, 0, len(requests))
 	for _, request := range requests {
-		views = append(views, withdrawalView(request))
+		views = append(views, withdrawalView(request, statuses[request.ID]))
 	}
 	writeJSON(w, http.StatusOK, views)
 }
@@ -344,7 +365,11 @@ func (a *API) creditsWithdrawalSubmit(w http.ResponseWriter, r *http.Request) {
 	if duplicate {
 		status = http.StatusOK
 	}
-	writeJSON(w, status, withdrawalView(request))
+	refundStatus := ""
+	if statuses, err := a.withdrawalRefundStatuses(r, user.ID); err == nil {
+		refundStatus = statuses[request.ID]
+	}
+	writeJSON(w, status, withdrawalView(request, refundStatus))
 }
 
 func (a *API) writeWithdrawalError(w http.ResponseWriter, r *http.Request, err error) {

@@ -1,5 +1,90 @@
 # Phase 7C evidence
 
+## PR3 — explicit Stripe refund execution, events and reconciliation
+
+- **Branch:** `phase7/stripe-refunds`
+- **Base:** `origin/main` `f603212` (includes merged 7C-PR1 `b74ef36` and PR2 `#53`)
+- **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4.3/§4.5/§4.6, §5 and §7 PR3
+- **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
+- **PR:** pending at commit time; opened against `main` from `phase7/stripe-refunds`.
+
+### What PR3 delivers
+
+The Stripe Refunds port/adapter and explicit operator execution for approved consumer
+withdrawals, signed `refund.created`/`refund.updated`/`refund.failed` events, provider
+refund rows, provider-confirmed credit cancellation through the existing idempotent
+ledger path, failed/pending hold behavior, extended read-only reconciliation, owner
+`provider_refund_status` API/UI wiring, tests, runbooks and this evidence. It also adds
+the prerequisite restricted-live-key support: live mode accepts a least-privilege
+`rk_live_…` app key (and still accepts `sk_live_…`), while test mode requires
+`sk_test_…` and test-scoped keys are rejected in live mode.
+
+**Not in this PR / not done:** no live Stripe call, live charge, live refund, live
+Product/Price, tax/accountant/counsel approval, production enablement, market enablement
+or legal text. Approval and execution remain separate; only an explicit
+`withdrawal-refund -confirm` (or alias `withdrawal-execute -confirm`) can call Stripe.
+No full-access key is required or recommended. All §1/§6 gates remain blocked.
+
+### Commands actually run and observed results
+
+| Command | Result |
+|---|---|
+| `go test -race -count=1 ./...` | Passed (all Go packages; includes new fake-Stripe refund execution/events/reconciliation, core execution/retry/abandonment/ordering/mismatch/cross-mode, CLI and HTTP tests) |
+| `CGO_ENABLED=0 go test -tags postgres -count=1 ./internal/adapters/storage/postgres` | Passed (ephemeral Postgres testcontainer; existing migration/withdrawal/provider-refund parity remains green; no new migration) |
+| `CGO_ENABLED=0 go test -tags backuprestore -count=1 ./internal/ops/backuprestore` | Passed with the unchanged expected migration set |
+| `go test ./internal/adapters/payments/stripe ./internal/core/credits ./cmd/insteadly-credits ./internal/httpapi ./internal/core/config -count=1` | Passed (focused PR3 suites) |
+| `cd web && npm run typecheck` | Passed |
+| `cd web && npm test -- --reporter=dot` | Passed: 26 files, 156 tests (adds provider refund status UI test) |
+| `cd web && npm run build` | Passed |
+| `gofmt -l .` | No files listed |
+| `CGO_ENABLED=0 go vet ./...` | Passed |
+| `CGO_ENABLED=0 go build ./...` | Passed |
+| `CGO_ENABLED=0 go build -tags webembed -trimpath -ldflags "-X main.version=dev-phase7c-pr3" -o bin/insteadly ./cmd/insteadly` | Passed (web bundle built first) |
+| `go list -deps ./internal/core/...` adapter check | `OK: core imports no adapters` (equivalent of `make check-deps`; the host `make` shim invokes the broken Xcode toolchain, so the direct commands were used) |
+
+All Stripe tests use in-repo fake HTTP servers and synthetic signed webhooks. No real
+Stripe/Firebase/telephony/LLM/email/provider request, live key, live Price, tax call, live
+charge, live refund or production host change was made. No live browser journey is claimed.
+
+### PR3 test coverage map
+
+- **Adapter/execution:** stored-PaymentIntent target, request-derived idempotency key reused
+  on retry, `purchase_id`/`withdrawal_request_id` metadata, amount/currency/mode/livemode/
+  PI-state/response validation, no alternative destination, no card fields, signed refund
+  event normalization and wrong-livemode rejection, refund listing for reconciliation.
+- **Service/operator:** approval never calls the provider; execution requires `-confirm`;
+  exact provider input; success closes the request and appends one refund ledger entry;
+  failed/pending keeps the hold; provider API error is audited and retryable with the same
+  operator key; failed result retry with a new operator key or explicit reject/abandonment;
+  open dispute/needs_review-style block; cross-mode purchase/event refusal; missing stored
+  PI block.
+- **Webhooks/order:** pending→succeeded, duplicate event id, different event id for the
+  same provider refund, late `charge.refunded` after provider success, wrong amount/
+  currency/no-request events and no credit mutation; `processed_stripe_events` fence.
+- **Reconciliation:** matching local/provider refunds reconcile clean; local refund missing
+  at provider, provider success without local settlement, status/amount/currency/refund-id
+  differences and missing credit cancellation are reported; read-only.
+- **CLI:** `withdrawal-refund` requires `-confirm`, prints purchase/request/amount/currency/
+  original-method target/provider status, sends the stable provider key, replays without a
+  second provider call, failed result exits with hold retained; `reconcile` prints
+  withdrawal/provider-refund detail and counts.
+- **HTTP/UI:** `provider_refund_status` in the owner withdrawal list changes pending→
+  succeeded, no provider refund id leak, account table "Refund status" renders
+  pending/confirmed/failed labels, gate-closed route/UI behavior remains.
+
+### Blocked inputs (not supplied, not invented, not simulated in production)
+
+| Missing input | Status and consequence in this PR |
+|---|---|
+| Owner/counsel withdrawal approval record and final policy/terms versions, digital-withdrawal function decision, wording/window/partial-use/rounding/immediate-performance rules | **BLOCKED** — the legal gate remains closed by default; no route/UI/operator command executes and no final copy/approval is invented. |
+| Stripe live account business verification, live key, live pack webhook endpoint/signing secret | **BLOCKED** — no live Checkout/live webhook/live refund acceptance. The restricted `rk_live_` app key path is code-tested only against fake Stripe. |
+| Three live Price IDs and production-usable live catalogue | **BLOCKED** — no live Product/Price created or rebound; live pricing still has no Buy action until 7D gates. |
+| Tax treatment, Stripe Tax decision/registrations/product tax code, accountant approval, receipt/invoice format/details | **BLOCKED** — no tax/invoice setting enabled, no tax claim or receipt invented. |
+| Owner approval for a controlled live purchase and subsequent live refund | **BLOCKED** — no live money movement or live acceptance evidence; reconcile/live-check were fake-tested only. |
+| Final 7A legal identity/documents and production legal gate | **BLOCKED** — production startup remains refused; live mode does not bypass it. |
+| Enabled 7D market with real directory/call/legal/tax gates | **BLOCKED** — no market enabled; live Checkout remains unavailable. |
+| Production notifications (7E), clean production store, backup/retention decisions (7E/7F) | **BLOCKED** — only the durable in-account receipt and audit rows exist; no email promise and no production store used. |
+
 ## PR2 — withdrawal request/credit lifecycle
 
 - **Branch:** `phase7/stripe-withdrawal`

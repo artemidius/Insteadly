@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -233,4 +234,73 @@ func TestWithdrawalClosedNoRefundRefusesDirectAPIReRequest(t *testing.T) {
 	if len(list) != 1 || list[0].ReceiptReference != closed.ReceiptReference {
 		t.Fatalf("closed_no_refund created a second receipt: %+v", list)
 	}
+}
+
+func TestWithdrawalHTTPExposesProviderRefundStatus(t *testing.T) {
+	h := newCreditsStage(t, func(cfg *config.Config) { cfg.Withdrawals.Enabled = true })
+	uid := "uid-withdrawal-refund-status"
+	cookie := signInCredits(t, h, uid, "withdrawal-refund-status@example.test", "+43123456789")
+	ctx := context.Background()
+	owner, err := h.store.GetUserByEmail(ctx, "withdrawal-refund-status@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	purchase := payCreditsPurchase(t, h, owner.ID, "withdrawal-refund-status")
+	request, _, err := h.credits.SubmitWithdrawal(ctx, corecredits.WithdrawalRequestInput{
+		UserID: owner.ID, PurchaseID: purchase.ID, IdempotencyKey: "withdrawal-refund-status-request",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := h.credits.ApproveWithdrawal(ctx, corecredits.WithdrawalDecisionInput{
+		UserID: owner.ID, RequestID: request.ID, Actor: "operator-1", Reason: "approved",
+		IdempotencyKey: "withdrawal-refund-status-approve",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.credits.RecordProviderRefund(ctx, corecredits.ProviderRefundInput{
+		UserID: owner.ID, RequestID: request.ID, ProviderRefundID: "re_http_status",
+		AmountMinor: approved.RefundAmountMinor, Currency: "EUR", Status: "pending",
+		Actor: "operator-1", Reason: "submitted", IdempotencyKey: "withdrawal-refund-status-pending",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp := creditsRequest(t, h, http.MethodGet, "/api/v1/credits/withdrawal-requests", "", cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d", resp.StatusCode)
+	}
+	var views []creditWithdrawalView
+	decodeCreditsBody(t, resp, &views)
+	if len(views) != 1 || views[0].Status != "approved" || views[0].ProviderRefundStatus != "pending" {
+		t.Fatalf("pending views = %+v", views)
+	}
+	if strings.Contains(readBodyFromViews(t, views), "re_http_status") {
+		t.Fatal("owner view leaked a provider refund id")
+	}
+	if _, err := h.credits.RecordProviderRefund(ctx, corecredits.ProviderRefundInput{
+		UserID: owner.ID, RequestID: request.ID, ProviderRefundID: "re_http_status",
+		AmountMinor: approved.RefundAmountMinor, Currency: "EUR", Status: "succeeded",
+		Actor: "stripe", Reason: "provider confirmed", IdempotencyKey: "withdrawal-refund-status-succeeded",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp = creditsRequest(t, h, http.MethodGet, "/api/v1/credits/withdrawal-requests", "", cookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d", resp.StatusCode)
+	}
+	views = nil
+	decodeCreditsBody(t, resp, &views)
+	if len(views) != 1 || views[0].Status != "refunded" || views[0].ProviderRefundStatus != "succeeded" {
+		t.Fatalf("succeeded views = %+v", views)
+	}
+}
+
+func readBodyFromViews(t *testing.T, views []creditWithdrawalView) string {
+	t.Helper()
+	data, err := json.Marshal(views)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }

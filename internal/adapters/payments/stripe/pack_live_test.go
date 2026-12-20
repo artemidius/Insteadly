@@ -55,6 +55,7 @@ func newFakeLiveStripe(t *testing.T, mutate func(*liveStripeFixture)) *liveStrip
 				"checkout.session.completed", "checkout.session.async_payment_succeeded",
 				"checkout.session.async_payment_failed", "checkout.session.expired",
 				"charge.succeeded", "charge.refunded", "charge.dispute.created", "charge.dispute.closed",
+				"refund.created", "refund.updated", "refund.failed",
 			},
 		},
 		account: map[string]any{
@@ -136,6 +137,23 @@ func livePurchase() domain.Purchase {
 		ID: domain.NewPurchaseID(), OfferID: "calls-5", OfferVersion: "v1", MarketID: "at-vienna",
 		Mode: domain.PaymentModeLive, Credits: 5, PriceMinor: 399, Currency: "EUR",
 		TaxTreatment: domain.TaxTreatmentInclusive, StripePriceID: "price_live_5",
+	}
+}
+
+func TestLivePackAdapterAcceptsRestrictedLiveKeyForTheApp(t *testing.T) {
+	f := newFakeLiveStripe(t, nil)
+	adapter, err := NewPackAdapter(PackConfig{
+		Mode: domain.PaymentModeLive, SecretKey: "rk_live_synthetic", WebhookSecret: "whsec_live_pack",
+		PublicURL: "https://example.test", BaseURL: f.server.URL,
+		TaxTreatment: domain.TaxTreatmentInclusive,
+	})
+	if err != nil {
+		t.Fatalf("restricted live key rejected: %v", err)
+	}
+	if _, err := adapter.CreatePackCheckout(context.Background(), domain.PackCheckoutInput{
+		Purchase: livePurchase(), PriceID: "price_live_5",
+	}); err != nil {
+		t.Fatalf("restricted live key could not create live checkout: %v", err)
 	}
 }
 
@@ -244,10 +262,19 @@ func TestLivePackAdapterRejectsWrongModeKeysAndObjects(t *testing.T) {
 		t.Error("live key accepted for test adapter")
 	}
 	if _, err := NewPackAdapter(PackConfig{
-		Mode: domain.PaymentModeTest, SecretKey: "rk_live_123", WebhookSecret: "whsec",
+		Mode: domain.PaymentModeTest, SecretKey: "rk_test_123", WebhookSecret: "whsec",
 		PublicURL: "https://example.test",
 	}); err == nil {
-		t.Error("restricted key accepted")
+		t.Error("restricted test key accepted for test mode")
+	}
+	// A restricted live key is accepted in live mode; the explicit mode and livemode
+	// checks still gate every provider object.
+	restrictedLive, err := NewPackAdapter(PackConfig{
+		Mode: domain.PaymentModeLive, SecretKey: "rk_live_123", WebhookSecret: "whsec",
+		PublicURL: "https://example.test", TaxTreatment: domain.TaxTreatmentInclusive,
+	})
+	if err != nil || restrictedLive == nil {
+		t.Fatalf("restricted live key rejected: %v", err)
 	}
 	if _, err := NewPackAdapter(PackConfig{
 		Mode: domain.PaymentModeLive, SecretKey: "sk_live_123", WebhookSecret: "whsec",

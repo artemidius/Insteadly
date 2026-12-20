@@ -1039,8 +1039,8 @@ func validateCatalogueComposition(cfg config.Config) (string, error) {
 		if normaliseCallPackMode(cfg.CallPacks.Mode) != "live" {
 			return "", fmt.Errorf("catalogue mode live requires call_packs mode live")
 		}
-		if !strings.HasPrefix(strings.TrimSpace(cfg.Payments.Stripe.SecretKey), "sk_live_") {
-			return "", fmt.Errorf("catalogue mode live requires a live-mode stripe secret key")
+		if key := strings.TrimSpace(cfg.Payments.Stripe.SecretKey); !strings.HasPrefix(key, "sk_live_") && !strings.HasPrefix(key, "rk_live_") {
+			return "", fmt.Errorf("catalogue mode live requires a live-mode stripe secret key (sk_live_ or rk_live_)")
 		}
 		if strings.TrimSpace(cfg.CallPacks.StripeCreditsLiveWebhookSecret) == "" {
 			return "", fmt.Errorf("catalogue mode live requires a live pack webhook secret")

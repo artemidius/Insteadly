@@ -521,6 +521,7 @@ export interface CreditWithdrawalRequest {
   receipt_reference: string
   purchase_id: string
   status: string
+  provider_refund_status?: string
   source: string
   currency: string
   policy_version: string

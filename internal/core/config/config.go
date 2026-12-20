@@ -1029,8 +1029,8 @@ func (c Config) validateLiveCallPacks(environment string) error {
 	if environment != "production" {
 		return fmt.Errorf("config: call_packs.mode=live is allowed only in production")
 	}
-	if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_live_") {
-		return fmt.Errorf("config: call_packs.mode=live requires a live-mode stripe.secret_key with prefix sk_live_")
+	if !isLiveStripeKey(c.Payments.Stripe.SecretKey) {
+		return fmt.Errorf("config: call_packs.mode=live requires a live-mode stripe.secret_key with prefix sk_live_ or rk_live_")
 	}
 	if strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret) == "" {
 		return fmt.Errorf("config: call_packs mode live requires stripe.credits_live_webhook_secret")
@@ -1108,6 +1108,15 @@ func (c Config) hasLiveOnlyPackInputs() bool {
 		strings.TrimSpace(c.CallPacks.InvoiceCreation) != "" ||
 		strings.TrimSpace(c.CallPacks.TaxDisplay) != "" ||
 		strings.TrimSpace(c.CallPacks.ProductTaxCode) != ""
+}
+
+// isLiveStripeKey accepts a live-scoped secret or restricted key. Restricted keys let the
+// application run with least privilege; a test-scoped key is never a live key. The key
+// prefix selects nothing by itself: the explicit mode and the adapter's livemode checks
+// still decide, and test mode continues to require sk_test_.
+func isLiveStripeKey(key string) bool {
+	key = strings.TrimSpace(key)
+	return strings.HasPrefix(key, "sk_live_") || strings.HasPrefix(key, "rk_live_")
 }
 
 func validateLivePublicURL(raw string) error {
@@ -1213,8 +1222,8 @@ func (c Config) validateCatalogue() error {
 		if c.CallPacks.Mode != "live" {
 			return fmt.Errorf("config: catalogue.mode=live requires call_packs.mode=live")
 		}
-		if !strings.HasPrefix(strings.TrimSpace(c.Payments.Stripe.SecretKey), "sk_live_") {
-			return fmt.Errorf("config: catalogue.mode=live requires a live-mode stripe.secret_key with prefix sk_live_")
+		if !isLiveStripeKey(c.Payments.Stripe.SecretKey) {
+			return fmt.Errorf("config: catalogue.mode=live requires a live-mode stripe.secret_key with prefix sk_live_ or rk_live_")
 		}
 		if strings.TrimSpace(c.CallPacks.StripeCreditsLiveWebhookSecret) == "" {
 			return fmt.Errorf("config: catalogue.mode=live requires stripe.credits_live_webhook_secret")
