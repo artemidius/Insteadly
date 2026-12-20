@@ -1,6 +1,6 @@
 # Stage 7E PR1 — production notifications evidence
 
-**Scope:** Stage 7E PR1 code only (PR [#56](https://github.com/artemidius/Insteadly/pull/56), branch `phase7/notifications-production`). This evidence covers the review-fix commit `b9a332e` on top of `03c81fa`; production notifications remain **fail-closed** and no live email, provider call, production host or production database operation was performed.
+**Scope:** Stage 7E PR1 code only (PR [#56](https://github.com/artemidius/Insteadly/pull/56), branch `phase7/notifications-production`). This evidence covers the review-fix commits `b9a332e`, `d77e721` and `f1ad62b` on top of `03c81fa`; production notifications remain **fail-closed** and no live email, provider call, production host or production database operation was performed.
 
 ## What is implemented (code, not approval)
 
@@ -8,8 +8,8 @@
 - Versioned per-category classification (`optional_service` / `required_confirmation`), channel defaults and approved templates. No final notification copy, sender identity, public contact confirmation or legal text is committed.
 - Generic per-category preferences across policy categories (including new optional confirmations), with the legacy four booleans kept as compatibility projections. `credit_expiring` and `credit_expired` are independently classified/controlled.
 - Opaque AES-GCM authenticated unsubscribe/preference tokens, confirming GET, RFC 8058 one-click POST, queued-mail cancellation and account-side reversal of an unsubscribe where the policy permits. Required confirmations ignore opt-out attempts and have no unsubscribe token.
-- Validated `confirmation_catalog` artifact: approved trigger, terminal status, category/template kind and delay select status-specific confirmations and copy. Enablement state is stored atomically with source watermarks; first enablement happens at service start before the first tick and re-enablement after a disabled period resets the cursor, so disabled-period facts are never backfilled.
-- Signed Resend/Svix bounce/complaint webhook with keyed suppression, plus pending provider-id feedback so early signed events are applied after the outbox row stores the provider id/hash. Queued rows for the same current recipient are suppressed; a changed email does not lose unrelated mail.
+- Validated `confirmation_catalog` artifact: approved trigger, terminal status, category/template kind and delay select status-specific confirmations and copy. Approved `withdrawal_status` entries must share one delay so the one ordered status cursor cannot block a later shorter-delay status. Enablement state is stored atomically with source watermarks; first enablement happens at service start before the first tick, failed start sync retries with the retained start timestamp, concurrent first starts are serialized, and re-enablement after a disabled period resets the cursor while a deployment over an existing store adopts its existing source cursor instead of resetting it.
+- Signed Resend/Svix bounce/complaint webhook with keyed suppression, plus pending provider-id feedback so early signed events are applied after the outbox row stores the provider id/hash. Queued rows for the same current recipient are suppressed; a changed email does not lose unrelated mail. Pending provider-id records are read with keyset pagination across all pages per pass; no TTL/retention period is invented while the retention decision is open.
 - Migration `0017_notifications_production.sql` adds the new confirmation kinds, pending provider feedback table and per-category preferences. Preflight/runbooks/docs updated.
 
 ## Local verification (all observed on this host, 2026-12-20)
@@ -29,7 +29,7 @@
 
 `make` itself is currently unavailable on this host because the Xcode 16.2 command-line shim breaks the `make` binary; the equivalent commands above were run directly.
 
-New regression tests cover: enablement remove/re-add, first-enable before the first tick, mixed `credit_expiring`/`credit_expired` classification/defaults and per-kind unsubscribe, generic optional/required new categories and unsubscribe reversal through API/UI, approved status-specific catalog kind/delay/copy, catalog validation failures, early signed feedback, queued-row suppression, signed feedback replay, and the required-category UI using effective state.
+New regression tests cover: enablement remove/re-add, first-enable before the first tick, existing-store cursor adoption (local and Postgres), failed Start sync retrying with the start timestamp, serialized concurrent first starts, rejection of mixed withdrawal-status delays, pending provider-id pagination beyond 100 rows, mixed `credit_expiring`/`credit_expired` classification/defaults and per-kind unsubscribe, generic optional/required new categories and unsubscribe reversal through API/UI, approved status-specific catalog kind/delay/copy, catalog validation failures, early signed feedback, queued-row suppression, signed feedback replay, and the required-category UI using effective state.
 
 ## Production host facts and blocked rows
 
