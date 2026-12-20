@@ -220,6 +220,17 @@ func (s *Service) createWithdrawal(ctx context.Context, in withdrawalCreateInput
 		}); err != nil {
 			return err
 		}
+		if s.Withdrawals.Temporary {
+			// Durable marker for the temporary owner-authorized path. It is an audit event
+			// instead of a schema change, and the final gate never writes it.
+			if err := tx.InsertWithdrawalRequestEvent(domain.WithdrawalRequestEvent{
+				ID: domain.NewWithdrawalRequestEventID(), RequestID: request.ID, UserID: in.userID,
+				Actor: "system", ActorKind: "system", Action: "temporary_owner_authorization",
+				Reason: "temporary owner-authorized withdrawal; counsel_reviewed:false", CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
 		out = request
 		return nil
 	})

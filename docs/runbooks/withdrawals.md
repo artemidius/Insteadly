@@ -15,9 +15,10 @@ account route is not mounted and no UI button is rendered.
    `policy_version`, `terms_version`, `calculation_version` (`pro-rata-floor-v1`),
    `withdrawal_window_days` (positive), `approved_by` and `approved_at` (RFC3339).
 3. `INSTEADLY_WITHDRAWALS_ENABLED=true` and `INSTEADLY_WITHDRAWALS_APPROVAL_FILE=<path>`.
-   Live pack mode additionally requires this gate to be enabled. Configuration alone
-   never opens the gate: the composition refuses a non-final policy, a version mismatch,
-   a missing record or a malformed record, and live composition refuses an unapproved gate.
+   Live pack mode additionally requires either this final gate or the separate Stage 7F
+   temporary owner-authorized coverage described below. Configuration alone never opens
+   the gate: the composition refuses a non-final policy, a version mismatch, a missing
+   record or a malformed record, and live composition refuses an unapproved gate.
 4. Counsel's decision on whether the in-account function is mandatory, the exact receipt
    and status wording, immediate-performance acknowledgments and the calculation/rounding
    rule. None of these are final today.
@@ -26,6 +27,34 @@ account route is not mounted and no UI button is rendered.
 the web account page renders the receipt list and request action only from that server
 flag. The route itself is mounted only when the flag is true; otherwise the paths return a
 JSON 404.
+
+## Temporary owner-authorized withdrawal gate (Stage 7F)
+
+Stage 7F-PR1 adds a separate temporary path for an explicitly owner-authorized
+temporary launch. It is not a substitute input for the final approval record above: the
+final `NewWithdrawalGate` path is unchanged and still requires final published policy and
+terms versions. The temporary path opens only when all of the following are supplied:
+
+1. A strict production-only `INSTEADLY_LAUNCH_AUTHORIZATION_FILE` matching the current
+   legal content, identity, versions and page inventory (see
+   [launch-authorization.md](launch-authorization.md)).
+2. An explicit `withdrawal` section in that authorization with `covered: true`,
+   `policy_version`/`terms_version` matching the currently published temporary
+   refund/withdrawal and terms pages, the supported `pro-rata-floor-v1` calculation
+   version, the policy's existing positive window and `counsel_reviewed: false`.
+3. The published policy/terms are the non-final temporary versions. Final documents must
+   go through the separate final gate; a final approval is not satisfied by the temporary
+   path. If `INSTEADLY_WITHDRAWALS_ENABLED=true` is also set, the final gate is built and
+   a failure there refuses startup rather than falling back to the temporary gate.
+
+The temporary gate reuses the existing policy window and supported calculation; no new
+window, rounding rule, confirmation text or immediate-performance copy is introduced.
+Its in-memory record is marked temporary and not counsel-reviewed. Withdrawal requests
+created under it persist the existing policy/terms/calculation versions and an
+append-only `temporary_owner_authorization` audit event (visible in
+`withdrawal-inspect`). Email confirmations remain off and the approved 7E notification
+gate is not opened. Without covered temporary withdrawal or the final gate, live pack
+mode still refuses startup and the account/operator withdrawal routes stay closed.
 
 ## Operator commands
 
@@ -145,10 +174,11 @@ evidence. It is not a substitute for the account function.
 
 ## Blocked today
 
-No final legal policy/approval record, no counsel decision on the digital withdrawal
-function or calculation/rounding/window, no final wording, no production notification
-delivery, no clean production store, no enabled market, no Stripe live account/key/tax/
-Price approval and no owner-approved controlled live purchase/refund. The refund
+No final legal policy/approval record, no owner launch authorization file with temporary
+withdrawal coverage, no counsel decision on the digital withdrawal function or
+calculation/rounding/window, no final wording, no production notification delivery, no
+clean production store, no enabled market, no Stripe live account/key/tax/Price approval
+and no owner-approved controlled live purchase/refund. The refund
 execution and signed-event code is ready and fake-verified, but no live refund was made
 and live acceptance remains blocked. Keep the function and live checkout disabled until
 the §1/§6 gates in `docs/plans/7c-stripe-live.md` are supplied.

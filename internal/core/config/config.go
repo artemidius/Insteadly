@@ -54,6 +54,7 @@ type Config struct {
 	Support         Support
 	Retention       Retention
 	Withdrawals     Withdrawals
+	Launch          Launch
 	Metrics         Metrics
 	Backup          Backup
 	RateLimits      RateLimits
@@ -355,6 +356,13 @@ type Withdrawals struct {
 	ApprovalFile string // owner/counsel approval record; required when enabled
 }
 
+// Launch configures the Stage 7F temporary launch authorization. It is production-only
+// and has no default: an empty file leaves the existing strict 7A production legal gate
+// as the only production path. The file is strict JSON read by the composition root.
+type Launch struct {
+	AuthorizationFile string // version-pinned owner launch authorization; no default
+}
+
 // Transcript configures the Stage 4B owner transcript. Enabled defaults false and a
 // positive reviewed Retention is required when enabled; there is no invented default.
 type Transcript struct {
@@ -584,6 +592,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateWithdrawals(); err != nil {
+		return err
+	}
+	if err := c.validateLaunch(); err != nil {
 		return err
 	}
 	if err := c.validateDemo(); err != nil {
@@ -1176,8 +1187,20 @@ func (c Config) validateWithdrawals() error {
 	} else if strings.TrimSpace(c.Withdrawals.ApprovalFile) != "" {
 		return fmt.Errorf("config: withdrawals.approval_file requires withdrawals.enabled")
 	}
-	if c.CallPacks.Mode == "live" && !c.Withdrawals.Enabled {
-		return fmt.Errorf("config: call_packs.mode=live requires withdrawals.enabled (the withdrawal legal gate must be approved)")
+	if c.CallPacks.Mode == "live" && !c.Withdrawals.Enabled && strings.TrimSpace(c.Launch.AuthorizationFile) == "" {
+		return fmt.Errorf("config: call_packs.mode=live requires withdrawals.enabled or launch.authorization_file (a withdrawal gate must be authorized)")
+	}
+	return nil
+}
+
+// validateLaunch keeps the temporary authorization production-only. The file itself is
+// read and matched by the composition root; configuration alone never opens the gate.
+func (c Config) validateLaunch() error {
+	if strings.TrimSpace(c.Launch.AuthorizationFile) == "" {
+		return nil
+	}
+	if c.Environment != "production" {
+		return fmt.Errorf("config: launch.authorization_file is production-only")
 	}
 	return nil
 }
@@ -1786,6 +1809,7 @@ func (c Config) Summary() map[string]any {
 		"retention.account_deletion_tick":         c.Retention.AccountDeletionTick.String(),
 		"withdrawals.enabled":                     c.Withdrawals.Enabled,
 		"withdrawals.approval_file_configured":    strings.TrimSpace(c.Withdrawals.ApprovalFile) != "",
+		"launch.authorization_file_configured":    strings.TrimSpace(c.Launch.AuthorizationFile) != "",
 		"metrics.enabled":                         c.Metrics.Enabled,
 		"metrics.addr":                            c.Metrics.Addr,
 		"backup.marker_file_configured":           strings.TrimSpace(c.Backup.MarkerFile) != "",

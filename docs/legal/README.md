@@ -67,6 +67,18 @@ read-only legal gate: it requires the three known identity fields and refuses wh
 legal page is provisional, unresolved or not versioned/dated. With today's content,
 production startup is intentionally refused.
 
+**Stage 7F mechanism (not an approval):** 7F-PR1 adds the production-only,
+version-pinned owner launch authorization and the page-by-page inventory mechanism
+described in [the launch-authorization runbook](../runbooks/launch-authorization.md).
+No owner launch authorization record is present in this repository and none is recorded
+by that code change. With today's legal content the provisional labels, internal
+`provisional:true` status, noindex treatment and production legal-gate refusal remain in
+force. A future recorded temporary authorization can hide only the presentation labels
+for its exact pages; it does not make the documents final, supply the missing tax/VAT or
+withdrawal wording, or open counsel/law-department, GA4, notification, retention or final
+withdrawal gates. The §4.1 tax/VAT and withdrawal inputs remain owner/legal department
+decisions.
+
 ## Drafting-pack placeholders and owner decision
 
 The owner supplied the company name, registered address and contact email. **Owner

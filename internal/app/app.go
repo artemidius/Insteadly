@@ -32,6 +32,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/domain"
 	"github.com/artemidius/insteadly/internal/core/events"
 	"github.com/artemidius/insteadly/internal/core/intake"
+	"github.com/artemidius/insteadly/internal/core/launch"
 	"github.com/artemidius/insteadly/internal/core/metrics"
 	"github.com/artemidius/insteadly/internal/core/notifications"
 	corenotify "github.com/artemidius/insteadly/internal/core/notify"
@@ -47,9 +48,15 @@ import (
 // gate and production config gate; tests may substitute a synthetic final legal state or
 // a local-store production composition to exercise the approved retention gate wiring.
 var (
-	validateProductionGates = func(c config.Config) error { return c.ValidateProductionGates() }
-	validateProductionLegal = func(site *publicsite.Site) error { return site.ValidateProductionLegal() }
-	finalLegalDocument      = func(site *publicsite.Site, locale, id string) publicsite.LegalDocumentStatus {
+	validateProductionGates   = func(c config.Config) error { return c.ValidateProductionGates() }
+	validateProductionLegal   = func(site *publicsite.Site) error { return site.ValidateProductionLegal() }
+	applyTemporaryPublication = func(site *publicsite.Site, auth *launch.Authorization) error {
+		return site.EnableTemporaryPublication(auth)
+	}
+	withdrawalPolicyStatus = func(site *publicsite.Site, locale string) publicsite.WithdrawalPolicyStatus {
+		return site.WithdrawalPolicyStatus(locale)
+	}
+	finalLegalDocument = func(site *publicsite.Site, locale, id string) publicsite.LegalDocumentStatus {
 		return site.FinalLegalDocument(locale, id)
 	}
 )
@@ -174,6 +181,9 @@ func New(cfg config.Config) (*App, error) {
 	if err := validateDemoComposition(cfg); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" && cfg.Environment != "production" {
+		return nil, fmt.Errorf("launch authorization: production-only")
+	}
 	demoMock := demoModeEnabled(cfg)
 	if demoMock {
 		cfg = applyDemoRuntimeConfig(cfg)
@@ -295,8 +305,18 @@ func New(cfg config.Config) (*App, error) {
 	// The production legal gate reads the loaded content and is independent of the
 	// Firebase branch: another auth composition cannot bypass it. Development/demo
 	// content stays provisional and keeps its explicit legal-unavailable states.
+	var launchAuthorization *launch.Authorization
 	if cfg.Environment == "production" {
-		if err := validateProductionLegal(publicSite); err != nil {
+		if strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" {
+			auth, err := launch.LoadAuthorization(cfg.Launch.AuthorizationFile)
+			if err != nil {
+				return nil, err
+			}
+			if err := applyTemporaryPublication(publicSite, &auth); err != nil {
+				return nil, err
+			}
+			launchAuthorization = &auth
+		} else if err := validateProductionLegal(publicSite); err != nil {
 			return nil, err
 		}
 	}
@@ -383,8 +403,25 @@ func New(cfg config.Config) (*App, error) {
 			}
 			return nil, fmt.Errorf("withdrawals: %w", err)
 		}
-		status := publicSite.WithdrawalPolicyStatus(publicSite.DefaultLocaleCode())
+		status := withdrawalPolicyStatus(publicSite, publicSite.DefaultLocaleCode())
 		gate, err := corecredits.NewWithdrawalGate(approval, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
+		if err != nil {
+			if storageCloser != nil {
+				_ = storageCloser.Close()
+			}
+			return nil, fmt.Errorf("withdrawals: %w", err)
+		}
+		withdrawalGate = gate
+	} else if launchAuthorization != nil && launchAuthorization.Withdrawal != nil &&
+		launchAuthorization.Withdrawal.Covered != nil && *launchAuthorization.Withdrawal.Covered {
+		coverage := launchAuthorization.Withdrawal
+		status := withdrawalPolicyStatus(publicSite, publicSite.DefaultLocaleCode())
+		gate, err := corecredits.NewTemporaryWithdrawalGate(corecredits.TemporaryWithdrawalApproval{
+			PolicyVersion: coverage.PolicyVersion, TermsVersion: coverage.TermsVersion,
+			CalculationVersion: coverage.CalculationVersion, WindowDays: coverage.WindowDays,
+			ApprovedBy: launchAuthorization.Owner, ApprovedAt: launchAuthorization.AuthorizedAt,
+			CounselReviewed: coverage.CounselReviewed != nil && *coverage.CounselReviewed,
+		}, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
 		if err != nil {
 			if storageCloser != nil {
 				_ = storageCloser.Close()

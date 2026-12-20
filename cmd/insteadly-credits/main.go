@@ -24,6 +24,7 @@ import (
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/launch"
 	"github.com/artemidius/insteadly/internal/core/ports"
 	"github.com/artemidius/insteadly/internal/publicsite"
 )
@@ -177,6 +178,31 @@ func openService(cfg config.Config) (*credits.Service, error) {
 			return nil, err
 		}
 		svc.Withdrawals = gate
+	} else if strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" {
+		auth, err := launch.LoadAuthorization(cfg.Launch.AuthorizationFile)
+		if err != nil {
+			return nil, err
+		}
+		site, err := publicsite.New(cfg.PublicSite, catalogue)
+		if err != nil {
+			return nil, fmt.Errorf("withdrawal policy: %w", err)
+		}
+		if err := site.ValidateProductionLegalWithAuthorization(&auth); err != nil {
+			return nil, err
+		}
+		if auth.Withdrawal != nil && auth.Withdrawal.Covered != nil && *auth.Withdrawal.Covered {
+			status := site.WithdrawalPolicyStatus(site.DefaultLocaleCode())
+			gate, err := credits.NewTemporaryWithdrawalGate(credits.TemporaryWithdrawalApproval{
+				PolicyVersion: auth.Withdrawal.PolicyVersion, TermsVersion: auth.Withdrawal.TermsVersion,
+				CalculationVersion: auth.Withdrawal.CalculationVersion, WindowDays: auth.Withdrawal.WindowDays,
+				ApprovedBy: auth.Owner, ApprovedAt: auth.AuthorizedAt,
+				CounselReviewed: auth.Withdrawal.CounselReviewed != nil && *auth.Withdrawal.CounselReviewed,
+			}, status.PolicyVersion, status.TermsVersion, status.PolicyFinal, status.TermsFinal)
+			if err != nil {
+				return nil, err
+			}
+			svc.Withdrawals = gate
+		}
 	}
 	if svc.Mode == domain.PaymentModeLive {
 		if err := svc.ValidateLiveStore(ctx); err != nil {

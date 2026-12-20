@@ -7,6 +7,13 @@ site/account/credit-checkout launch is owner-authorized; the full 7D/7E/legal pr
 exit remains blocked.**
 **Branch/base:** `phase7/launch` from `origin/main` `d15375b` (after merged 7A/7B/7C and all
 7E PRs). Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
+**7F-PR1 implementation note (2026-12-20):** the strict owner launch-authorization
+loader, production legal-gate matching, presentation-label suppression, §4.1 note
+resolution mechanism and temporary withdrawal gate are implemented with tests and the
+[launch-authorization runbook](../runbooks/launch-authorization.md). No owner
+authorization record, temporary legal/tax/withdrawal wording or deployment is supplied by
+this PR; production without a matching record still refuses and the final legal exit
+remains blocked.
 **Inputs:** [Phase 7 production plan](mvp-phase7-production.md) §5.7, §6 and §7;
 [7A](7a-legal-decisions.md), [7B](7b-firebase-auth.md), [7C](7c-stripe-live.md) and
 [7E](7e-account-ops.md); [legal pack](../legal/README.md); the

@@ -63,7 +63,7 @@ func (s *Site) requiredDocuments(locale string, callConsent bool) ([]domain.Lega
 			ID:            page.ID,
 			Version:       page.Version,
 			EffectiveDate: page.EffectiveDate,
-			Title:         page.Title,
+			Title:         s.displayLegalTitle(locale, page),
 			Path:          PagePath(locale, page),
 		})
 	}
@@ -181,20 +181,42 @@ func sortedPageIDs(pages map[string]*Page) []string {
 }
 
 func finalLegalPageIssue(page *Page, identity LegalIdentity) string {
-	switch {
-	case !page.Legal:
+	if !page.Legal {
 		return "not a legal page"
-	case page.Provisional:
+	}
+	if page.Provisional {
 		return "provisional"
-	case !page.Reviewed:
+	}
+	return authorizedLegalPageIssue(page, identity)
+}
+
+// authorizedLegalPageIssue checks the reviewed/versioned/dated/token-free content shape
+// used by both the final gate and the temporary owner-authorization gate. The caller
+// decides whether provisional status is allowed; this helper never changes it.
+func authorizedLegalPageIssue(page *Page, identity LegalIdentity) string {
+	if !page.Legal {
+		return "not a legal page"
+	}
+	if !page.Reviewed {
 		return "not reviewed"
-	case strings.TrimSpace(page.Version) == "":
+	}
+	if strings.TrimSpace(page.Version) == "" {
 		return "missing version"
-	case strings.TrimSpace(page.EffectiveDate) == "":
+	}
+	if strings.TrimSpace(page.EffectiveDate) == "" {
 		return "missing effective date"
 	}
 	content := &Content{Identity: identity}
 	final := &Page{Legal: true, Reviewed: true, Provisional: false}
+	for _, text := range legalPageTexts(page) {
+		if err := validateTokens(text, final, content); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+func legalPageTexts(page *Page) []string {
 	texts := []string{page.Title, page.TitleAccent, page.Eyebrow, page.Lead, page.Description}
 	for _, action := range page.Actions {
 		texts = append(texts, action.Label)
@@ -202,12 +224,7 @@ func finalLegalPageIssue(page *Page, identity LegalIdentity) string {
 	for _, block := range page.Blocks {
 		texts = append(texts, blockTexts(block)...)
 	}
-	for _, text := range texts {
-		if err := validateTokens(text, final, content); err != nil {
-			return err.Error()
-		}
-	}
-	return ""
+	return texts
 }
 
 func (s *Site) String() string {

@@ -9,13 +9,15 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/artemidius/insteadly/internal/core/launch"
 )
 
 // WithdrawalCalculationVersion names the deterministic integer rule implemented by this
 // code: the unused share is floor(captured gross * unused / granted), capped by the
 // remaining unrefunded gross. The rule and its rounding remain a counsel/accountant gate;
 // the approval record must name this exact version before the function is exposed.
-const WithdrawalCalculationVersion = "pro-rata-floor-v1"
+const WithdrawalCalculationVersion = launch.SupportedWithdrawalCalculationVersion
 
 // WithdrawalApproval is the explicit owner/counsel approval record that unlocks the
 // withdrawal workflow. It is an input file, not a default: no approval file means the
@@ -38,6 +40,11 @@ type WithdrawalGate struct {
 	TermsVersion       string
 	WindowDays         int
 	CalculationVersion string
+	// Temporary marks the Stage 7F owner-authorized temporary path. The final 7C gate
+	// leaves it false and nothing about the final approval path changes.
+	Temporary bool
+	// CounselReviewed must stay false for the temporary gate; it is not a counsel claim.
+	CounselReviewed bool
 }
 
 // Valid reports whether every required approval field is present. The caller must also
@@ -49,7 +56,8 @@ func (g *WithdrawalGate) Valid() bool {
 	return strings.TrimSpace(g.PolicyVersion) != "" &&
 		strings.TrimSpace(g.TermsVersion) != "" &&
 		g.WindowDays > 0 &&
-		g.CalculationVersion == WithdrawalCalculationVersion
+		g.CalculationVersion == WithdrawalCalculationVersion &&
+		(!g.Temporary || !g.CounselReviewed)
 }
 
 // WithdrawalsOpen reports whether the legal gate is open for this service.
@@ -130,5 +138,58 @@ func NewWithdrawalGate(approval WithdrawalApproval, policyVersion, termsVersion 
 		TermsVersion:       approval.TermsVersion,
 		WindowDays:         approval.WindowDays,
 		CalculationVersion: approval.CalculationVersion,
+	}, nil
+}
+
+// TemporaryWithdrawalApproval is the temporary withdrawal coverage taken from the
+// version-pinned owner launch authorization. It is a separate record from the final
+// WithdrawalApproval and cannot open the final gate. The owner/time are the launch
+// authorization's owner/authorized_at, so there is no second invented approval record.
+type TemporaryWithdrawalApproval struct {
+	PolicyVersion      string
+	TermsVersion       string
+	CalculationVersion string
+	WindowDays         int
+	ApprovedBy         string
+	ApprovedAt         string
+	CounselReviewed    bool
+}
+
+// NewTemporaryWithdrawalGate validates the temporary coverage against the published
+// temporary policy and terms versions. It requires non-final documents (final documents
+// belong to the separate final gate), the supported calculation version and the policy's
+// window. The resulting gate is explicit about being temporary and not counsel-reviewed.
+func NewTemporaryWithdrawalGate(approval TemporaryWithdrawalApproval, policyVersion, termsVersion string, policyFinal, termsFinal bool) (*WithdrawalGate, error) {
+	if approval.CounselReviewed {
+		return nil, errors.New("temporary withdrawal gate: counsel_reviewed must be false")
+	}
+	if strings.TrimSpace(approval.ApprovedBy) == "" {
+		return nil, errors.New("temporary withdrawal gate: owner is required")
+	}
+	if _, err := time.Parse(time.RFC3339, strings.TrimSpace(approval.ApprovedAt)); err != nil {
+		return nil, errors.New("temporary withdrawal gate: authorization time must be an RFC3339 instant")
+	}
+	if policyFinal || termsFinal {
+		return nil, errors.New("temporary withdrawal gate: final published policy or terms must use the final gate")
+	}
+	if strings.TrimSpace(approval.PolicyVersion) == "" || approval.PolicyVersion != strings.TrimSpace(policyVersion) {
+		return nil, errors.New("temporary withdrawal gate: authorization policy_version does not match the published policy")
+	}
+	if strings.TrimSpace(approval.TermsVersion) == "" || approval.TermsVersion != strings.TrimSpace(termsVersion) {
+		return nil, errors.New("temporary withdrawal gate: authorization terms_version does not match the published terms")
+	}
+	if approval.CalculationVersion != WithdrawalCalculationVersion {
+		return nil, errors.New("temporary withdrawal gate: unsupported calculation_version")
+	}
+	if approval.WindowDays <= 0 {
+		return nil, errors.New("temporary withdrawal gate: withdrawal_window_days must be positive")
+	}
+	return &WithdrawalGate{
+		PolicyVersion:      approval.PolicyVersion,
+		TermsVersion:       approval.TermsVersion,
+		WindowDays:         approval.WindowDays,
+		CalculationVersion: approval.CalculationVersion,
+		Temporary:          true,
+		CounselReviewed:    false,
 	}, nil
 }
