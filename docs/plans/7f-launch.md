@@ -47,6 +47,10 @@ close 7A, 7B, 7C, 7D or 7E.
   checkout only**. No real calls, no real directory/search call flow and no clinic
   outreach until the 7D real directory, clinic consent, caller-ID and provider gates are
   ready.
+- **Initial market and offers (pinned for this plan):** the only temporary market is
+  `at-vienna` and the only offers are `calls-5`, `calls-10` and `calls-20`. The owner must
+  still confirm `at-vienna` as the initial market before the launch authorization; no other
+  market or offer is authorized.
 
 ### 1.2 Fixed facts (as recorded after merged 7A/7B/7C/7E; not rechecked in this docs pass)
 
@@ -57,6 +61,7 @@ close 7A, 7B, 7C, 7D or 7E.
 | The daily backup timer writes local plain dumps under `/var/backups/insteadly` (14 days retained); one restore drill was verified. It is not encrypted at rest and not off-site. | A verified backup before migration and before cutover is required. Encryption/off-site capture, final retention and the production-version restore drill remain full 7E exit gates. |
 | All nine public legal pages are versioned `phase7-provisional-1`, effective 2026-12-19, `provisional:true`, `reviewed:true`, noindex, and carry provisional titles/notices and drafting notes. Production startup currently refuses the legal gate. | The temporary launch needs an explicit owner authorization and public-label treatment that does not mark the pages as counsel-final. |
 | Stripe live code is merged; mode isolation, live Prices/webhook support, tax/invoice inputs, the withdrawal gate and reconciliation exist. No live mode, live charge or live refund is enabled. Live checkout requires the withdrawal gate and a purchasable market. | 7F must supply the owner-authorized live configuration and a scoped checkout-only path without falsely enabling calls or the full market gates. |
+| The live catalogue never enables a market. The embedded shipping seed's only market, `at-vienna`, is `enabled:false` with all seven gates false; the catalogue service rejects a disabled market, and the public renderer/API treat it as unavailable. | Temporary checkout needs the explicit, exact-ID checkout exception in §4.2; call/directory paths and public market availability remain gated. Owner confirmation of `at-vienna` is required. |
 | 7B production auth gates exist; the 7B test-phone fallback is removed from the code; Firebase Blaze/SMS and Apple remain unconfigured; production-origin email/password/Google smokes are not recorded. | Include only live-verified auth methods. The temporary checkout launch does not require phone verification; do not restore a test fallback or advertise Apple/phone until verified. |
 | 7D is not delivered: no real sourced directory, clinic consent/AI disclosure, local caller ID, production telephony or real call path. | Keep calls, directory call-search, call cards, requests, appointments and transcripts unavailable in the temporary launch. No real calls. |
 | 7E engineering is merged. Notifications, support, retention/export/deletion, encrypted/off-site backups, alert routing and production rate-limit values remain gated/off. Resend is staged, not a production notification channel. | 7F must separate the minimum controls needed for the temporary launch from the controls deferred to the full 7E exit. |
@@ -65,17 +70,18 @@ close 7A, 7B, 7C, 7D or 7E.
 
 ### 1.3 Inputs still missing — do not invent them
 
-The owner decisions above do not supply: the exact temporary legal text/versions (including
-exclusive-price/no-VAT-registration wording and withdrawal/digital-function treatment), the
-owner launch-authorization record, a temporary withdrawal approval if the in-account
-function is used, explicit Stripe Tax and invoice-creation choices and the approved tax
-display copy, live secret/Price/webhook values on the host, temporary production auth
-method smoke evidence, cleanup authorization for the synthetic Firebase test identity, the
-production Postgres role/DSN installation, acceptance of the current backup limitation,
-rate-limit/trusted-proxy values, alert/destination and backup-destination choices, support
-mailbox ownership, final archive/retention periods, directory/clinic data, or final
-court/DPO/DPIA/DPA/TIA material. The plan below keeps each as an explicit gate rather than
-filling it with a guess.
+The owner decisions above do not supply: confirmation of `at-vienna` as the initial market,
+the exact temporary legal text/versions and the resolution of the §4.1 note inventory
+(including exclusive-price/no-VAT-registration wording and withdrawal/digital-function
+treatment), the owner launch-authorization record, a temporary withdrawal approval if the
+in-account function is used, explicit Stripe Tax and invoice-creation choices and the
+approved tax display copy, live secret/Price/webhook values on the host, temporary
+production auth method smoke evidence, cleanup authorization for the synthetic Firebase
+test identity, the production Postgres role/DSN installation, acceptance of the current
+backup limitation, rate-limit/trusted-proxy values, alert/destination and
+backup-destination choices, support mailbox ownership, final archive/retention periods,
+directory/clinic data, or final court/DPO/DPIA/DPA/TIA material. The plan below keeps each
+as an explicit gate rather than filling it with a guess.
 
 ## 2. The two launches
 
@@ -101,8 +107,9 @@ of Done from `mvp-phase7-production.md` §7 and is not made true by a live tempo
    `INSTEADLY_LAUNCH_AUTHORIZATION_FILE`; name finalised in the implementation PR) with
    no default. It names the owner, authorization time, the current three-field operator
    identity, the exact legal page IDs/versions/effective dates, launch locales, authorized
-   scope, withdrawal coverage if any, and the deferred 7E/security controls the owner
-   accepts. It must record `counsel_reviewed: false`. Without it, the existing strict 7A
+   scope and exact market/offer IDs (`at-vienna`; `calls-5`, `calls-10`, `calls-20`),
+   withdrawal coverage if any, and the deferred 7E/security controls the owner accepts. It
+   must record `counsel_reviewed: false`. Without it, the existing strict 7A
    `ValidateProductionLegal` remains the only production path and production still refuses.
    The authorization matches the exact current content; it is not a wildcard, an env
    bypass, or a substitute for a config/feature gate. A business-transfer completion,
@@ -111,21 +118,31 @@ of Done from `mvp-phase7-production.md` §7 and is not made true by a live tempo
 2. **Do not claim finality that does not exist.** Keep `provisional:true` in the source
    legal content. Do not set `provisional:false`, `FinalLegalDocument=true`, or a
    counsel-approved marker to make the temporary launch boot. The public title suffix,
-   notice and draft wording are presentation/status, hidden only for the exact pages covered
-   by the authorization. Downstream gates that require final legal documents (GA4,
+   provisional notice and the provisional/counsel-pending description sentence are
+   presentation labels, hidden only for the exact pages covered by the authorization.
+   In-body drafting/counsel/implementation caveats are not removed automatically; the
+   §4.1 inventory requires the owner/legal department to keep each caveat or approve its
+   replacement. Downstream gates that require final legal documents (GA4,
    notifications, retention, the ordinary final withdrawal gate) must continue to refuse.
    Temporary authorization cannot open them.
-3. **Temporary scope is strictly checkout-only.** The temporary launch may sell the three
-   existing packs, but it may not enable the call stack. Use a separate, narrow
-   checkout-eligibility rule for the named market and three offers; do not set
-   `Market.Gates` to true and do not relax the call/directory gates. The production
-   startup must refuse the temporary scope if calls, the scheduler, call transcripts,
-   call-consent wiring, real call providers, clinic consent, directory/call search or
-   request/call/appointment/transcript surfaces would become active. Because the owner is
-   deliberately launching credit checkout before calls exist, the pricing, checkout and
-   credits screens must carry owner-approved copy stating that calls are not yet available
-   and credits cannot be used until the 7D launch, together with the refund/withdrawal route.
-   If the owner does not supply that temporary notice, live checkout stays unavailable.
+3. **Temporary scope is strictly checkout-only, pinned to `at-vienna` and the three
+   offers.** The temporary launch may sell exactly `calls-5`, `calls-10` and `calls-20` in
+   `at-vienna`; the owner must confirm `at-vienna` as the initial market. This is the
+   explicit, limited exception to 7C's "do not bypass market gates or enable a market by
+   flag" rule: `at-vienna` stays `enabled:false` with all seven `Market.Gates` false, and
+   only a dedicated temporary checkout resolver may resolve those exact market/offer IDs
+   for the temporary checkout path. It must not change `PackPurchasable`, the
+   call/directory resolvers or any market gate; all call, directory, scheduler, transcript
+   and appointment paths continue to require `market.Enabled && Gates.All()`. The public
+   market table/API remain call-unavailable and show the pre-call notice.
+   `calls.enabled=false` only gates the call runner, so temporary mode must also
+   server-side unmount or return the approved unavailable response for the call-card,
+   request, intake, appointment, transcript and directory routes; startup must refuse if
+   those surfaces/workers would be active. Because the owner is deliberately launching
+   credit checkout before calls exist, the pricing, checkout and credits screens must carry
+   owner-approved copy stating that calls are not yet available and credits cannot be used
+   until the 7D launch, together with the refund/withdrawal route. If the owner does not
+   supply that temporary notice, live checkout stays unavailable.
 4. **The current Italian imprint is fixed for the temporary launch.** The operator identity
    and contact remain the current three fields. No new company, transfer entity, VAT/REA/
    PEC/share-capital/tax-code/DPO field or registration claim is published. When the
@@ -211,8 +228,9 @@ of Done from `mvp-phase7-production.md` §7 and is not made true by a live tempo
 - Add a strict owner launch-authorization type/loader (a small core package, no adapter
   imports) and a config input path with no default. Validate strict JSON (unknown/missing/
   malformed fields refused), a production-only scope, owner/time, the current operator
-  identity, exact legal page IDs/versions/effective dates, locales, withdrawal coverage and
-  the explicit deferred-control list. Reject a claimed `counsel_reviewed:true`, missing
+  identity, exact legal page IDs/versions/effective dates, locales, exact market/offer IDs,
+  withdrawal coverage and the explicit deferred-control list. Reject a claimed
+  `counsel_reviewed:true`, missing
   fields, broader scope, extra pages, unreviewed/unversioned/undated/token-bearing pages,
   or a page version not listed.
 - Add a production gate variant that accepts the strict 7A identity/content checks plus the
@@ -220,16 +238,24 @@ of Done from `mvp-phase7-production.md` §7 and is not made true by a live tempo
   no-authorization case and for final exit. The authorization must not mutate the content
   model or mark legal pages final. Use one shared finality check so the same non-final pages
   cannot open notifications, retention or GA4.
-- Move legal title suffixes and provisional notices out of hardcoded content/presentation
-  into a publication-status/authorization layer: non-authorized renders still show the
-  provisional label in development; authorized temporary production renders omit the
-  suffix, notice and drafting/counsel-pending/implementation notes. Public titles,
-  descriptions, metadata and body text must contain no “provisional”, “draft”, “counsel
-  review pending”, “to be supplied” or team-instruction language. Remove those notes from
-  the content files under [internal/publicsite/content/en/legal](../../internal/publicsite/content/en/legal)
-  and [messages.json](../../internal/publicsite/content/en/messages.json); do not alter
-  substantive rights or invent a final rule. Bump the temporary pages to an owner-approved
-  temporary version/effective date (not `phase7-final-*` and not a counsel claim).
+- Move only the presentation labels (title suffix, `provisional_notice` block and the
+  provisional/counsel-pending description sentence) out of hardcoded content into a
+  publication-status/authorization layer: non-authorized renders still show them;
+  authorized temporary production renders hide them for the exact authorized pages. Keep
+  `provisional:true` internally. Do not use the renderer to delete in-body drafting,
+  counsel or implementation caveats. Bump the temporary pages to an owner-approved
+  temporary version/effective date (not `phase7-final-*` and not a counsel claim) after the
+  temporary copy is resolved. Label sources remain the legal pages under
+  [internal/publicsite/content/en/legal](../../internal/publicsite/content/en/legal) and
+  [messages.json](../../internal/publicsite/content/en/messages.json); change only labels,
+  not the body caveats inventoried below.
+- In-body notes are governed by the page-by-page inventory below. The owner/legal
+  department must approve the temporary copy; each note is either kept as an explicit
+  caveat or replaced with owner/legal-approved text. No caveat is silently deleted. Only
+  the tax/VAT and withdrawal items are explicitly required to be replaced now; their
+  replacement wording is still an owner/legal input. Every other item is also an
+  owner/legal input. The temporary-copy resolution is part of the owner launch
+  authorization and must be complete before live checkout.
 - The owner/legal department supplies the temporary tax/VAT and withdrawal wording noted
   above. The Terms currently say prices include applicable VAT; the temporary published
   Terms, pricing and checkout must all say the owner's recorded EUR-exclusive position and
@@ -243,30 +269,151 @@ of Done from `mvp-phase7-production.md` §7 and is not made true by a live tempo
 - Keep legal pages `noindex`; do not add them to the sitemap/indexable set until final legal
   publication. Do not mark them final in `indexable.json`, analytics or any admin export.
 
-### 4.2 Checkout-only eligibility and unavailable call surfaces
+#### Temporary-copy note inventory (owner/legal resolution required)
 
-- Add one narrow temporary eligibility predicate in
-  [catalogue/purchasable.go](../../internal/core/catalogue/purchasable.go) (and its callers
-  in [credits/service.go](../../internal/core/credits/service.go) and
-  [publicsite/site.go](../../internal/publicsite/site.go)) that authorizes checkout for the
-  exact owner-authorized market/offers when the temporary scope is active. It must not
-  change or satisfy `Market.Gates`; it leaves `directory_verified`, `call_languages_verified`,
-  `legal_consent_approved`, `caller_id_ready`, `data_residency_approved`,
-  `payment_tax_ready` and `content_locale_reviewed` exactly as configured for the call
-  gates. Checkout-only mode must still verify the live Price binding, exact credits,
-  price, currency, validity and the three offers. Do not add a second catalogue, a price or
-  a subscription.
-- In the temporary scope, production startup must refuse calls/scheduler/transcript/real
-  provider/mock-demo composition and any enabled directory-call path. The customer app must
-  render no dead call/search/request/transcript actions: show the existing unavailable/
-  empty states and hide/disable actions that cannot work. No synthetic practice, dummy
-  number or demo assistant may be shown.
-- The pricing, checkout and credit surfaces must show the owner-approved “calls not yet
-  available; credits cannot be used until the 7D call launch” notice and the refund/
-  withdrawal link. If the notice is absent or the owner does not accept the pre-call sale,
-  do not enable the Buy path. Add tests that no test-mode banner, test-market label,
-  “Test mode” text or test purchase appears.
-- Keep the full 7D path unchanged: the real market gates, directory, caller ID, clinic
+The presentation labels are handled separately above. The following in-body notes are not
+labels and must not be silently deleted. The owner/legal department must approve each
+resolution: **keep the caveat** or **replace it with approved temporary text**. For every
+replacement, the temporary-copy artifact must record the replacement text, its owner/legal
+source and the date; this plan deliberately supplies no legal wording for the other notes.
+Current line references are in `internal/publicsite/content/en/legal/`. Broader service descriptions
+(for example call features that are not part of this temporary checkout-only launch) are
+not rewritten by this inventory; the owner/legal department must approve the temporary
+public set as a whole, and the pre-call notice remains required.
+
+- **imprint** — no in-body drafting/counsel note found; only presentation labels. The
+  current three-field operator identity stays.
+- **call-transcript-consent** — no in-body drafting/counsel note found; the description is
+  label-only. The final provider/retention settings remain an owner/legal input.
+- **call-consent**
+  - `call-consent.json:91`: “The production call script must include the approved wording
+    equivalent to…” is an implementation note (the quoted script follows). Keep as a
+    call-launch caveat or replace with owner/legal call-script wording. Calls are outside
+    this temporary launch.
+  - `call-consent.json:99`: “The final wording must be reviewed for the launch market and
+    the call language.” is a review note. Replace or keep; retain the following substantive
+    practice-refusal/recording-consent statement.
+- **cookies**
+  - `cookies.json:81`: “Current default session is 24 hours… may be shorter in production
+    configuration” — owner/ops confirm the temporary TTL or keep the caveat.
+  - `cookies.json:105`: “we will publish the final configured duration and property ID
+    before enabling analytics” — keep or replace; GA4 remains off.
+  - `cookies.json:117`: “when it is enabled… identify the final GA4 property and cookie
+    durations” — keep or replace; GA4 remains off.
+  - `cookies.json:130`: “subject to… the final privacy review” — keep or replace; GA4
+    remains off.
+  - `cookies.json:147`: “confirm the production implementation before launch” — replace
+    with the actual GPC statement or keep the caveat.
+- **health-data-consent**
+  - `health-data-consent.json:92`: “approved retention schedule” and the 12-month maximum —
+    owner/legal must confirm the temporary retention statement or keep the caveat; no
+    final period is invented.
+  - `health-data-consent.json:105`: “final production consent text may differ only after
+    counsel review” — replace or keep; call-only in the temporary launch.
+- **privacy**
+  - `privacy.json:272`: the high-risk-location/legal-approval/TIA sentence — substantive
+    caveat; keep or replace, do not delete.
+  - `privacy.json:290`: “The intended production schedule is:” and the retained schedule
+    table — owner/legal confirm the temporary retention schedule or keep the caveat; do not
+    present it as final without approval.
+  - `privacy.json:343`: “The final retention schedule must be approved by the
+    owner/counsel…” — replace or keep; the following longer-retention/delete-or-anonymise
+    sentence remains.
+- **refund-and-withdrawal**
+  - `refund-and-withdrawal.json:53`: “use the withdrawal function in your account where
+    available…” — align with the temporary withdrawal gate decision; keep or replace.
+  - `refund-and-withdrawal.json:98`: “refunds include the VAT/tax included in the price…” —
+    must be replaced with owner/legal EUR-exclusive/no-VAT-registration wording; no tax
+    rate or registration invented.
+- **subprocessors**
+  - `subprocessors.json:79`: “These providers are enabled only after… final list must be
+    confirmed…” — keep or replace.
+  - `subprocessors.json:90`: Twilio “(final contracting entity to be confirmed)” — confirm
+    or keep.
+  - `subprocessors.json:100`: OpenAI “recommended production provider” — owner/legal
+    provider decision; keep or replace.
+  - `subprocessors.json:106-107`: DeepSeek “Not approved for production health data…” and
+    the PRC high-risk warning — keep as caveat or replace; do not delete the risk
+    statement.
+  - `subprocessors.json:113`: “The final production provider selection…” — keep or replace.
+  - `subprocessors.json:125`: “Email notifications are sent through Resend… production
+    sender is contact@insteadly.org” — confirm this is true for the temporary launch
+    (product notifications are off) or replace; do not invent a provider claim.
+  - `subprocessors.json:136`: “or, if approved, another country” — keep or replace.
+- **terms**
+  - `terms.json:151`: “Prices are in euro and include applicable VAT unless stated
+    otherwise.” — must be replaced to match the owner's EUR-exclusive/no-VAT-registration
+    position.
+  - `terms.json:203`, `terms.json:361`: “withdrawal function in your account where
+    available”/“if you use… that is sufficient” — align with the temporary withdrawal
+    gate/owner-approved withdrawal text; keep or replace.
+  - `terms.json:212`: the digital-withdrawal-function/team-confirmation paragraph — replace
+    with owner/legal-approved temporary withdrawal wording or keep the caveat; do not
+    delete.
+
+
+### 4.2 Checkout-only eligibility, the 7C market exception and server-side call shutdown
+
+- **Pinned temporary scope:** the only market is `at-vienna` and the only offers are
+  `calls-5`, `calls-10` and `calls-20`. Owner confirmation of `at-vienna` as the initial
+  market is still required before the launch authorization. The live catalogue must keep
+  `at-vienna` at `enabled:false` with all seven gates false; do not set the market enabled
+  and do not set any gate to make checkout work.
+- **Explicit 7C exception:** 7C Decision 4 says not to bypass market gates or enable a
+  market by flag. This plan records the owner-authorized, narrowly limited exception for
+  this temporary launch: only a dedicated temporary checkout resolver may resolve exactly
+  `at-vienna` and the three offers while `market.Enabled` and every `Market.Gates` value
+  stay false. `PackPurchasable` and all call/directory resolvers remain unchanged and must
+  continue to require the full gates. No config flag, environment value or request can
+  authorize a different market/offer or make the market call-available.
+- **Resolver and every caller:** add the narrow predicate in
+  [catalogue/purchasable.go](../../internal/core/catalogue/purchasable.go) and update
+  every caller that needs the temporary checkout scope: [credits/service.go](../../internal/core/credits/service.go)
+  (its `catalogue.Service.ActivePacks` path currently rejects a disabled market),
+  [publicsite/site.go](../../internal/publicsite/site.go) `packBuyHrefs`, and any other
+  pricing/checkout caller. The resolver must validate the live Price binding, exact
+  credits, price, currency, validity and the three offer IDs; it must reject every other
+  market/offer. It must not be reachable from call/directory/scheduler paths. Do not add a
+  second catalogue, a price, a coupon or a subscription.
+- **Independent public market gates stay call-authoritative:**
+  [publicsite/render.go](../../internal/publicsite/render.go) market-table availability
+  and [httpapi/public.go](../../internal/httpapi/public.go) `Available` keep the
+  `market.Enabled && Gates.All()` check. `at-vienna` must remain call/directory-unavailable
+  there (`market_unavailable`, `Available:false`); do not mark it `market_available`. The
+  market surface may show the owner-approved pre-call notice and, only with owner-approved
+  copy, a distinct “credit checkout available; calls not yet available” label. Never use
+  the temporary checkout exception to make the market table/API claim the market is
+  launched. Test both the scoped checkout and the unchanged call/directory gates.
+- **Server-side call-surface shutdown:** `calls.enabled=false` only gates the call runner.
+  The current composition still builds `App.CallCards` and mounts call-card, intake,
+  call-request, appointment, transcript and directory routes. Temporary mode must add an
+  explicit startup/API gate: the production composition must not mount those routes (or
+  must return the approved unavailable response) and must not construct/start the
+  corresponding call/transcript/intake workers. The disabled/mounted-404 set includes at
+  least `GET /api/v1/call-cards/requirements`, `POST/GET /api/v1/call-cards`,
+  `GET/PUT /api/v1/call-cards/{id}`, `POST /api/v1/call-cards/{id}/confirm`,
+  `POST /api/v1/intake/assistant/drafts`, `GET /api/v1/call-requests`,
+  `GET /api/v1/call-requests/{id}`, `POST /api/v1/call-requests/{id}/cancel`,
+  `GET /api/v1/call-requests/{id}/events`, `GET /api/v1/call-requests/{id}/transcript`,
+  `GET /api/v1/call-requests/{id}/transcript/stream`, `GET /api/v1/appointments`,
+  `GET /api/v1/appointments/{id}`, `POST /api/v1/directory/search`,
+  `GET /api/v1/directory/practices/{id}`, and the call-specific support read routes.
+  Startup must refuse the temporary scope if calls, scheduler, transcript,
+  call-consent wiring, call providers or the mock demo would be active. Remove the
+  navigation/actions too, but that is not the security boundary.
+- **API-level proof:** add tests using a valid session and a provider-verified phone fake
+  (so the route cannot merely fail on phone verification) showing every listed call/
+  directory create/read route is 404/unavailable in temporary mode, that no call card,
+  call request, intake draft, appointment or transcript row is created or readable, and
+  that direct row counts stay zero. Add a full-mode regression proving the normal routes
+  still work when the temporary scope is absent. Do not test only that the UI hides a
+  button.
+- **Pre-call/credit-use notice:** the pricing, checkout and credit surfaces must show the
+  owner-approved “calls not yet available; credits cannot be used until the 7D call
+  launch” notice and the refund/withdrawal link. If the notice is absent or the owner does
+  not accept the pre-call sale, do not enable the Buy path. Add tests that no test-mode
+  banner, test-market label, “Test mode” text or test purchase appears.
+- **Keep the full 7D path unchanged:** real market gates, directory, caller ID, clinic
   consent and provider decisions remain required before any real call.
 
 ### 4.3 Retire demo/test production surfaces and configure production
@@ -532,19 +679,21 @@ environment, migration set/table count and redacted commands/results in
 legal pages are reachable with no provisional labels but remain noindex; footer/legal links
 and the temporary price/tax wording are consistent; `/app` is noindex; robots/sitemap and
 canonical origin are correct; no fake reviews, unlaunched markets or private routes are
-advertised.
+advertised. The market page/public market API still reports `at-vienna` as call-unavailable
+rather than launched, and the pre-call notice is present.
 
 **Auth/accounts:** real email/password and Google sign-in on the production origin, email
 verification, password reset, logout, session survival across a service restart and
 account/privacy pages; only advertised methods are shown; no test phone; no legacy
 password users or test identities; the legal acceptance records the temporary versions.
 
-**Checkout/withdrawal:** live Checkout shows the three existing EUR-exclusive offers and
-the approved tax display, charges the live Price, redirects correctly, delivers a signed
-live webhook, grants one expiring lot, shows purchase history/receipt and reconciles; an
-owner-approved live refund/withdrawal follows the temporary gate and cancels only unused
-credits; duplicate/replayed events do not double-grant/refund; no test-mode UI, test
-purchase, card data or secret appears; no test purchase/credit exists in production.
+**Checkout/withdrawal:** live Checkout for `at-vienna` shows only `calls-5`, `calls-10` and
+`calls-20` with the approved EUR-exclusive tax display, charges the live Price, redirects
+correctly, delivers a signed live webhook, grants one expiring lot, shows purchase
+history/receipt and reconciles; an owner-approved live refund/withdrawal follows the
+temporary gate and cancels only unused credits; duplicate/replayed events do not
+double-grant/refund; no test-mode UI, test purchase, card data or secret appears; no test
+purchase/credit exists in production.
 
 **Store/operations:** exact **1–18/47** migration set, clean-store counts zero, no demo
 seed route, no local demo store in the production path, production startup/log gates pass,
@@ -554,8 +703,10 @@ controls are listed. Rate-limit behavior must be observed if enabled.
 
 **Inspection:** run the live browser checks (desktop and mobile where the journey applies)
 with console/network failures recorded; verify no health/transcript/card/practice data leaks
-to logs, URLs, analytics or evidence. Do not claim Search Console/Bing/GA4 verification
-without observed owner evidence.
+to logs, URLs, analytics or evidence. Confirm the temporary-mode call-card, intake,
+call-request, appointment, transcript and directory routes are 404/unavailable and show no
+navigation/actions; do not rely only on the browser view. Do not claim Search
+Console/Bing/GA4 verification without observed owner evidence.
 
 **Owner sign-off (temporary):** after reviewing the live screens and the complete
 temporary journey, the owner records a dated acceptance naming the artifact, scope,
@@ -599,20 +750,34 @@ real email or calls, or process real personal/health data. Use fake providers, s
 webhooks/fixtures and the existing local/Postgres test harnesses.
 
 - **Gates/config:** launch authorization strictness (unknown/missing fields, version/page
-  mismatch, scope creep, identity mismatch, `counsel_reviewed:true`, missing authorization,
-  production-only); production without authorization still refuses; exact authorization
-  accepts a synthetic fixture; public tokens/labels are suppressed only for covered pages;
-  internal `Final`/GA4/notifications/retention gates stay closed; temporary withdrawal gate
-  accepts only its exact record and cannot open final paths; live Stripe still requires
-  withdrawal and checkout-only mode refuses calls/scheduler/transcript/mock composition.
-- **Public site/content:** all nine legal pages have no provisional/draft/counsel-pending
-  labels in authorized production rendering, remain noindex internally non-final, and keep
-  the imprint identity/contact; messages/footer/metadata are clean; English-only/hreflang
-  and sitemap/robots boundaries hold; test-mode/demo labels are absent.
-- **Catalogue/checkout:** exact three offers, EUR-exclusive, tax display, live Price
-  binding, checkout eligibility for the scoped market without changing the call-market
-  gates; calls/directory stay unavailable; no fake prices/credits/validity; no coupons,
-  subscriptions or B2B plans.
+  mismatch, scope creep, identity mismatch, missing/incorrect market or offer IDs,
+  `counsel_reviewed:true`, missing authorization, production-only); production without
+  authorization still refuses; exact authorization accepts a synthetic fixture; public
+  presentation tokens/labels are suppressed only for covered pages; internal
+  `Final`/GA4/notifications/retention gates stay closed; temporary withdrawal gate accepts
+  only its exact record and cannot open final paths; live Stripe still requires withdrawal
+  and temporary checkout-only mode refuses calls/scheduler/transcript/mock composition.
+- **Public site/content:** all nine legal pages have no presentation provisional labels in
+  authorized production rendering, remain noindex internally non-final, and keep the
+  imprint identity/contact; messages/footer/metadata are clean; English-only/hreflang and
+  sitemap/robots boundaries hold; test-mode/demo labels are absent. A synthetic
+  owner-approved temporary copy fixture asserts that each §4.1 note is either preserved as
+  its approved caveat or replaced by the approved text; a missing required caveat or
+  replacement fails. A silent deletion of a body caveat must fail the content tests.
+- **Catalogue/checkout:** exact market `at-vienna` and offers `calls-5`, `calls-10`,
+  `calls-20`; `at-vienna` stays `enabled:false` with all seven gates false; the temporary
+  resolver authorizes only those IDs, and every other market/offer is rejected. The normal
+  `PackPurchasable` and call/directory gates remain unchanged; `publicsite/render.go`'s
+  market table stays call-unavailable and `httpapi/public.go` `Available` stays false for
+  `at-vienna`; `publicsite/site.go`/credits use the scoped resolver for Buy. Verify the
+  three offers, EUR-exclusive tax, live Price binding and approved tax display; no fake
+  prices/credits/validity; no coupons, subscriptions or B2B plans.
+- **Call-surface API shutdown:** with a valid session and provider-verified phone fake,
+  every temporary-mode call-card/intake/call-request/appointment/transcript/directory
+  create-or-read route returns 404/unavailable; no corresponding row is created/read and
+  the row counts remain zero; startup refuses calls/scheduler/transcript/providers/mock
+  composition. A full-mode regression proves the routes still work without the temporary
+  scope. UI tests assert navigation/actions are absent but are not the security boundary.
 - **Auth:** production-origin email/password/Google smokes when owner runs them; no test
   phone; only configured methods advertised; Postgres session restart/logout; no legacy
   password users; test identity cleanup pre/post-checks. These live smokes are not local
@@ -639,6 +804,18 @@ webhooks/fixtures and the existing local/Postgres test harnesses.
   checkout before 7D. Require the owner-approved pre-call/credit-use and refund notice,
   keep calls unavailable and fail closed, and do not imply calls are usable. If the notice
   or withdrawal treatment is absent, checkout stays disabled.
+- **Temporary checkout exception mistaken for market launch.** 7C forbids bypassing market
+  gates or enabling a market by flag. Pin the exception to `at-vienna` and the three offers,
+  keep `enabled:false`/all gates false, and let only the dedicated checkout resolver ignore
+  them. Render/API market availability must stay call-unavailable; do not mark the market
+  launched or let another market/offer use the exception.
+- **Call routes remain reachable while the runner is off.** `calls.enabled=false` only
+  gates the runner; the current composition can still mount call-card, intake, request,
+  appointment, transcript and directory routes. Use the temporary-scope startup/API gate,
+  unmount or return the approved unavailable response, and test at API/store level.
+- **Silent deletion of legal caveats.** Only presentation labels may be hidden. The owner/
+  legal department must resolve every §4.1 note by keeping the caveat or approving replacement
+  text; tests must fail if a required caveat or replacement disappears.
 - **Temporary publication mistaken for counsel approval.** Keep internal non-final status,
   exact version binding, public no-counsel-review claims and downstream final gates.
   Update evidence/legal status honestly.
@@ -678,8 +855,8 @@ webhooks/fixtures and the existing local/Postgres test harnesses.
 
 | PR | Scope | Main files | Exit evidence |
 |---|---|---|---|
-| **7F-PR1 — owner launch authorization and temporary legal publication** | Strict owner launch authorization, production gate matching, public label/draft-text removal, temporary versions, temporary withdrawal gate, tests and legal-status/runbook notes. No deployment. | `internal/core/config`, `internal/publicsite`, a small core authorization type, `internal/core/credits/withdrawal*`, `internal/app`, legal content/messages, tests, docs/legal and plan/runbook updates | Synthetic gate/public-content/withdrawal tests; production still refuses without authorization; no counsel claim |
-| **7F-PR2 — checkout-only launch, demo/test retirement and visibility** | Scoped checkout eligibility, unavailable call surfaces/pre-call notice, removal of demo/test production composition/seed/labels/test-mode UI, production env/secrets plan, auth method/cleanup, SEO/locale checks, tests and evidence/runbook updates. No host operation. | catalogue/credits/publicsite, app composition, HTTP/web, config/env, auth/cleanup docs, public content, tests | Checkout-only/call-off tests, no demo/test production surfaces, English/noindex/SEO tests; no live purchase |
+| **7F-PR1 — owner launch authorization and temporary legal publication** | Strict owner launch authorization, production gate matching, label-only publication treatment, the §4.1 note inventory resolution (keep caveat or owner/legal replacement), temporary versions, temporary withdrawal gate, tests and legal-status/runbook notes. No deployment. | `internal/core/config`, `internal/publicsite`, a small core authorization type, `internal/core/credits/withdrawal*`, `internal/app`, legal content/messages, tests, docs/legal and plan/runbook updates | Synthetic gate/public-content/withdrawal tests; labels absent; required caveats/replacements present; production still refuses without authorization; no counsel claim |
+| **7F-PR2 — checkout-only launch, call-surface shutdown, demo/test retirement and visibility** | Scoped `at-vienna`/`calls-5/10/20` checkout resolver and explicit 7C exception, server-side call-surface unmount/API shutdown and pre-call notice, removal of demo/test production composition/seed/labels/test-mode UI, production env/secrets plan, auth method/cleanup, SEO/locale checks, tests and evidence/runbook updates. No host operation. | catalogue/credits/publicsite, app composition, HTTP/web, config/env, auth/cleanup docs, public content, tests | Checkout-only/call-off API tests, no demo/test production surfaces, English/noindex/SEO tests; no live purchase |
 | **7F-PR3 — launch runbooks and cutover record (optional docs-only)** | Finalize cutover/rollback/verification checklist and evidence template after PR1/PR2; record the owner inputs/deferred controls actually supplied for the host operation. | `docs/runbooks`, `docs/evidence/phase7f`, `docs/plans/README`, PROGRESS if applicable | Observed host evidence and owner sign-off; no code enablement by the PR |
 
 The production migration, host secrets, service switch, live Stripe activation, controlled
@@ -689,10 +866,14 @@ not additional code PRs. Do not run them from this docs-only plan.
 ## 12. Exact remaining owner inputs to close the temporary launch
 
 - The signed/recorded **temporary owner launch authorization** with scope, exact legal
-  versions, current identity, locales, withdrawal coverage if any, and the deferred
-  controls the owner accepts; no invented values.
+  versions, current identity, market/offer IDs (`at-vienna`; `calls-5`, `calls-10`,
+  `calls-20`), locales, withdrawal coverage if any, the resolved note inventory, and the
+  deferred controls the owner accepts; no invented values.
+- **Owner confirmation of `at-vienna` as the initial market** (the only temporary market)
+  and of the exact three existing offers.
 - Owner/legal-department **temporary public copy** consistent with the EUR-exclusive/no-VAT
-  position, temporary withdrawal wording and the pre-call/credit-use notice; final legal
+  position, temporary withdrawal wording and the pre-call/credit-use notice, and the
+  page-by-page §4.1 note resolutions (keep caveat or approved replacement); final legal
   documents, DPIA/ROPA/DPA/TIA and counsel work remain later.
 - The **temporary withdrawal approval** (if the in-account function is used) matching the
   published policy/terms, the policy window and the supported calculation version, with
