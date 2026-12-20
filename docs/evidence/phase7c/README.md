@@ -6,7 +6,7 @@
 - **Base:** `origin/main` `f603212` (includes merged 7C-PR1 `b74ef36` and PR2 `#53`)
 - **Plan:** [docs/plans/7c-stripe-live.md](../../plans/7c-stripe-live.md) §4.3/§4.5/§4.6, §5 and §7 PR3
 - **Worktree:** `/Users/q/Insteadly-phase7` only; `/Users/q/Insteadly` was not used.
-- **PR:** pending at commit time; opened against `main` from `phase7/stripe-refunds`.
+- **PR:** [#54 — Stage 7C PR3: explicit Stripe refund execution and reconciliation](https://github.com/artemidius/Insteadly/pull/54)
 
 ### What PR3 delivers
 

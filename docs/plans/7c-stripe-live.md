@@ -11,9 +11,10 @@ Work only in `/Users/q/Insteadly-phase7`; never use `/Users/q/Insteadly`.
 (withdrawal request/credit lifecycle) implemented behind the closed legal gate: migration
 `0015`, service/ports, account API/UI, operator CLI, tests and docs (PR
 [#53](https://github.com/artemidius/Insteadly/pull/53)). PR3 (refund execution/signed
-refund events/reconciliation/status UI) is implemented against fake Stripe only, with no
-live refund; a least-privilege restricted live key (`rk_live_…`) is now accepted for the
-live app. All §1/§6 inputs remain **BLOCKED** and production/live checkout remains
+refund events/reconciliation/status UI) is implemented in
+[PR #54](https://github.com/artemidius/Insteadly/pull/54) against fake Stripe only, with
+no live refund; a least-privilege restricted live key (`rk_live_…`) is now accepted for
+the live app. All §1/§6 inputs remain **BLOCKED** and production/live checkout remains
 disabled; live acceptance is not performed. See
 [evidence](../evidence/phase7c/README.md).
 **Inputs:** [Phase 7 plan](mvp-phase7-production.md) §5.2 and the 7C exit gate;
