@@ -153,4 +153,4 @@ from normal navigation.
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
 | A | Hide public sign-up (public site CTAs + SPA route/links; tests updated) | `fix/hide-signup-ui` | `docs/plans/hide-signup-ui.md` | ✅ merged [PR #68](https://github.com/artemidius/Insteadly/pull/68) (`98bb0dc`); web e2e pilot support flake deferred |
-| B | README Stripe wrap-up notes + local service boot verification | `docs/stripe-mvp-notes` | `docs/plans/stripe-mvp-notes.md` | ⏳ next |
+| B | README Stripe wrap-up notes + local service boot verification | `docs/stripe-mvp-notes` | `docs/plans/stripe-mvp-notes.md` | ✅ merged [PR #69](https://github.com/artemidius/Insteadly/pull/69) (`efafa59`); `/healthz` 200 stubs verified; pilot e2e flake deferred |
