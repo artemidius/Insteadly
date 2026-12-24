@@ -504,6 +504,19 @@ protocols, and the TTS 24→16 kHz conversion are described in [docs/giggy.md](d
 DeepSeek dialogue setup, its OpenAI-compatible protocol with DeepSeek's request deltas, and
 the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deepseek.md).
 
+## Payments / Stripe (MVP)
+
+**MVP path (on `main`):** one-time **call packs** + expiring credits (Phase 6D / Stage 7C engineering). Default local path is stubs: `INSTEADLY_PAYMENTS_PROVIDER=stub`, `INSTEADLY_CALL_PACKS_MODE=disabled` (or leave unset). Legacy C6 `Order.MarkPaid` / `INSTEADLY_STRIPE_PRICE_ID` Checkout is **not** the customer pack path.
+
+**Parked wrong turn:** Stripe **Billing / Invoicing / subscriptions** experiment lives only on `wip/stripe-billing-experiment` (`fa5260b`). **Do not merge** it into MVP; do not configure Billing products for the app.
+
+Point to existing runbooks (do not invent flows):
+- Contracts: [`docs/credits.md`](docs/credits.md)
+- Live pack readiness / owner inputs: [`docs/runbooks/stripe-live.md`](docs/runbooks/stripe-live.md)
+- Stage plan history: [`docs/plans/7c-stripe-live.md`](docs/plans/7c-stripe-live.md) (engineering already on main; live gates still owner-blocked)
+
+**Local run + deferred payments:** `make run` or `go run ./cmd/insteadly` (or `make build-go` + `./bin/insteadly`) with zero Stripe config; hit `/healthz`. **Payments stay deferred** until the service and phone-call path work; enabling test/live packs is owner-gated and not this stage.
+
 ## Development
 
 | Command | What it does |
