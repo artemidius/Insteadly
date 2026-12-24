@@ -5,7 +5,6 @@ import { PrivacyPage } from './account/PrivacyPage'
 import { initializeConsentAnalytics } from './analytics'
 import { AuthLayout } from './auth/AuthLayout'
 import { FirebaseSignIn } from './auth/FirebaseSignIn'
-import { FirebaseSignUp } from './auth/FirebaseSignUp'
 import { ForgotPassword } from './auth/ForgotPassword'
 import { VerifyEmail } from './auth/VerifyEmail'
 import { Consent } from './auth/Consent'
@@ -87,7 +86,7 @@ function SignUpRoute() {
   if (user) return <Redirect to={returnTo ?? '/app/'} />
   if (!config) return null
   if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
-  return <FirebaseSignUp />
+  return <Redirect to={signInPath(returnTo)} />
 }
 
 function CallsUnavailable() {

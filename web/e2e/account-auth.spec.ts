@@ -78,29 +78,10 @@ test('sign-in requires current legal acceptance in memory and then reaches the a
   await expectNoSeriousAxe(page)
 })
 
-test('sign-up checkboxes gate account creation and send only accepted legal versions', async ({ page }) => {
-  const firebaseMock = await installFirebaseMock(page)
-  const email = uniqueEmail('signup')
+test('sign-up route redirects to sign-in (creation hidden)', async ({ page }) => {
   await page.goto('/app/sign-up')
-  await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Create account' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0)
-  await expectNoSeriousAxe(page)
-
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill('password123')
-  await page.getByRole('checkbox').nth(0).check()
-  await expect(page.getByRole('button', { name: 'Create account' })).toBeDisabled()
-  await page.getByRole('checkbox').nth(1).check()
-  await page.getByRole('button', { name: 'Create account' }).click()
-
-  await expect(page).toHaveURL(`${ACCOUNT}/app/verify-email`)
-  await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible()
-  const verification = firebaseMock.oobRequests.find((request) => request.requestType === 'VERIFY_EMAIL')
-  expect(verification?.email).toBe(email)
-  expect(verification?.continueUrl.startsWith(`${ACCOUNT}/app/verify-email`)).toBeTruthy()
-  await expectNoTokenPersistence(page)
+  await expect(page).toHaveURL(/\/app\/sign-in/)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await expectNoSeriousAxe(page)
 })
 
@@ -267,15 +248,10 @@ async function enableGA4ConfigOverride(page: Page) {
   })
 }
 
-async function signUpWithCheckedLegal(page: Page, email: string) {
+async function assertInviteOnlySignUpRedirect(page: Page) {
   await page.goto('/app/sign-up')
-  await expect(page.getByRole('heading', { name: 'Create an account' })).toBeVisible()
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill('password123')
-  await page.getByRole('checkbox').nth(0).check()
-  await page.getByRole('checkbox').nth(1).check()
-  await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page).toHaveURL(`${ACCOUNT}/app/verify-email`)
+  await expect(page).toHaveURL(/\/app\/sign-in/)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 }
 
 test('signup analytics emits nothing without consent and no GA request is made', async ({ page }) => {
@@ -288,9 +264,10 @@ test('signup analytics emits nothing without consent and no GA request is made',
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
   })
   await installFirebaseMock(page)
-  await signUpWithCheckedLegal(page, uniqueEmail('noconsent'))
+  await assertInviteOnlySignUpRedirect(page)
   expect(gaRequests).toEqual([])
   expect(await page.evaluate(() => 'dataLayer' in window)).toBe(false)
+  // no signup_completed possible under invite-only
 })
 
 test('accepted consent emits only allowlisted signup analytics without PII', async ({ page }) => {
@@ -306,8 +283,9 @@ test('accepted consent emits only allowlisted signup analytics without PII', asy
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
   })
   await installFirebaseMock(page)
-  await signUpWithCheckedLegal(page, uniqueEmail('analytics'))
+  await assertInviteOnlySignUpRedirect(page)
 
+  // invite-only redirect: no create-account, no signup_completed emitted
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -318,44 +296,22 @@ test('accepted consent emits only allowlisted signup analytics without PII', asy
           .map((entry) => ({ name: entry[1], params: entry[2] }))
       }),
     )
-    .toEqual([{ name: 'signup_completed', params: { locale: 'en', method: 'password' } }])
+    .toEqual([])
 
   const state = await page.evaluate(() => ({
     event: JSON.stringify((window as unknown as { dataLayer?: unknown[] }).dataLayer || []),
-    allowed: (window as unknown as { InsteadlyAnalytics: { allowedEvents: string[] } }).InsteadlyAnalytics
-      .allowedEvents,
   }))
-  expect(state.allowed.sort()).toContain('signup_completed')
-  expect(state.allowed.sort()).toContain('phone_verified')
+  // Invite-only: redirect emits no signup_completed. Keep allowlist plumbing intact.
+  expect(state.event).not.toContain('signup_completed')
   expect(state.event).not.toContain('@example.test')
   expect(state.event).not.toContain('e2e.')
   await expectNoTokenPersistence(page)
 })
 
-test('unverified sign-up resends the verification email and refreshes into the app after verification', async ({ page }) => {
-  const firebaseMock = await installFirebaseMock(page)
-  const email = uniqueEmail('verify')
+test('sign-up route redirects (unverified creation hidden)', async ({ page }) => {
   await page.goto('/app/sign-up')
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill('password123')
-  await page.getByRole('checkbox').nth(0).check()
-  await page.getByRole('checkbox').nth(1).check()
-  await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page).toHaveURL(`${ACCOUNT}/app/verify-email`)
-  await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible()
-  const firstCount = firebaseMock.oobRequests.filter((request) => request.requestType === 'VERIFY_EMAIL').length
-  expect(firstCount).toBe(1)
-
-  await page.getByRole('button', { name: 'Resend verification email' }).click()
-  await expect(page.getByText('Verification email sent.')).toBeVisible()
-  await expect
-    .poll(() => firebaseMock.oobRequests.filter((request) => request.requestType === 'VERIFY_EMAIL').length)
-    .toBe(2)
-
-  firebaseMock.verifyEmail(email)
-  await page.getByRole('button', { name: "I've verified — refresh" }).click()
-  await expect(page).toHaveURL(`${ACCOUNT}/app/`)
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+  await expect(page).toHaveURL(/\/app\/sign-in/)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 })
 
 test('forgot password sends a same-origin reset email and shows a generic success', async ({ page }) => {

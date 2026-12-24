@@ -15,8 +15,8 @@
   },
   "actions": [
     {
-      "label": "Get started",
-      "href": "/app/sign-up",
+      "label": "Sign in",
+      "href": "/app/sign-in",
       "variant": "primary",
       "cta_id": "home-hero-signup"
     },
@@ -126,11 +126,11 @@
     {
       "type": "cta",
       "title": "Ready to hand over the call?",
-      "text": "Create your account, build a call card and confirm when you want the assistant to call.",
+      "text": "Sign in to build a call card and confirm when you want the assistant to call.",
       "actions": [
         {
-          "label": "Get started",
-          "href": "/app/sign-up",
+          "label": "Sign in",
+          "href": "/app/sign-in",
           "variant": "primary",
           "cta_id": "home-final-signup"
         },

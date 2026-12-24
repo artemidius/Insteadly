@@ -50,7 +50,6 @@ function collectErrors(page: import('@playwright/test').Page) {
 
 for (const [name, pathName, heading] of [
   ['sign-in', '/app/sign-in', 'Sign in'],
-  ['sign-up', '/app/sign-up', 'Create an account'],
 ] as const) {
   test(`capture ${name} desktop and mobile evidence`, async ({ page }) => {
     const errors = collectErrors(page)

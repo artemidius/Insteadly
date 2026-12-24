@@ -85,8 +85,8 @@
           "variant": "primary"
         },
         {
-          "label": "Get started",
-          "href": "/app/sign-up",
+          "label": "Sign in",
+          "href": "/app/sign-in",
           "variant": "secondary",
           "cta_id": "about-signup"
         }

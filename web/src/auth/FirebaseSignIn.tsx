@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { useI18n } from '../i18n'
-import { pathWithReturn, returnPathFromSearch, useRouter, verifyEmailPath } from '../router'
+import { returnPathFromSearch, useRouter, verifyEmailPath } from '../router'
 import { AuthLayout } from './AuthLayout'
 import { AuthMethodButtons } from './AuthMethodButtons'
 import { useAuth } from './AuthProvider'
@@ -111,8 +111,6 @@ export function FirebaseSignIn() {
     }
   }
 
-  const signUpHref = pathWithReturn('/app/sign-up', returnTo)
-
   return (
     <AuthLayout title={t('sign_in_title')} description={t('sign_in_body')}>
       {justDeleted && (
@@ -175,17 +173,6 @@ export function FirebaseSignIn() {
           {error}
         </p>
       )}
-      <p className="auth-switch">
-        {t('need_account')}{' '}
-        <button
-          type="button"
-          className="ds-button ds-button--quiet auth-switch-action"
-          onClick={() => navigate(signUpHref)}
-          disabled={busy}
-        >
-          {t('create_one')}
-        </button>
-      </p>
     </AuthLayout>
   )
 }
