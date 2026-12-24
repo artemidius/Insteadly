@@ -213,7 +213,7 @@ func TestIndexablePagesRenderInitialHTML(t *testing.T) {
 				`<meta name="robots" content="index,follow">`, tc.needle,
 				`lang="en" dir="ltr"`, `rel="canonical" href="https://example.test` + tc.path + `"`,
 				`hreflang="en"`, `hreflang="x-default"`,
-				`href="/app/sign-in"`, `href="/app/sign-up"`,
+				`href="/app/sign-in"`,
 				`href="/en/help"`, `href="/en/about"`, `href="/en/legal/privacy"`,
 			} {
 				if !strings.Contains(body, needle) {
@@ -262,7 +262,7 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 		"Hard per-call duration and retry caps apply.",
 		"Current product rule for using a credit",
 		`href="/app/credits" data-cta-id="pricing-cta"`,
-		`href="/app/sign-up"`,
+
 	} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("pricing body missing %q", needle)
@@ -1050,13 +1050,13 @@ func TestPrimaryNavFooterGroupsAndCurrentPage(t *testing.T) {
 	site := siteFor(t, embeddedFS, defaultCfg(), nil)
 	home := bodyOf(request(t, site, http.MethodGet, "/en/", "example.test"))
 	for _, needle := range []string{
-		`aria-label="Insteadly home"`, `src="/site/assets/favicon.svg"`, `href="/app/sign-in"`, `href="/app/sign-up"`,
+		`aria-label="Insteadly home"`, `src="/site/assets/favicon.svg"`, `href="/app/sign-in"`,
 		`<h2 class="site-footer__title" id="footer-product-title">Product</h2>`,
 		`<h2 class="site-footer__title" id="footer-company-title">Company</h2>`,
 		`<h2 class="site-footer__title" id="footer-legal-title">Legal</h2>`,
 		`href="/en/help"`, `href="/en/about"`, `href="/en/legal/privacy"`, `href="/en/legal/terms"`,
 		`href="/en/legal/cookies"`, `href="/en/legal/imprint"`, `href="/en/legal/subprocessors"`,
-		`href="/app/sign-up" data-cta-id="home-hero-signup"`,
+		`href="/app/sign-in" data-cta-id="home-hero-signup"`,
 		`href="/app/" data-cta-id="open-app"`, `role="group" aria-label="Language"`,
 	} {
 		if !strings.Contains(home, needle) {

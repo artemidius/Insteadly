@@ -87,7 +87,7 @@ function SignUpRoute() {
   if (user) return <Redirect to={returnTo ?? '/app/'} />
   if (!config) return null
   if (config.auth.mode !== 'firebase') return <UnsupportedMode mode={config.auth.mode} />
-  return <FirebaseSignUp />
+  return <Redirect to={signInPath(returnTo)} />
 }
 
 function CallsUnavailable() {

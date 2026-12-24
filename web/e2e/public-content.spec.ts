@@ -33,7 +33,6 @@ test.describe('public content', () => {
       await expect(page.locator('.site-header nav[aria-label="Primary navigation"]')).toBeVisible()
       await expect(page.locator('footer')).toBeVisible()
       await expect(page.locator('.site-header a[href="/app/sign-in"]')).toBeVisible()
-      await expect(page.locator('.site-header a[href="/app/sign-up"]')).toBeVisible()
       for (const href of ['/en/help', '/en/about', ...provisionalLegalPages]) {
         expect(await page.locator(`footer a[href="${href}"]`).count(), href).toBeGreaterThan(0)
       }
@@ -80,7 +79,7 @@ test.describe('public content', () => {
 
   test('hero and pricing CTAs target the existing app routes without a dead Buy action', async ({ page }) => {
     await page.goto('/en/')
-    await expect(page.locator('[data-cta-id="home-hero-signup"]')).toHaveAttribute('href', '/app/sign-up')
+    await expect(page.locator('[data-cta-id="home-hero-signup"]')).toHaveAttribute('href', '/app/sign-in')
     await page.goto('/en/pricing')
     await expect(page.locator('[data-cta-id="pricing-cta"]')).toHaveAttribute('href', '/app/credits')
     // The default shipping composition has no purchasable market, so pricing must not

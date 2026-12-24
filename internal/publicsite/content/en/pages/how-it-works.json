@@ -14,8 +14,8 @@
   },
   "actions": [
     {
-      "label": "Get started",
-      "href": "/app/sign-up",
+      "label": "Sign in",
+      "href": "/app/sign-in",
       "variant": "primary",
       "cta_id": "how-hero-signup"
     },
@@ -104,8 +104,8 @@
       "text": "Create an account, describe the request and decide when to confirm the call.",
       "actions": [
         {
-          "label": "Get started",
-          "href": "/app/sign-up",
+          "label": "Sign in",
+          "href": "/app/sign-in",
           "variant": "primary",
           "cta_id": "how-final-signup"
         },

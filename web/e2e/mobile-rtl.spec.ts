@@ -35,7 +35,6 @@ test.describe('mobile and RTL layout', () => {
       await expect(link).toBeVisible()
     }
     await expect(page.locator('.site-header a[href="/app/sign-in"]')).toBeVisible()
-    await expect(page.locator('.site-header a[href="/app/sign-up"]')).toBeVisible()
     await page.locator('.site-header nav a[href="/en/pricing"]').focus()
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/en\/pricing$/)

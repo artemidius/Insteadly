@@ -14,8 +14,8 @@
   },
   "actions": [
     {
-      "label": "Get started",
-      "href": "/app/sign-up",
+      "label": "Sign in",
+      "href": "/app/sign-in",
       "variant": "primary",
       "cta_id": "pricing-hero-signup"
     },
