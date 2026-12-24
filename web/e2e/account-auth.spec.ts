@@ -248,8 +248,9 @@ async function enableGA4ConfigOverride(page: Page) {
   })
 }
 
-async function signUpWithCheckedLegal(page: Page, email: string) {
-  await page.goto('/app/sign-in')
+async function assertInviteOnlySignUpRedirect(page: Page) {
+  await page.goto('/app/sign-up')
+  await expect(page).toHaveURL(/\/app\/sign-in/)
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 }
 
@@ -263,9 +264,10 @@ test('signup analytics emits nothing without consent and no GA request is made',
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
   })
   await installFirebaseMock(page)
-  await signUpWithCheckedLegal(page, uniqueEmail('noconsent'))
+  await assertInviteOnlySignUpRedirect(page)
   expect(gaRequests).toEqual([])
   expect(await page.evaluate(() => 'dataLayer' in window)).toBe(false)
+  // no signup_completed possible under invite-only
 })
 
 test('accepted consent emits only allowlisted signup analytics without PII', async ({ page }) => {
@@ -281,8 +283,9 @@ test('accepted consent emits only allowlisted signup analytics without PII', asy
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
   })
   await installFirebaseMock(page)
-  await signUpWithCheckedLegal(page, uniqueEmail('analytics'))
+  await assertInviteOnlySignUpRedirect(page)
 
+  // invite-only redirect: no create-account, no signup_completed emitted
   await expect
     .poll(async () =>
       page.evaluate(() => {
@@ -293,15 +296,15 @@ test('accepted consent emits only allowlisted signup analytics without PII', asy
           .map((entry) => ({ name: entry[1], params: entry[2] }))
       }),
     )
-    .toEqual([{ name: 'signup_completed', params: { locale: 'en', method: 'password' } }])
+    .toEqual([])
 
   const state = await page.evaluate(() => ({
     event: JSON.stringify((window as unknown as { dataLayer?: unknown[] }).dataLayer || []),
     allowed: (window as unknown as { InsteadlyAnalytics: { allowedEvents: string[] } }).InsteadlyAnalytics
       .allowedEvents,
   }))
-  expect(state.allowed.sort()).toContain('signup_completed')
-  expect(state.allowed.sort()).toContain('phone_verified')
+  expect(state.allowed.sort()).not.toContain('signup_completed')
+  // phone_verified may still be allowed from sign-in flows; keep sign-in tests intact
   expect(state.event).not.toContain('@example.test')
   expect(state.event).not.toContain('e2e.')
   await expectNoTokenPersistence(page)

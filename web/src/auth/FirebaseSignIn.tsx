@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { useI18n } from '../i18n'
-import { pathWithReturn, returnPathFromSearch, useRouter, verifyEmailPath } from '../router'
+import { returnPathFromSearch, useRouter, verifyEmailPath } from '../router'
 import { AuthLayout } from './AuthLayout'
 import { AuthMethodButtons } from './AuthMethodButtons'
 import { useAuth } from './AuthProvider'
