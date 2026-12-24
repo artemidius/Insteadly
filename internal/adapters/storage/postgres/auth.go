@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -54,7 +55,7 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (domain.User, 
 		return domain.User{}, err
 	}
 	user, err := scanUser(s.pool.QueryRow(ctx,
-		`SELECT id, email, password_hash, created_at FROM users WHERE lower(email) = lower($1)`,
+		`SELECT id, email, password_hash, created_at, billing FROM users WHERE lower(email) = lower($1)`,
 		normalizeEmail(email)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, fmt.Errorf("postgres: user %s: %w", email, ports.ErrNotFound)
@@ -71,7 +72,7 @@ func (s *Store) GetUser(ctx context.Context, id domain.UserID) (domain.User, err
 		return domain.User{}, err
 	}
 	user, err := scanUser(s.pool.QueryRow(ctx,
-		`SELECT id, email, password_hash, created_at FROM users WHERE id = $1`, string(id)))
+		`SELECT id, email, password_hash, created_at, billing FROM users WHERE id = $1`, string(id)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, fmt.Errorf("postgres: user %s: %w", id, ports.ErrNotFound)
 	}
@@ -79,6 +80,54 @@ func (s *Store) GetUser(ctx context.Context, id domain.UserID) (domain.User, err
 		return domain.User{}, fmt.Errorf("postgres: get user %s: %w", id, err)
 	}
 	return user, nil
+}
+
+// UpdateBilling atomically applies fn to the user's JSONB billing record. SELECT FOR
+// UPDATE serializes concurrent webhook deliveries for the same account; the update is
+// committed only when fn succeeds.
+func (s *Store) UpdateBilling(ctx context.Context, id domain.UserID, fn func(*domain.BillingInfo) error) (domain.BillingInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.BillingInfo{}, err
+	}
+	if fn == nil {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: billing update function is required")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: begin billing update: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var raw []byte
+	err = tx.QueryRow(ctx,
+		`SELECT billing FROM users WHERE id = $1 FOR UPDATE`, string(id),
+	).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: user %s: %w", id, ports.ErrNotFound)
+	}
+	if err != nil {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: lock billing for %s: %w", id, err)
+	}
+	var billing domain.BillingInfo
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &billing); err != nil {
+			return domain.BillingInfo{}, fmt.Errorf("postgres: decode billing for %s: %w", id, err)
+		}
+	}
+	if err := fn(&billing); err != nil {
+		return domain.BillingInfo{}, err
+	}
+	encoded, err := json.Marshal(&billing)
+	if err != nil {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: encode billing for %s: %w", id, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET billing = $1 WHERE id = $2`, encoded, string(id)); err != nil {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: update billing for %s: %w", id, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.BillingInfo{}, fmt.Errorf("postgres: commit billing for %s: %w", id, err)
+	}
+	return billing, nil
 }
 
 // CreateSession stores a login session keyed by the token hash.
@@ -135,19 +184,27 @@ func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
 
 func scanUser(row rowScanner) (domain.User, error) {
 	var (
-		user   domain.User
-		id     string
-		email  string
-		hash   string
-		atTime time.Time
+		user       domain.User
+		id         string
+		email      string
+		hash       string
+		atTime     time.Time
+		billingRaw []byte
 	)
-	if err := row.Scan(&id, &email, &hash, &atTime); err != nil {
+	if err := row.Scan(&id, &email, &hash, &atTime, &billingRaw); err != nil {
 		return domain.User{}, err
 	}
 	user.ID = domain.UserID(id)
 	user.Email = email
 	user.PasswordHash = hash
 	user.CreatedAt = atTime
+	if len(billingRaw) > 0 {
+		var billing domain.BillingInfo
+		if err := json.Unmarshal(billingRaw, &billing); err != nil {
+			return domain.User{}, fmt.Errorf("postgres: decode user billing: %w", err)
+		}
+		user.Billing = &billing
+	}
 	return user, nil
 }
 

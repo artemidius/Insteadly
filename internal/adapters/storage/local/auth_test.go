@@ -181,3 +181,47 @@ func TestAuthReopenKeepsUsersNotSessions(t *testing.T) {
 		t.Errorf("sessions should not survive reopen, err = %v", err)
 	}
 }
+
+func TestAuthUpdateBillingPersistsAndIsAtomicOnFuncError(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	user, err := s.CreateUser(ctx, "billing@example.test", "hash")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	periodEnd := time.Now().Add(30 * 24 * time.Hour).UTC()
+	got, err := s.UpdateBilling(ctx, user.ID, func(b *domain.BillingInfo) error {
+		b.CustomerID = "cus_1"
+		b.SubscriptionID = "sub_1"
+		b.SubscriptionStatus = "active"
+		b.CurrentPeriodEnd = &periodEnd
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("UpdateBilling: %v", err)
+	}
+	if got.CustomerID != "cus_1" || got.CurrentPeriodEnd == nil || !got.CurrentPeriodEnd.Equal(periodEnd) {
+		t.Fatalf("billing = %+v", got)
+	}
+	reloaded, err := s.GetUser(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetUser: %v", err)
+	}
+	if reloaded.Billing == nil || reloaded.Billing.SubscriptionID != "sub_1" {
+		t.Fatalf("reloaded billing = %+v", reloaded.Billing)
+	}
+
+	if _, err := s.UpdateBilling(ctx, user.ID, func(b *domain.BillingInfo) error {
+		b.CustomerID = "cus_bad"
+		return errors.New("reject")
+	}); err == nil {
+		t.Fatal("UpdateBilling with failing function succeeded")
+	}
+	unchanged, err := s.GetUser(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetUser after failed update: %v", err)
+	}
+	if unchanged.Billing == nil || unchanged.Billing.CustomerID != "cus_1" {
+		t.Fatalf("failed update changed billing: %+v", unchanged.Billing)
+	}
+}

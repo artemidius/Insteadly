@@ -397,28 +397,29 @@ func TestBuildPasswordHasherValidatesCost(t *testing.T) {
 }
 
 func TestBuildPaymentsSelectsProvider(t *testing.T) {
-	stubAdapter, err := buildPayments(config.Payments{}, "", nil)
-	if err != nil || stubAdapter == nil {
-		t.Fatalf("default buildPayments = %v, %v", stubAdapter, err)
+	stubAdapter, billing, err := buildPayments(config.Payments{}, "", nil)
+	if err != nil || stubAdapter == nil || billing != nil {
+		t.Fatalf("default buildPayments = %v, %v, %v", stubAdapter, billing, err)
 	}
 
-	if _, err := buildPayments(config.Payments{Provider: "stripe"}, "", nil); err == nil {
+	if _, _, err := buildPayments(config.Payments{Provider: "stripe"}, "", nil); err == nil {
 		t.Error("stripe without a public URL succeeded")
 	}
-	if _, err := buildPayments(config.Payments{Provider: "paypal"}, "", nil); err == nil {
+	if _, _, err := buildPayments(config.Payments{Provider: "paypal"}, "", nil); err == nil {
 		t.Error("unknown provider succeeded")
 	}
 
-	stripeAdapter, err := buildPayments(config.Payments{
+	stripeAdapter, stripeBilling, err := buildPayments(config.Payments{
 		Provider: "stripe",
 		Stripe: config.Stripe{
-			SecretKey:     "sk_test_x",
-			WebhookSecret: "whsec_x",
-			PriceID:       "price_x",
+			SecretKey:           "sk_test_x",
+			WebhookSecret:       "whsec_x",
+			PriceID:             "price_x",
+			SubscriptionPriceID: "price_subscription_x",
 		},
 	}, "https://example.test", nil)
-	if err != nil || stripeAdapter == nil {
-		t.Fatalf("valid stripe buildPayments = %v, %v", stripeAdapter, err)
+	if err != nil || stripeAdapter == nil || stripeBilling == nil {
+		t.Fatalf("valid stripe buildPayments = %v, %v, %v", stripeAdapter, stripeBilling, err)
 	}
 }
 

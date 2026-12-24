@@ -232,30 +232,31 @@ func buildPasswordHasher(c config.Auth, log *slog.Logger) (ports.PasswordHasher,
 	return hasher, nil
 }
 
-// buildPayments selects the payments adapter. Stripe keys are consumed only here and in
-// the adapter; config merely trimmed and non-empty-checked them.
-func buildPayments(c config.Payments, publicURL string, log *slog.Logger) (ports.Payments, error) {
+// buildPayments selects the payments adapter. The Stripe adapter also provides Billing
+// and Invoicing; the two views share the same client and webhook secret.
+func buildPayments(c config.Payments, publicURL string, log *slog.Logger) (ports.Payments, ports.Billing, error) {
 	switch c.Provider {
 	case "stub", "":
-		return paymentsstub.New(log), nil
+		return paymentsstub.New(log), nil, nil
 	case "stripe":
 		base := strings.TrimRight(strings.TrimSpace(publicURL), "/")
 		if base == "" {
-			return nil, fmt.Errorf("stripe: http.public_url is required for checkout redirect URLs")
+			return nil, nil, fmt.Errorf("stripe: http.public_url is required for checkout redirect URLs")
 		}
 		adapter, err := paymentsstripe.New(paymentsstripe.Config{
-			SecretKey:     c.Stripe.SecretKey,
-			WebhookSecret: c.Stripe.WebhookSecret,
-			PriceID:       c.Stripe.PriceID,
-			SuccessURL:    base + "/dashboard",
-			CancelURL:     base + "/orders",
-			Logger:        log,
+			SecretKey:           c.Stripe.SecretKey,
+			WebhookSecret:       c.Stripe.WebhookSecret,
+			PriceID:             c.Stripe.PriceID,
+			SubscriptionPriceID: c.Stripe.SubscriptionPriceID,
+			SuccessURL:          base + "/dashboard",
+			CancelURL:           base + "/orders",
+			Logger:              log,
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return adapter, nil
+		return adapter, adapter, nil
 	default:
-		return nil, fmt.Errorf("unknown provider %q", c.Provider)
+		return nil, nil, fmt.Errorf("unknown provider %q", c.Provider)
 	}
 }

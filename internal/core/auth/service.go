@@ -145,6 +145,26 @@ func (s *Service) Authenticate(ctx context.Context, rawToken string) (domain.Use
 	return user, nil
 }
 
+// GetUser returns the account by ID. Billing and internal callers use it when they have
+// an authenticated or API-key-authorized user reference but no session cookie.
+func (s *Service) GetUser(ctx context.Context, id domain.UserID) (domain.User, error) {
+	user, err := s.store.GetUser(ctx, id)
+	if err != nil {
+		return domain.User{}, fmt.Errorf("get user: %w", err)
+	}
+	return user, nil
+}
+
+// UpdateBilling applies fn to the account's Stripe Billing state. It is the core seam
+// between verified Billing webhooks and the persisted user record.
+func (s *Service) UpdateBilling(ctx context.Context, id domain.UserID, fn func(*domain.BillingInfo) error) (domain.BillingInfo, error) {
+	billing, err := s.store.UpdateBilling(ctx, id, fn)
+	if err != nil {
+		return domain.BillingInfo{}, fmt.Errorf("update billing: %w", err)
+	}
+	return billing, nil
+}
+
 // TokenHash exposes the sha256(hex) of a raw token so tests can assert the at-rest form.
 func TokenHash(rawToken string) string {
 	sum := sha256.Sum256([]byte(rawToken))

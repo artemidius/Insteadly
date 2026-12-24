@@ -200,6 +200,7 @@ func TestSummaryContainsNoSecrets(t *testing.T) {
 		"api.idempotency_ttl",
 		"auth.mode", "auth.session_ttl", "auth.cookie_name", "auth.bcrypt_cost",
 		"payments.provider", "stripe.secret_key", "stripe.webhook_secret", "stripe.price_id",
+		"stripe.subscription_price_id",
 		"telephony.telnyx.connection_id", "telephony.telnyx.from_number",
 		"telephony.telnyx.ring_timeout_seconds", "telnyx.api_key",
 		"openai.base_url", "openai.dialogue_model", "openai.api_key",
@@ -573,6 +574,7 @@ func stripeEnv() []string {
 		"INSTEADLY_STRIPE_SECRET_KEY=sk_test_123",
 		"INSTEADLY_STRIPE_WEBHOOK_SECRET=whsec_test_123",
 		"INSTEADLY_STRIPE_PRICE_ID=price_test_123",
+		"INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID=price_test_subscription_123",
 	}
 }
 
@@ -581,7 +583,8 @@ func TestPaymentsValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid stripe config rejected: %v", err)
 	}
-	if cfg.Payments.Provider != "stripe" || cfg.Payments.Stripe.PriceID != "price_test_123" {
+	if cfg.Payments.Provider != "stripe" || cfg.Payments.Stripe.PriceID != "price_test_123" ||
+		cfg.Payments.Stripe.SubscriptionPriceID != "price_test_subscription_123" {
 		t.Errorf("payments = %+v", cfg.Payments)
 	}
 
@@ -607,12 +610,6 @@ func TestPaymentsValidation(t *testing.T) {
 			},
 			want: "stripe.webhook_secret",
 		},
-		"missing price": {
-			mutate: func(env []string) []string {
-				return replaceEnv(env, "INSTEADLY_STRIPE_PRICE_ID=")
-			},
-			want: "stripe.price_id",
-		},
 		"missing public url": {
 			mutate: func(env []string) []string {
 				return removeEnv(env, "INSTEADLY_HTTP_PUBLIC_URL")
@@ -627,6 +624,18 @@ func TestPaymentsValidation(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestStripePriceIDsAreOptional(t *testing.T) {
+	env := removeEnv(stripeEnv(), "INSTEADLY_STRIPE_PRICE_ID")
+	env = removeEnv(env, "INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID")
+	cfg, err := load("", env)
+	if err != nil {
+		t.Fatalf("stripe config without price ids rejected: %v", err)
+	}
+	if cfg.Payments.Stripe.PriceID != "" || cfg.Payments.Stripe.SubscriptionPriceID != "" {
+		t.Fatalf("price ids = %q / %q, want empty", cfg.Payments.Stripe.PriceID, cfg.Payments.Stripe.SubscriptionPriceID)
 	}
 }
 

@@ -96,13 +96,14 @@ func TestCreateCheckout(t *testing.T) {
 		t.Errorf("Authorization = %q, want the secret key", auth)
 	}
 	wants := map[string]string{
-		"mode":                    "payment",
-		"success_url":             "https://example.test/dashboard?order=" + string(order.ID),
-		"cancel_url":              "https://example.test/orders",
-		"client_reference_id":     string(order.ID),
-		"line_items[0][price]":    testPriceID,
-		"line_items[0][quantity]": "1",
-		"metadata[order_id]":      string(order.ID),
+		"mode":                      "payment",
+		"success_url":               "https://example.test/dashboard?order=" + string(order.ID),
+		"cancel_url":                "https://example.test/orders",
+		"client_reference_id":       string(order.ID),
+		"line_items[0][price]":      testPriceID,
+		"line_items[0][quantity]":   "1",
+		"metadata[order_id]":        string(order.ID),
+		"managed_payments[enabled]": "false",
 	}
 	for field, want := range wants {
 		if got := got.form.Get(field); got != want {
@@ -128,6 +129,8 @@ func signedPayload(t *testing.T, eventType string, orderID string) *webhook.Sign
 		"data": {"object": {
 			"id": "cs_test_123",
 			"object": "checkout.session",
+			"mode": "payment",
+			"payment_status": "paid",
 			"client_reference_id": %q,
 			"metadata": {"order_id": %q}
 		}}
@@ -167,7 +170,7 @@ func TestHandleWebhookFallsBackToClientReferenceID(t *testing.T) {
 	payload := fmt.Sprintf(`{
 		"id":"evt_test_123","object":"event","api_version":"2020-01-01.basil",
 		"type":"checkout.session.completed",
-		"data":{"object":{"id":"cs_test_123","object":"checkout.session","client_reference_id":%q}}
+		"data":{"object":{"id":"cs_test_123","object":"checkout.session","mode":"payment","payment_status":"paid","client_reference_id":%q}}
 	}`, string(orderID))
 	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{
 		Payload: []byte(payload), Secret: testWebhookSecret,
@@ -247,7 +250,6 @@ func TestNewValidation(t *testing.T) {
 	cases := map[string]func(*Config){
 		"missing secret key":     func(c *Config) { c.SecretKey = " " },
 		"missing webhook secret": func(c *Config) { c.WebhookSecret = "" },
-		"missing price id":       func(c *Config) { c.PriceID = "" },
 		"missing success url":    func(c *Config) { c.SuccessURL = "" },
 		"missing cancel url":     func(c *Config) { c.CancelURL = "" },
 		"bad success url":        func(c *Config) { c.SuccessURL = "not-a-url" },

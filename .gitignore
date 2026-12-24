@@ -7,3 +7,6 @@
 /dist/
 /web/node_modules/
 /web/dist/
+
+/.local/
+/.str_keys

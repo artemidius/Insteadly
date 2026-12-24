@@ -196,6 +196,7 @@ func stripeSignedPayload(t *testing.T, eventType string, orderID domain.OrderID)
 		"id":"evt_http_123","object":"event","api_version":"2020-01-01.basil",
 		"type":%q,
 		"data":{"object":{"id":"cs_http_123","object":"checkout.session",
+			"mode":"payment","payment_status":"paid",
 			"client_reference_id":%q,"metadata":{"order_id":%q}}}
 	}`, eventType, string(orderID), string(orderID))
 	return webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{

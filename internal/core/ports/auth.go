@@ -21,6 +21,10 @@ type AuthStore interface {
 	// GetUser returns the user by ID or ErrNotFound.
 	GetUser(ctx context.Context, id domain.UserID) (domain.User, error)
 
+	// UpdateBilling atomically applies fn to the user's BillingInfo and persists it.
+	// The store passes a copy, so a rejected fn leaves durable state unchanged.
+	UpdateBilling(ctx context.Context, id domain.UserID, fn func(*domain.BillingInfo) error) (domain.BillingInfo, error)
+
 	// CreateSession stores a session keyed by tokenHash (sha256 hex of the raw token).
 	CreateSession(ctx context.Context, s domain.Session) error
 

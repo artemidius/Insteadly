@@ -110,6 +110,9 @@ var registry = map[string]setter{
 	"INSTEADLY_STRIPE_PRICE_ID": {
 		apply: strSetter(func(c *Config, v string) { c.Payments.Stripe.PriceID = v }),
 	},
+	"INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID": {
+		apply: strSetter(func(c *Config, v string) { c.Payments.Stripe.SubscriptionPriceID = v }),
+	},
 	"INSTEADLY_RECORDING_ENABLED":  {apply: boolSetter(func(c *Config, v bool) { c.Recording.RecordingEnabled = v })},
 	"INSTEADLY_TRANSCRIPT_ENABLED": {apply: boolSetter(func(c *Config, v bool) { c.Recording.TranscriptEnabled = v })},
 	"INSTEADLY_AUDIO_ENABLED":      {apply: boolSetter(func(c *Config, v bool) { c.Recording.AudioEnabled = v })},
@@ -267,6 +270,7 @@ func load(path string, environ []string) (Config, error) {
 	c.Payments.Stripe.SecretKey = strings.TrimSpace(c.Payments.Stripe.SecretKey)
 	c.Payments.Stripe.WebhookSecret = strings.TrimSpace(c.Payments.Stripe.WebhookSecret)
 	c.Payments.Stripe.PriceID = strings.TrimSpace(c.Payments.Stripe.PriceID)
+	c.Payments.Stripe.SubscriptionPriceID = strings.TrimSpace(c.Payments.Stripe.SubscriptionPriceID)
 	c.Telephony.Telnyx.APIKey = strings.TrimSpace(c.Telephony.Telnyx.APIKey)
 	c.Telephony.Telnyx.ConnectionID = strings.TrimSpace(c.Telephony.Telnyx.ConnectionID)
 	c.Telephony.Telnyx.FromNumber = strings.TrimSpace(c.Telephony.Telnyx.FromNumber)

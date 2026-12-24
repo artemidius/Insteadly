@@ -202,9 +202,10 @@ type Payments struct {
 // Stripe holds the Stripe adapter settings. SecretKey and WebhookSecret are secrets and
 // are never logged; config only trims and non-empty-checks them (the adapter parses them).
 type Stripe struct {
-	SecretKey     string // secret
-	WebhookSecret string // secret
-	PriceID       string // one Stripe Price id for the prototype
+	SecretKey           string // secret
+	WebhookSecret       string // secret
+	PriceID             string // one-time Checkout Price id (optional)
+	SubscriptionPriceID string // recurring Billing Price id (optional)
 }
 
 // Log configures structured logging.
@@ -432,8 +433,10 @@ func (c Config) validateAuth() error {
 	return nil
 }
 
-// validatePayments checks the payments adapter selection. Stripe mode requires all three
-// settings and a public origin, because Checkout needs absolute success/cancel URLs.
+// validatePayments checks the payments adapter selection. Stripe mode requires a secret
+// key, webhook secret, and public origin. Price ids are optional because the same Stripe
+// configuration may be used only for standalone Invoicing; each Checkout route enables
+// only when its price id is set.
 func (c Config) validatePayments() error {
 	if err := checkEnum("payments.provider", c.Payments.Provider, paymentProviders); err != nil {
 		return err
@@ -446,9 +449,6 @@ func (c Config) validatePayments() error {
 	}
 	if strings.TrimSpace(c.Payments.Stripe.WebhookSecret) == "" {
 		return fmt.Errorf("config: stripe.webhook_secret: required when payments.provider is stripe")
-	}
-	if strings.TrimSpace(c.Payments.Stripe.PriceID) == "" {
-		return fmt.Errorf("config: stripe.price_id: required when payments.provider is stripe")
 	}
 	if c.HTTP.PublicURL == "" {
 		return fmt.Errorf("config: http.public_url is required when payments.provider is stripe (checkout redirect URLs)")
@@ -691,6 +691,7 @@ func (c Config) Summary() map[string]any {
 		"stripe.secret_key":                     redacted(c.Payments.Stripe.SecretKey),
 		"stripe.webhook_secret":                 redacted(c.Payments.Stripe.WebhookSecret),
 		"stripe.price_id":                       c.Payments.Stripe.PriceID,
+		"stripe.subscription_price_id":          c.Payments.Stripe.SubscriptionPriceID,
 		"recording.enabled":                     c.Recording.RecordingEnabled,
 		"transcript.enabled":                    c.Recording.TranscriptEnabled,
 		"audio.enabled":                         c.Recording.AudioEnabled,

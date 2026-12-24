@@ -22,29 +22,34 @@ import (
 // Config configures the Stripe adapter. SecretKey and WebhookSecret are secrets and are
 // never logged.
 type Config struct {
-	SecretKey     string // sk_… (secret; never logged)
-	WebhookSecret string // whsec_… (secret; never logged)
-	PriceID       string // one Stripe Price id for the prototype
-	SuccessURL    string // base URL Stripe returns the payer to; the adapter appends ?order=<id>
-	CancelURL     string // absolute URL on cancel
-	BaseURL       string // test-only override of the API origin (fake server); "" = default
-	Logger        *slog.Logger
+	SecretKey           string // sk_… (secret; never logged)
+	WebhookSecret       string // whsec_… (secret; never logged)
+	PriceID             string // one-time Checkout Price id; empty disables order checkout
+	SubscriptionPriceID string // recurring Billing Price id; empty disables subscription Checkout
+	SuccessURL          string // base URL Stripe returns the payer to; the adapter appends query data
+	CancelURL           string // absolute URL on cancel
+	BaseURL             string // test-only override of the API origin (fake server); "" = default
+	Logger              *slog.Logger
 }
 
-// Adapter is the Stripe implementation of ports.Payments.
+// Adapter is the Stripe implementation of ports.Payments and ports.Billing.
 type Adapter struct {
 	cfg    Config
 	client *stripe.Client
 	log    *slog.Logger
 }
 
-var _ ports.Payments = (*Adapter)(nil)
+var (
+	_ ports.Payments = (*Adapter)(nil)
+	_ ports.Billing  = (*Adapter)(nil)
+)
 
 // New validates the configuration and builds a Stripe client. It performs no network I/O.
 func New(cfg Config) (*Adapter, error) {
 	cfg.SecretKey = strings.TrimSpace(cfg.SecretKey)
 	cfg.WebhookSecret = strings.TrimSpace(cfg.WebhookSecret)
 	cfg.PriceID = strings.TrimSpace(cfg.PriceID)
+	cfg.SubscriptionPriceID = strings.TrimSpace(cfg.SubscriptionPriceID)
 	cfg.SuccessURL = strings.TrimSpace(cfg.SuccessURL)
 	cfg.CancelURL = strings.TrimSpace(cfg.CancelURL)
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
@@ -53,8 +58,6 @@ func New(cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("stripe: secret key is required")
 	case cfg.WebhookSecret == "":
 		return nil, fmt.Errorf("stripe: webhook secret is required")
-	case cfg.PriceID == "":
-		return nil, fmt.Errorf("stripe: price id is required")
 	case cfg.SuccessURL == "":
 		return nil, fmt.Errorf("stripe: success url is required")
 	case cfg.CancelURL == "":
@@ -95,11 +98,18 @@ func (a *Adapter) CreateCheckout(ctx context.Context, order domain.Order) (strin
 	if strings.TrimSpace(string(order.ID)) == "" {
 		return "", fmt.Errorf("stripe: order id is required")
 	}
+	if a.cfg.PriceID == "" {
+		return "", fmt.Errorf("stripe: price id is not configured: %w", ports.ErrNotImplemented)
+	}
 	params := &stripe.CheckoutSessionCreateParams{
-		Mode:              stripe.String(string(stripe.CheckoutSessionModePayment)),
-		SuccessURL:        stripe.String(successURL(a.cfg.SuccessURL, order.ID)),
-		CancelURL:         stripe.String(a.cfg.CancelURL),
-		ClientReferenceID: stripe.String(string(order.ID)),
+		Mode:                  stripe.String(string(stripe.CheckoutSessionModePayment)),
+		SuccessURL:            stripe.String(successURL(a.cfg.SuccessURL, order.ID)),
+		CancelURL:             stripe.String(a.cfg.CancelURL),
+		ClientReferenceID:     stripe.String(string(order.ID)),
+		IntegrationIdentifier: stripe.String(orderCheckoutIntegrationIdentifier),
+		ManagedPayments: &stripe.CheckoutSessionCreateManagedPaymentsParams{
+			Enabled: stripe.Bool(false),
+		},
 		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{{
 			Price:    stripe.String(a.cfg.PriceID),
 			Quantity: stripe.Int64(1),
@@ -116,25 +126,34 @@ func (a *Adapter) CreateCheckout(ctx context.Context, order domain.Order) (strin
 	return session.URL, nil
 }
 
-// HandleWebhook verifies the Stripe signature and normalizes checkout.session.completed.
-// Any other event type is ignored (zero PaymentEvent). An invalid signature is an error;
-// the HTTP layer maps it to 400.
+// HandleWebhook verifies the Stripe signature and normalizes one-time Checkout
+// fulfillment. Other event types and subscription-mode sessions are ignored. An invalid
+// signature wraps ports.ErrInvalidWebhookSignature; the HTTP layer maps it to 400.
 func (a *Adapter) HandleWebhook(_ context.Context, payload []byte, signature string) (domain.PaymentEvent, error) {
 	event, err := webhook.ConstructEventWithOptions(payload, signature, a.cfg.WebhookSecret,
 		webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true})
 	if err != nil {
-		return domain.PaymentEvent{}, fmt.Errorf("stripe: verify webhook: %w", err)
+		return domain.PaymentEvent{}, fmt.Errorf("stripe: verify webhook: %w: %w", ports.ErrInvalidWebhookSignature, err)
 	}
-	if event.Type != stripe.EventTypeCheckoutSessionCompleted {
-		a.log.Debug("stripe: ignoring webhook event", "type", string(event.Type))
+	if event.Type != stripe.EventTypeCheckoutSessionCompleted &&
+		event.Type != stripe.EventTypeCheckoutSessionAsyncPaymentSucceeded {
+		a.log.Debug("stripe: ignoring payment webhook event", "type", string(event.Type))
 		return domain.PaymentEvent{}, nil
 	}
 	if event.Data == nil {
-		return domain.PaymentEvent{}, fmt.Errorf("stripe: checkout.session.completed has no data")
+		return domain.PaymentEvent{}, fmt.Errorf("stripe: payment webhook event has no data")
 	}
 	var session stripe.CheckoutSession
 	if err := json.Unmarshal(event.Data.Raw, &session); err != nil {
 		return domain.PaymentEvent{}, fmt.Errorf("stripe: decode checkout session: %w", err)
+	}
+	// Subscription Checkout sessions are Billing's responsibility. They carry a user id
+	// in client_reference_id, never an order id. Fulfill only when Stripe confirms payment
+	// (or no payment is required); delayed methods send completed while still unpaid.
+	if session.Mode != stripe.CheckoutSessionModePayment || session.PaymentStatus == stripe.CheckoutSessionPaymentStatusUnpaid {
+		a.log.Debug("stripe: ignoring non-fulfilling checkout session",
+			"session_id", session.ID, "mode", string(session.Mode), "payment_status", string(session.PaymentStatus))
+		return domain.PaymentEvent{}, nil
 	}
 	orderID := strings.TrimSpace(session.Metadata["order_id"])
 	if orderID == "" {

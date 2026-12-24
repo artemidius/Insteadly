@@ -78,6 +78,12 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/orders/{id}/checkout", a.sessionAuth(a.checkout))
 	mux.HandleFunc("GET /api/v1/orders/{id}/checkout/simulate", a.sessionAuth(a.simulateCheckout))
 
+	// Stripe Billing/Invoicing. Checkout and portal are account-scoped cookie routes;
+	// standalone invoice creation is a machine endpoint behind the existing API key.
+	mux.HandleFunc("POST /api/v1/billing/checkout", a.sessionAuth(a.billingCheckout))
+	mux.HandleFunc("POST /api/v1/billing/portal", a.sessionAuth(a.billingPortal))
+	mux.HandleFunc("POST /api/v1/billing/invoices", a.apiKeyAuth(a.createInvoice))
+
 	// C5 orchestration surface. Place-call is an eligibility endpoint, never a direct
 	// dial: the scheduler picks the order up on its next tick. It stays API-key-gated and
 	// is deliberately not the user payment path.

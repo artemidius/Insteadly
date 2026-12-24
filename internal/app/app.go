@@ -33,6 +33,7 @@ type App struct {
 	TTS       ports.TextToSpeech
 	Dialogue  ports.Dialogue
 	Payments  ports.Payments    // stub or stripe (C6)
+	Billing   ports.Billing     // Stripe Billing/Invoicing; nil unless the Stripe provider is selected
 	Auth      *coreauth.Service // user accounts/sessions (C6)
 	Notify    ports.Notifier    // nil when notify.provider=off (the default)
 	Log       *slog.Logger
@@ -100,7 +101,7 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auth hasher: %w", err)
 	}
-	payments, err := buildPayments(cfg.Payments, cfg.HTTP.PublicURL, log)
+	payments, billing, err := buildPayments(cfg.Payments, cfg.HTTP.PublicURL, log)
 	if err != nil {
 		return nil, fmt.Errorf("payments: %w", err)
 	}
@@ -183,6 +184,7 @@ func New(cfg config.Config) (*App, error) {
 		TTS:           tts,
 		Dialogue:      dialogue,
 		Payments:      payments,
+		Billing:       billing,
 		Auth:          authService,
 		Notify:        notifier,
 		Log:           log,

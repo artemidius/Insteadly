@@ -70,6 +70,23 @@ func (f *fakeUsers) GetUser(_ context.Context, id domain.UserID) (domain.User, e
 	return u, nil
 }
 
+func (f *fakeUsers) UpdateBilling(_ context.Context, id domain.UserID, fn func(*domain.BillingInfo) error) (domain.BillingInfo, error) {
+	u, ok := f.users[id]
+	if !ok {
+		return domain.BillingInfo{}, ports.ErrNotFound
+	}
+	billing := domain.BillingInfo{}
+	if u.Billing != nil {
+		billing = *u.Billing
+	}
+	if err := fn(&billing); err != nil {
+		return domain.BillingInfo{}, err
+	}
+	u.Billing = &billing
+	f.users[id] = u
+	return billing, nil
+}
+
 func (f *fakeUsers) CreateSession(context.Context, domain.Session) error { return nil }
 
 func (f *fakeUsers) GetSession(context.Context, string) (domain.Session, error) {

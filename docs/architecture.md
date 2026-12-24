@@ -108,6 +108,7 @@ the port boundary.
 | `Storage` → `OrderStore`, `BlobStore` | `ports/storage.go` | API, runner, scheduler | orders + blobs; no provider types |
 | `SchedulerStore` | `ports/storage.go` | scheduler | list due orders, lease-claim (`ports.ErrNotEligible`), release; a claim never changes status |
 | `Payments` | `ports/payments.go` | API/webhook (C6) | Checkout redirect + signed webhook; `stub` (dev) or `stripe` adapter |
+| `Billing` | `ports/billing.go` | API/webhook | Subscription Checkout, Customer Portal, standalone Invoicing, Billing lifecycle webhooks; Stripe adapter |
 | `AuthStore` / `PasswordHasher` | `ports/auth.go` | core auth service (C6) | users/sessions persistence + password hashing; local/Postgres + bcrypt adapters |
 | `Notifier` | `ports/notify.go` | `core/notify` worker (C7) | terminal outcome → one notification; `log`/`webhook` adapters, `off` by default |
 
@@ -405,10 +406,13 @@ Two adapters implement `ports.Payments`:
   simulate URL. The simulate endpoint performs the same `Order.MarkPaid` update the Stripe
   webhook does, so the scheduler path is identical without Stripe credentials.
 - `internal/adapters/payments/stripe`: Checkout Sessions via
-  `stripe-go/v87` (`stripe.Client`), and `checkout.session.completed` verification through
+  `stripe-go/v87` (`stripe.Client`), and signed webhook verification through
   `webhook.ConstructEventWithOptions` (HMAC-SHA256, API-version mismatch tolerated). The
-  session is correlated by `metadata.order_id` / `client_reference_id`; the webhook bridge
-  marks the order paid with the session id as `payment_reference`.
+  payment flow correlates one-time sessions by `metadata.order_id` /
+  `client_reference_id`; the same adapter also implements `ports.Billing` for hosted
+  subscription Checkout, Customer Portal, standalone net-terms invoices, and fresh-read
+  subscription/invoice lifecycle state. The existing `/webhooks/payments/stripe` endpoint
+  feeds both views and each ignores the other's events.
 
 Durable replay safety comes from the domain (`MarkPaid` is a no-op outside `created`) plus a
 partial unique index on `orders.payment_reference`. The webhook route exists only in stripe

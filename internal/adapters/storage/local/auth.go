@@ -21,10 +21,11 @@ var _ ports.AuthStore = (*Store)(nil)
 // localUser is the on-disk user record. domain.User excludes PasswordHash from JSON, so
 // the adapter uses its own record to persist the hash without ever exposing it on the API.
 type localUser struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	PasswordHash string    `json:"password_hash"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string              `json:"id"`
+	Email        string              `json:"email"`
+	PasswordHash string              `json:"password_hash"`
+	CreatedAt    time.Time           `json:"created_at"`
+	Billing      *domain.BillingInfo `json:"billing,omitempty"`
 }
 
 func (s *Store) usersPath() string { return filepath.Join(s.dir, "auth", "users.json") }
@@ -105,6 +106,43 @@ func (s *Store) GetUser(ctx context.Context, id domain.UserID) (domain.User, err
 		}
 	}
 	return domain.User{}, fmt.Errorf("local auth: user %s: %w", id, ports.ErrNotFound)
+}
+
+// UpdateBilling atomically applies fn to the user's billing record. The users file is
+// the durable record; a failed fn or write leaves the prior record intact.
+func (s *Store) UpdateBilling(ctx context.Context, id domain.UserID, fn func(*domain.BillingInfo) error) (domain.BillingInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.BillingInfo{}, err
+	}
+	if fn == nil {
+		return domain.BillingInfo{}, fmt.Errorf("local auth: billing update function is required")
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+
+	users, err := s.readUsersLocked()
+	if err != nil {
+		return domain.BillingInfo{}, err
+	}
+	for email, record := range users {
+		if record.ID != string(id) {
+			continue
+		}
+		billing := cloneBilling(record.Billing)
+		if billing == nil {
+			billing = &domain.BillingInfo{}
+		}
+		if err := fn(billing); err != nil {
+			return domain.BillingInfo{}, err
+		}
+		record.Billing = billing
+		users[email] = record
+		if err := s.writeUsersLocked(users); err != nil {
+			return domain.BillingInfo{}, err
+		}
+		return *billing, nil
+	}
+	return domain.BillingInfo{}, fmt.Errorf("local auth: user %s: %w", id, ports.ErrNotFound)
 }
 
 // CreateSession stores a login session in memory, keyed by the token hash.
@@ -197,7 +235,20 @@ func (r localUser) user() domain.User {
 		Email:        r.Email,
 		PasswordHash: r.PasswordHash,
 		CreatedAt:    r.CreatedAt,
+		Billing:      cloneBilling(r.Billing),
 	}
+}
+
+func cloneBilling(in *domain.BillingInfo) *domain.BillingInfo {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	if in.CurrentPeriodEnd != nil {
+		t := *in.CurrentPeriodEnd
+		out.CurrentPeriodEnd = &t
+	}
+	return &out
 }
 
 func normalizeEmail(email string) string {

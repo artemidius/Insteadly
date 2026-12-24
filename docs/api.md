@@ -99,6 +99,9 @@ out. The Postgres store keeps users and sessions durable.
   (`success_url=<public_url>/dashboard?order=<id>`,
   `cancel_url=<public_url>/orders`). Stripe returns the payer to the dashboard.
 
+If `INSTEADLY_STRIPE_PRICE_ID` is empty, the order checkout route answers
+`501 not_implemented`; the Stripe connection can still be used for Billing/Invoicing.
+
 ```bash
 curl -s -b /tmp/insteadly-cookies -X POST \
   http://127.0.0.1:8080/api/v1/orders/<id>/checkout
@@ -111,18 +114,61 @@ curl -s -b /tmp/insteadly-cookies -L \
 
 Mounted only when `INSTEADLY_PAYMENTS_PROVIDER=stripe`. Stripe posts the raw JSON body and
 a `Stripe-Signature` header. The handler verifies the HMAC signature
-(`INSTEADLY_STRIPE_WEBHOOK_SECRET`), maps `checkout.session.completed` to
-`domain.PaymentEvent{OrderID, Paid:true, Reference:<session id>}`, and marks the owned order
-paid (`Order.MarkPaid`).
+(`INSTEADLY_STRIPE_WEBHOOK_SECRET`) once and feeds the same event to the payment and
+Billing handlers; each ignores events that belong to the other flow.
 
-- Bad/missing signature → `400 bad_request` (never processed, never a 5xx that Stripe would
-  retry).
-- A valid event for an unknown order is acknowledged with `200` and logged.
-- Duplicates are safe: `MarkPaid` only acts on `created`, and `orders.payment_reference`
-  has a partial unique index. A replayed `checkout.session.completed` is a no-op.
+- One-time fulfillment handles `checkout.session.completed` and
+  `checkout.session.async_payment_succeeded`, but only when `mode=payment` and
+  `payment_status` is not `unpaid`. It maps a paid session to
+  `domain.PaymentEvent{OrderID, Paid:true, Reference:<session id>}` and marks the owned
+  order paid (`Order.MarkPaid`).
+- Subscription Checkout is acknowledged by the payment handler and processed by Billing
+  (`customer`, `subscription`, and initial invoice linkage).
+- Billing handles `customer.subscription.created`, `.updated`, `.deleted`, and
+  `invoice.paid` / `invoice.payment_failed`. Subscription and invoice objects are fetched
+  fresh from Stripe before their state is stored.
+- Bad/missing signature → `400 bad_request`. Transient processing/lookup failures → `500`
+  so Stripe retries. A valid event for an unknown order or account is acknowledged with
+  `200` and logged.
+- Duplicates are safe: `MarkPaid` only acts on `created`, `orders.payment_reference` has a
+  partial unique index, and Billing state is re-read from Stripe.
 - API-version mismatches are tolerated on purpose
   (`ConstructEventWithOptions{...IgnoreAPIVersionMismatch: true}`), so a Stripe account on a
   different account API version does not brick the webhook.
+
+### Billing and Invoicing endpoints
+
+All three endpoints are unavailable unless `INSTEADLY_PAYMENTS_PROVIDER=stripe` is selected
+and the corresponding Stripe setting is present.
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /api/v1/billing/checkout` | session | start hosted subscription Checkout; returns `{"redirect_url"}` |
+| `POST /api/v1/billing/portal` | session | open Stripe Customer Portal; returns `{"redirect_url"}` |
+| `POST /api/v1/billing/invoices` | API key + required `Idempotency-Key` | create/send a standalone net-terms invoice |
+
+`POST /api/v1/billing/checkout` requires
+`INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID` and answers `409 conflict` when the account already
+has an active subscription. It uses the account's Stripe customer or creates one from the
+account email. `POST /api/v1/billing/portal` answers `409` until a Stripe customer exists.
+
+`POST /api/v1/billing/invoices` requires `INSTEADLY_API_KEY` and an `Idempotency-Key`
+header, plus:
+
+```json
+{
+  "user_id": "<32-hex account id>",
+  "description": "Clinic pilot — October",
+  "amount_cents": 4900,
+  "currency": "eur",
+  "days_until_due": 30
+}
+```
+
+It returns `201` with `customer_id`, `invoice_id`, `status`, and `hosted_invoice_url`.
+The invoice is finalized and sent through Stripe's hosted invoice page. The local user's
+`billing` object is updated with the customer and latest invoice state. No Stripe Tax is
+enabled automatically; see [docs/stripe.md](stripe.md).
 
 The only production `created → paid` writer is this payment bridge (or the stub simulate
 path); the C5 scheduler still lists `paid` orders and `Runner.Run` remains the only dial

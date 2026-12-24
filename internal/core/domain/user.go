@@ -10,10 +10,11 @@ func NewUserID() UserID { return UserID(newID()) }
 
 // User is a registered account. PasswordHash is the bcrypt hash and is never serialized.
 type User struct {
-	ID           UserID    `json:"id"`
-	Email        string    `json:"email"` // normalized lowercase
-	PasswordHash string    `json:"-"`     // bcrypt string; never marshal/log
-	CreatedAt    time.Time `json:"created_at"`
+	ID           UserID       `json:"id"`
+	Email        string       `json:"email"` // normalized lowercase
+	PasswordHash string       `json:"-"`     // bcrypt string; never marshal/log
+	CreatedAt    time.Time    `json:"created_at"`
+	Billing      *BillingInfo `json:"billing,omitempty"`
 }
 
 // Session is one active login. TokenHash is sha256(hex) of the raw cookie token; the raw

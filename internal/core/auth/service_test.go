@@ -62,6 +62,25 @@ func (f *fakeStore) GetUser(_ context.Context, id domain.UserID) (domain.User, e
 	return user, nil
 }
 
+func (f *fakeStore) UpdateBilling(_ context.Context, id domain.UserID, fn func(*domain.BillingInfo) error) (domain.BillingInfo, error) {
+	user, ok := f.byID[id]
+	if !ok {
+		return domain.BillingInfo{}, ports.ErrNotFound
+	}
+	billing := domain.BillingInfo{}
+	if user.Billing != nil {
+		billing = *user.Billing
+	}
+	if err := fn(&billing); err != nil {
+		return domain.BillingInfo{}, err
+	}
+	user.Billing = &billing
+	f.byID[id] = user
+	email := strings.ToLower(strings.TrimSpace(user.Email))
+	f.users[email] = user
+	return billing, nil
+}
+
 func (f *fakeStore) CreateSession(_ context.Context, s domain.Session) error {
 	f.sessions[s.TokenHash] = s
 	return nil

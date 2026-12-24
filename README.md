@@ -71,7 +71,17 @@ out of scope: River/durable outbox, CSRF/reset/email-verify/rate limiting, a Pos
 store, and the Q5 deployment target. See [docs/architecture.md](docs/architecture.md),
 [docs/recording.md](docs/recording.md), and [docs/notifications.md](docs/notifications.md).
 
+The Stripe integration also has an optional **Billing + Invoicing** backend: hosted
+subscription Checkout, Customer Portal, signed subscription/invoice lifecycle webhooks,
+and a machine-authenticated standalone invoice endpoint. This expands beyond the current
+MVP's one-time call-pack scope; setup, plan decisions, and remaining production work are
+in [docs/stripe.md](docs/stripe.md).
+
 Design of record: [DESIGN.md](DESIGN.md). Chunk plans live in [`plans/`](plans/).
+Product direction and the MVP plan: [MVP product definition](docs/mvp/README.md),
+[high-level implementation plan](docs/mvp/implementation-plan.md),
+[SEO & LLM visibility](docs/mvp/seo-and-llm-visibility.md), and the
+[agent-team implementation brief](docs/mvp/agent-team-brief.md).
 
 ## Quickstart
 
@@ -186,7 +196,8 @@ ignored.
 | `INSTEADLY_PAYMENTS_PROVIDER` | `stub` | `stub` (simulate checkout) or `stripe` |
 | `INSTEADLY_STRIPE_SECRET_KEY` | — | **secret**; required when provider is `stripe` |
 | `INSTEADLY_STRIPE_WEBHOOK_SECRET` | — | **secret**; required when provider is `stripe`; `whsec_…` |
-| `INSTEADLY_STRIPE_PRICE_ID` | — | one Stripe Price id for the prototype Checkout Session |
+| `INSTEADLY_STRIPE_PRICE_ID` | — | optional one-time Price id for the order Checkout Session |
+| `INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID` | — | optional recurring Price id for Billing Checkout |
 | `INSTEADLY_RECORDING_ENABLED` | `false` | master recording gate (DESIGN.md §3.4); C7 makes it effective |
 | `INSTEADLY_TRANSCRIPT_ENABLED` | `false` | persist a post-call transcript (requires the master gate) |
 | `INSTEADLY_AUDIO_ENABLED` | `false` | persist WAV audio (requires the master gate); see [docs/recording.md](docs/recording.md) |
@@ -199,8 +210,10 @@ ignored.
 | `INSTEADLY_NOTIFY_WEBHOOK_CHANNEL` | `email` | `email`, `sms` |
 
 Stripe mode additionally requires `INSTEADLY_HTTP_PUBLIC_URL` (Checkout success/cancel URLs
-are absolute) and is the only configuration that mounts the signed webhook route. The stub
-payments provider and `auth.mode=off` remain the zero-configuration defaults.
+are absolute) and is the only configuration that mounts the signed webhook route. A Price
+id is required only by the corresponding Checkout flow: the one-time order route uses
+`INSTEADLY_STRIPE_PRICE_ID`, and Billing uses `INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID`.
+The stub payments provider and `auth.mode=off` remain the zero-configuration defaults.
 
 Secrets are never logged; startup logs and `/healthz` use a sanitized summary. `.env`
 is git-ignored and must never be committed. Only `INSTEADLY_*` names are read: the
@@ -215,6 +228,25 @@ Giggy TTS and STT setup, their REST fast/streaming TTS / live-WebSocket STT / ba
 protocols, and the TTS 24→16 kHz conversion are described in [docs/giggy.md](docs/giggy.md).
 DeepSeek dialogue setup, its OpenAI-compatible protocol with DeepSeek's request deltas, and
 the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deepseek.md).
+
+## Stripe Billing and Invoicing
+
+With `INSTEADLY_PAYMENTS_PROVIDER=stripe`, cookie auth, and the Stripe keys configured,
+the backend exposes:
+
+- `POST /api/v1/billing/checkout` — start a hosted subscription Checkout for the signed-in
+  account (needs `INSTEADLY_STRIPE_SUBSCRIPTION_PRICE_ID`);
+- `POST /api/v1/billing/portal` — open the Stripe Customer Portal;
+- `POST /api/v1/billing/invoices` — create and send a standalone net-terms invoice
+  (`INSTEADLY_API_KEY`, `Idempotency-Key`, and JSON `user_id`, `description`,
+  `amount_cents`, optional `currency`/`days_until_due`);
+- `POST /webhooks/payments/stripe` — one signed endpoint for payment, subscription, and
+  invoice lifecycle events.
+
+The user's `billing` state is returned by `/api/v1/auth/me`. Configure the webhook events
+and Stripe Tax registrations as described in [docs/stripe.md](docs/stripe.md). The current
+MVP still uses one-time call packs; recurring Billing is an explicitly requested expansion
+and should be gated by the clinic pricing decision before launch.
 
 ## Development
 
@@ -243,7 +275,8 @@ the non-temporary 402 billing note are described in [docs/deepseek.md](docs/deep
 
 Dependencies (Go): `github.com/coder/websocket` v1.8.15 (Twilio and Telnyx Media Streams and
 Giggy live STT WebSocket), `github.com/jackc/pgx/v5` v5.13.0 (Postgres driver/pool, C5),
-and `github.com/stripe/stripe-go/v87` v87.1.0 (Checkout + signed webhooks, C6). C6 also
+and `github.com/stripe/stripe-go/v87` v87.3.0 (Checkout, Billing, Invoicing, and signed
+webhooks). C6 also
 promotes `golang.org/x/crypto` v0.58.0 to a direct dependency for bcrypt. **C7 adds no
 module dependency** (Telnyx/OpenAI/recorder/notifier use only stdlib + the existing
 `coder/websocket`). Stage 6 adds `github.com/hajimehoshi/go-mp3` v0.3.4 (pure Go, no cgo) to
