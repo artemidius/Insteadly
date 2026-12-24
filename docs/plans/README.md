@@ -126,3 +126,31 @@ and legal gates are recorded.
 | 4 | 7D — real sourced directory, market gates, production telephony/calls, clinic consent/AI disclosure, live transcript/outcome/appointment | `phase7/directory-calls` | `docs/plans/7d-directory-calls.md` | ⏳ planned |
 | 5 | 7E — production notifications, support, retention/export/deletion, Postgres/secrets/backups/monitoring/rate limits | `phase7/production-ops` (plan) | [`docs/plans/7e-account-ops.md`](7e-account-ops.md) | 📝 plan in review ([PR #55](https://github.com/artemidius/Insteadly/pull/55)); production operations remain blocked on the owner/counsel inputs in the plan; implementation PRs pending |
 | 6 | 7F — remove demo mode/labels/seeds/test data, production environment, SEO/analytics, launch locales, full journey and owner sign-off | `phase7/launch` | [`docs/plans/7f-launch.md`](7f-launch.md) | 📝 plan in review (temporary checkout-only launch authorized; full 7D/7E/legal exit blocked) |
+
+## MVP unstick — invite-only UI + Stripe notes (2026-12-24, run 5 · team-morula)
+
+Kickoff: restore control after a dirty pre-Phase-6 tree and wrong-direction Stripe Billing
+work. Repo `artemidius/Insteadly`, base `main` (`f12eb03`). Merge authority: granted
+(squash, delete branch after merge).
+
+**Preserve (done before stages):** unique Billing/Invoicing experiment parked and pushed as
+`wip/stripe-billing-experiment` (`fa5260b`); local `main` hard-reset to `origin/main`.
+Do not merge the park branch into MVP.
+
+**Product decisions:**
+- Get service runnable; phone-call testing is the next goal after this run.
+- Payments stay one-time call packs already on main; no new Stripe product work.
+- Disable **public sign-up UI only** (hide buttons/links/routes); existing users sign in.
+  Backend register/exchange may remain for tests/ops — do not invent API hard-blocks unless
+  a route is purely a public CTA surface.
+- Leave clear README notes: parked Billing vs live packs, how to run, payments after service.
+
+**Boundaries:** no live Stripe keys, no telephony/provider live calls in this run, no
+subscriptions/Billing merge, no force-push, no secrets, no large refactors. UI hide only
+for sign-up. Prefer the smallest diff that makes CTAs and the sign-up page unreachable
+from normal navigation.
+
+| # | Stage | Branch | Plan | Status |
+|---|---|---|---|---|
+| A | Hide public sign-up (public site CTAs + SPA route/links; tests updated) | `fix/hide-signup-ui` | `docs/plans/hide-signup-ui.md` | ⏳ next |
+| B | README Stripe wrap-up notes + local service boot verification | `docs/stripe-mvp-notes` | `docs/plans/stripe-mvp-notes.md` | ⏳ queued |
