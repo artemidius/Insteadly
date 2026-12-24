@@ -262,7 +262,6 @@ func TestPricingIsServerRenderedFromCatalogue(t *testing.T) {
 		"Hard per-call duration and retry caps apply.",
 		"Current product rule for using a credit",
 		`href="/app/credits" data-cta-id="pricing-cta"`,
-
 	} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("pricing body missing %q", needle)
