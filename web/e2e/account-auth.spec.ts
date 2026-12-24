@@ -300,11 +300,9 @@ test('accepted consent emits only allowlisted signup analytics without PII', asy
 
   const state = await page.evaluate(() => ({
     event: JSON.stringify((window as unknown as { dataLayer?: unknown[] }).dataLayer || []),
-    allowed: (window as unknown as { InsteadlyAnalytics: { allowedEvents: string[] } }).InsteadlyAnalytics
-      .allowedEvents,
   }))
-  expect(state.allowed.sort()).not.toContain('signup_completed')
-  // phone_verified may still be allowed from sign-in flows; keep sign-in tests intact
+  // Invite-only: redirect emits no signup_completed. Keep allowlist plumbing intact.
+  expect(state.event).not.toContain('signup_completed')
   expect(state.event).not.toContain('@example.test')
   expect(state.event).not.toContain('e2e.')
   await expectNoTokenPersistence(page)

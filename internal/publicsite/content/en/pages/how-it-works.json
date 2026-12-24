@@ -101,7 +101,7 @@
     {
       "type": "cta",
       "title": "Start with a call card",
-      "text": "Create an account, describe the request and decide when to confirm the call.",
+      "text": "Sign in, describe the request and decide when to confirm the call.",
       "actions": [
         {
           "label": "Sign in",
