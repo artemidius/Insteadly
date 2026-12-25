@@ -34,6 +34,14 @@ the selected dialogue provider (see [docs/openai.md](docs/openai.md) and
 [docs/deepseek.md](docs/deepseek.md)). The original Mistral C2 stack is retired; its adapters
 and protocol doc were removed and remain in git history.
 
+**Doctors/facilities data (standalone, unverified):** a separate `internal/doctors`
+package and `cmd/insteadly-doctors-import` CLI download and load the Austrian
+hospital/outpatient lists and the City of Vienna ARZTOGD practice list into a
+standalone `doctors_data` Postgres schema. The initial local load produced 8,861
+facility rows and 7,662 doctor profiles, all `unverified`; the data is not wired into
+the HTTP API, directory search, market or calling path, and the source licences remain
+`unspecified`. See [docs/doctors-data.md](docs/doctors-data.md).
+
 ## Live demo
 
 **<https://insteadly.org>** is live (deployed 2026-12-19) as a **demo**, not a production
@@ -551,7 +559,9 @@ promotes `golang.org/x/crypto` v0.58.0 to a direct dependency for bcrypt. **C7 a
 module dependency** (Telnyx/OpenAI/recorder/notifier use only stdlib + the existing
 `coder/websocket`). Stage 6 adds `github.com/hajimehoshi/go-mp3` v0.3.4 (pure Go, no cgo) to
 decode the fast TTS MP3 artifact; MP3 test fixtures are committed and never generated at
-test/runtime.
+test/runtime. The standalone doctors/facilities importer adds
+`github.com/xuri/excelize/v2` v2.11.1 (XLSX input, pure Go, no cgo); it is not imported by
+the server.
 `github.com/testcontainers/testcontainers-go` v0.45.0 and its Postgres module are
 **test-only** and build-tagged `postgres`. No ORM and no second SQL driver. Frontend
 dependencies are pinned in `web/package-lock.json` (React 19, Vite 8, TypeScript 7, Vitest
@@ -563,6 +573,9 @@ decision.
 ```
 cmd/insteadly/            process entrypoint (config -> app -> http.Server; drains runner
                           before HTTP shutdown)
+cmd/insteadly-doctors-import/
+                          standalone download/validate/import CLI for the unverified
+                          doctors/facilities landing schema
 internal/core/domain/     pure types + order state machine (stdlib only)
 internal/core/ports/      the six+1 port contracts the core consumes
 internal/core/agent/      answered-call loop: greeting, M0 gate, STT, tools, TTS
@@ -577,6 +590,8 @@ internal/core/auth/       register/login/logout, opaque sessions, sha256-at-rest
 internal/core/catalogue/  read-only pack/market resolver (effective windows, market fallback)
 internal/core/validity/   deterministic calendar-month pack expiry contract
 internal/core/config/     env loader, validation, secret-safe summary
+internal/doctors/         standalone doctors/facilities landing pipeline + Postgres
+                          store (not wired into the app)
 internal/adapters/        implementations: storage/local, storage/postgres, stub,
                           telephony/{twilio,telnyx}, stt/giggy, tts/giggy,
                           dialogue/{openai,deepseek}, notify/{log,webhook},
