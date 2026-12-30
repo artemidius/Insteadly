@@ -218,3 +218,47 @@ func TestConcurrentDemotionsKeepOneEligibleAdmin(t *testing.T) {
 		t.Fatalf("success=%d lastAdmin=%d, errs=%v", success, lastAdmin, errs)
 	}
 }
+
+func TestConcurrentSuspensionsKeepOneEligibleAdmin(t *testing.T) {
+	_, store := newAdminTest(t)
+	ctx := context.Background()
+	first := addUser(t, store, "uid-suspend-first", "suspend-first@example.test", adminTestNow.Add(-2*time.Hour))
+	second := addUser(t, store, "uid-suspend-second", "suspend-second@example.test", adminTestNow.Add(-time.Hour))
+	if _, err := store.BootstrapAdmin(ctx, "operator", "bootstrap", first.ID, adminTestNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetUserRole(ctx, first.ID, second.ID, domain.UserRoleAdmin, "admin", adminTestNow); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, pair := range [][2]domain.UserID{{first.ID, second.ID}, {second.ID, first.ID}} {
+		wg.Add(1)
+		go func(i int, actor, target domain.UserID) {
+			defer wg.Done()
+			_, errs[i] = store.SetUserSuspended(ctx, actor, target, true, "admin", adminTestNow)
+		}(i, pair[0], pair[1])
+	}
+	wg.Wait()
+	count, err := store.CountEligibleAdmins(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("eligible admins = %d, want 1", count)
+	}
+	success, lastAdmin := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			success++
+		case errors.Is(err, ports.ErrLastAdmin):
+			lastAdmin++
+		default:
+			t.Fatalf("unexpected concurrent suspension error: %v", err)
+		}
+	}
+	if success != 1 || lastAdmin != 1 {
+		t.Fatalf("success=%d lastAdmin=%d, errs=%v", success, lastAdmin, errs)
+	}
+}

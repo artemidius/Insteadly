@@ -143,7 +143,7 @@ make test-backup-restore
 This starts synthetic local Postgres containers (Postgres 16 for the local harness), migrates the
 source, inserts synthetic rows, dumps through `pg-backup.sh`, restores through
 `pg-restore.sh` into a fresh database, and verifies the exact compiled migration set
-`{1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}` (version 3 absent), **47** public base
+`{1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19}` (version 3 absent), **47** public base
 tables (including `schema_migrations`) and synthetic row counts. The same drill also
 exercises the encrypted/off-site wrapper with fake owner-supplied encryption and
 destination commands, removes the local encrypted copy before restore, restores from the
@@ -205,7 +205,7 @@ operator path.
      "SELECT count(*) FROM schema_migrations WHERE version = 3"
    ```
 
-   Expected: `1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18`; **47** public base tables
+   Expected: `1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19`; **47** public base tables
    (including `schema_migrations`); and `0` for reserved version 3. If the compiled release
    has advanced, update the expected set/table count with the release and rerun.
 5. **Owner-approved row/smoke checks.** Run only the owner-approved count-only or synthetic
@@ -230,7 +230,7 @@ SELECT count(*) FROM users;
 -- Add the owner-approved row-count/sample checks for the relevant tables.
 ```
 
-Expected: migrations `1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18` (version 3 absent),
+Expected: migrations `1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19` (version 3 absent),
 47 public base tables including `schema_migrations`, and synthetic row counts matching the
 source snapshot.
 

@@ -122,7 +122,7 @@ See [docs/runbooks/launch-authorization.md](docs/runbooks/launch-authorization.m
 
 **Stage 7E PR4 (store, migrations, secrets and backups)** adds the controlled
 `cmd/insteadly-migrate` operator path (`--check`, `--clean-store`, explicit `--apply`)
-with exact compiled migration-set verification (`1,2,4,...,18`; version 3 absent) and
+with exact compiled migration-set verification (`1,2,4,...,19`; version 3 absent) and
 exact table-count verification (47 public base tables including `schema_migrations`,
 against the production baseline 1–16/44). It adds the read-only clean-store count check
 (demo/test accounts, test-mode purchases, demo-seeded credits/requests/appointments/

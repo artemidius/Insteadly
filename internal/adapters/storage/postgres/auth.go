@@ -41,6 +41,7 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (dom
 		PasswordHash: passwordHash,
 		AuthSource:   domain.AuthSourceLegacyPassword,
 		Status:       domain.UserActive,
+		Role:         domain.UserRoleUser,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -216,6 +217,7 @@ func (s *Store) UpsertFirebaseUser(ctx context.Context, in domain.FirebaseUserIn
 		FirebaseUID:     in.FirebaseUID,
 		AuthSource:      domain.AuthSourceFirebase,
 		Status:          domain.UserActive,
+		Role:            domain.UserRoleUser,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}

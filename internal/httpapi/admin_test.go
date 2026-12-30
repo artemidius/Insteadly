@@ -3,11 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/domain"
+	"github.com/artemidius/insteadly/internal/core/ports"
 )
 
 func adminUserFor(t *testing.T, store interface {
@@ -174,6 +177,45 @@ func TestAdminDisplayedBalanceIs1000WhileRealBalanceStaysZero(t *testing.T) {
 	}
 	if len(ledger) != 0 {
 		t.Fatalf("admin ledger = %+v, want empty", ledger)
+	}
+	// The displayed 1000 is not spendable: a real reservation against a confirmed
+	// request still sees the empty real ledger and fails with insufficient credits.
+	ctx := context.Background()
+	now := time.Now().UTC()
+	practiceID := domain.PracticeID("admin-spend-practice")
+	card := domain.CallCard{
+		ID: domain.NewCallCardID(), UserID: admin.ID, MarketID: "at-vienna", Locale: "en",
+		Status: domain.CallCardDraft, Revision: 1,
+		Target:      domain.CallCardTarget{Mode: domain.TargetSpecificPractice, PracticeID: &practiceID, MaxCreditSpend: 1},
+		Preferences: domain.CallCardPreferences{CallLanguage: "de"},
+	}
+	if _, err := stage.store.CreateCallCard(ctx, card); err != nil {
+		t.Fatalf("CreateCallCard: %v", err)
+	}
+	var requestID domain.CallRequestID
+	_, _, err = stage.store.ConfirmCallCard(ctx, admin.ID, card.ID, 1, nil, now, now,
+		func(c domain.CallCard) (domain.CallRequest, error) {
+			req := domain.CallRequest{
+				ID: domain.NewCallRequestID(), UserID: admin.ID, CardID: c.ID, MarketID: c.MarketID,
+				Locale: c.Locale, Target: c.Target, CallLanguage: "de", Status: "confirmed",
+				ConfirmedAt: now, CreatedAt: now, UpdatedAt: now,
+			}
+			requestID = req.ID
+			req.Candidates = []domain.CallRequestCandidate{{
+				ID: domain.NewCallRequestCandidateID(), RequestID: req.ID, PracticeID: practiceID,
+				PracticeSnapshot: domain.Practice{ID: practiceID, MarketID: c.MarketID, Name: "Admin Spend Probe"},
+				Status:           "selected", Position: 1, CreatedAt: now,
+			}}
+			return req, nil
+		})
+	if err != nil {
+		t.Fatalf("ConfirmCallCard: %v", err)
+	}
+	if _, err := stage.credits.Reserve(ctx, corecredits.ReserveInput{
+		UserID: admin.ID, RequestID: requestID, Actor: "test", Reason: "admin display probe",
+		IdempotencyKey: "admin-display-spend-probe",
+	}); !errors.Is(err, ports.ErrInsufficientCredits) {
+		t.Fatalf("admin reservation err = %v, want insufficient credits", err)
 	}
 }
 

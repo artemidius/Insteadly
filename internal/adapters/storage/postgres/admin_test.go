@@ -62,6 +62,13 @@ func TestAdminRoleSuspensionMigrationPersistenceAndAggregates(t *testing.T) {
 	if owner.Role != domain.UserRoleUser {
 		t.Fatalf("new role = %q, want user", owner.Role)
 	}
+	legacy, err := store.CreateUser(ctx, fmt.Sprintf("admin-legacy-%d@example.test", suffix), "synthetic-not-a-hash")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if legacy.Role != domain.UserRoleUser {
+		t.Fatalf("legacy new role = %q, want user", legacy.Role)
+	}
 	if _, err := store.BootstrapAdmin(ctx, "operator", "bootstrap", owner.ID, now); err != nil {
 		t.Fatalf("BootstrapAdmin: %v", err)
 	}
@@ -251,5 +258,65 @@ func TestAdminConcurrentDemotionsKeepOneEligibleAdmin(t *testing.T) {
 	}
 	if lastAdmin != 1 {
 		t.Fatalf("last-admin errors = %d, want 1; errs=%v", lastAdmin, errs)
+	}
+}
+
+func TestAdminConcurrentSuspensionsKeepOneEligibleAdmin(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	suffix := time.Now().UnixNano()
+	first, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: fmt.Sprintf("admin-suspend-race-a-%d", suffix), Email: fmt.Sprintf("admin-suspend-race-a-%d@example.test", suffix), EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := store.UpsertFirebaseUser(ctx, domain.FirebaseUserInput{
+		FirebaseUID: fmt.Sprintf("admin-suspend-race-b-%d", suffix), Email: fmt.Sprintf("admin-suspend-race-b-%d@example.test", suffix), EmailVerified: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BootstrapAdmin(ctx, "operator", "bootstrap", first.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetUserRole(ctx, first.ID, second.ID, domain.UserRoleAdmin, "admin", now); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 0, 2)
+	var mu sync.Mutex
+	for _, pair := range [][2]domain.UserID{{first.ID, second.ID}, {second.ID, first.ID}} {
+		wg.Add(1)
+		go func(actor, target domain.UserID) {
+			defer wg.Done()
+			_, err := store.SetUserSuspended(ctx, actor, target, true, "admin", now)
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+		}(pair[0], pair[1])
+	}
+	wg.Wait()
+	count, err := store.CountEligibleAdmins(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("eligible admins = %d, want 1", count)
+	}
+	success, lastAdmin := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			success++
+		case err == ports.ErrLastAdmin || (err != nil && err.Error() == ports.ErrLastAdmin.Error()):
+			lastAdmin++
+		default:
+			t.Fatalf("unexpected concurrent suspension error: %v", err)
+		}
+	}
+	if success != 1 || lastAdmin != 1 {
+		t.Fatalf("success=%d lastAdmin=%d errs=%v", success, lastAdmin, errs)
 	}
 }
