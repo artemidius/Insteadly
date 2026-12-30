@@ -160,6 +160,7 @@ func (a *API) routes() *http.ServeMux {
 	}
 	mux.HandleFunc("POST /api/v1/credits/checkout", noStore(a.requireAccountSession(checkoutHandler)))
 	mux.HandleFunc("GET /api/v1/credits/balance", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsBalance))))
+	mux.HandleFunc("POST /api/v1/credits/promo", noSniffNoStore(a.requireAccountSession(a.rateLimited("account", a.creditsRedeemPromo))))
 	mux.HandleFunc("GET /api/v1/credits/ledger", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsLedger))))
 	mux.HandleFunc("GET /api/v1/credits/purchases", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchases))))
 	mux.HandleFunc("GET /api/v1/credits/purchases/{id}", noStore(a.requireAccountSession(a.rateLimited("general", a.creditsPurchase))))
@@ -334,6 +335,8 @@ func httpClassForPath(path string) string {
 		return "intake"
 	case strings.HasPrefix(path, "/api/v1/credits/checkout"):
 		return "checkout"
+	case strings.HasPrefix(path, "/api/v1/credits/promo"):
+		return "account"
 	case strings.HasPrefix(path, "/api/v1/support/"):
 		return "support"
 	case strings.HasPrefix(path, "/api/v1/call-requests/") && strings.Contains(path, "/transcript"):

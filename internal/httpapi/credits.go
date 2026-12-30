@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	maxCreditsBodyBytes = 8 << 10
+	maxCreditsBodyBytes      = 8 << 10
+	maxCreditsPromoBodyBytes = 2 << 10
 )
 
 type creditsCheckoutRequest struct {
@@ -27,6 +28,15 @@ type creditsCheckoutRequest struct {
 type creditsCheckoutResponse struct {
 	RedirectURL string `json:"redirect_url"`
 	PurchaseID  string `json:"purchase_id"`
+}
+
+type creditsPromoRequest struct {
+	Code string `json:"code"`
+}
+
+type creditsPromoResponse struct {
+	CreditsGranted int       `json:"credits_granted"`
+	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 type creditLotView struct {
@@ -132,6 +142,29 @@ func (a *API) creditsCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, creditsCheckoutResponse{
 		RedirectURL: result.URL, PurchaseID: string(result.PurchaseID),
+	})
+}
+
+// creditsRedeemPromo is the single authenticated promo redemption action. The raw code
+// is read once from the strict body, never echoed, logged or put in a URL.
+func (a *API) creditsRedeemPromo(w http.ResponseWriter, r *http.Request) {
+	user, credits := a.creditsForRequest(w, r)
+	if credits == nil {
+		return
+	}
+	var req creditsPromoRequest
+	if !a.decodeStrictJSONMax(w, r, &req, maxCreditsPromoBodyBytes) {
+		return
+	}
+	result, err := credits.RedeemPromo(r.Context(), corecredits.RedeemPromoInput{
+		UserID: user.ID, ActorRole: user.Role, Code: req.Code,
+	})
+	if err != nil {
+		a.writeCreditsError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, creditsPromoResponse{
+		CreditsGranted: result.CreditsGranted, ExpiresAt: result.ExpiresAt.UTC(),
 	})
 }
 
@@ -434,6 +467,14 @@ func purchaseView(p domain.Purchase) creditPurchaseView {
 
 func (a *API) writeCreditsError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, ports.ErrPromoCodeInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "promo_code_invalid", "promo code is not valid")
+	case errors.Is(err, ports.ErrPromoCodeExpired):
+		writeError(w, http.StatusUnprocessableEntity, "promo_code_expired", "promo code has expired")
+	case errors.Is(err, ports.ErrPromoCodeExhausted):
+		writeError(w, http.StatusConflict, "promo_code_exhausted", "promo code activation limit reached")
+	case errors.Is(err, ports.ErrPromoCodeAlreadyActivated):
+		writeError(w, http.StatusConflict, "promo_code_already_activated", "promo code was already activated")
 	case errors.Is(err, catalogue.ErrMarketUnavailable):
 		writeError(w, http.StatusNotFound, "market_unavailable", "this market is not available")
 	case errors.Is(err, ports.ErrPaymentsUnavailable):

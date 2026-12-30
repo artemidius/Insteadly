@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/rand"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -20,19 +21,119 @@ type PromoCode struct {
 	CreatedAt       time.Time
 }
 
-// Promo audit codes are fixed and content-free. The generated code, points, limit and
-// deadline are never stored in audit metadata.
+// Promo audit and ledger codes are fixed and content-free. The generated code, points,
+// limit and deadline are never stored in audit metadata.
 const (
-	PromoSubjectType       = "promo_code"
-	PromoActionCodeCreate  = "promo.code.create"
-	PromoReasonCodeCreated = "promo_code_created"
+	PromoSubjectType           = "promo_code"
+	PromoActionCodeCreate      = "promo.code.create"
+	PromoReasonCodeCreated     = "promo_code_created"
+	PromoActionCodeActivate    = "promo.code.activate"
+	PromoReasonCodeActivated   = "promo_code_activated"
+	PromoActorKindOwner        = "owner"
+	PromoGrantActor            = "promo"
+	PromoGrantReason           = "promo_code_activated"
+	PromoCreditsValidityMonths = 12
+	MaxPromoCodeInputLength    = 64
 )
+
+// PromoCodeActivation is the immutable per-user activation row linking one code to the
+// single credit lot it granted.
+type PromoCodeActivation struct {
+	PromoCodeID string
+	UserID      UserID
+	ActivatedAt time.Time
+	CreditLotID CreditLotID
+}
+
+// PromoActivationLedgerKey is the deterministic ledger fence for a promo grant. It uses
+// only internal ids, never the bearer code.
+func PromoActivationLedgerKey(promoCodeID string, userID UserID) string {
+	return "promo_activation:" + promoCodeID + ":" + string(userID)
+}
 
 // PromoCodeLength and promoCodeAlphabet define the Crockford Base32 generator. The
 // ambiguous I/L/O/U letters are excluded.
 const PromoCodeLength = 12
 
 const promoCodeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// NormalizePromoCode trims the submitted value, removes ASCII whitespace and hyphens,
+// upper-cases ASCII letters and accepts only the canonical Crockford alphabet/length.
+// It never substitutes ambiguous characters or echoes the submitted value.
+func NormalizePromoCode(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || len(trimmed) > MaxPromoCodeInputLength {
+		return "", false
+	}
+	var out strings.Builder
+	out.Grow(PromoCodeLength)
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		switch c {
+		case ' ', '\t', '\n', '\r', '\v', '\f', '-':
+			continue
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if !strings.ContainsRune(promoCodeAlphabet, rune(c)) {
+			return "", false
+		}
+		out.WriteByte(c)
+	}
+	if out.Len() != PromoCodeLength {
+		return "", false
+	}
+	return out.String(), true
+}
+
+// NewPromoCreditLot constructs the single global-market promo lot for an activation. It
+// has no purchase/offer fields and carries fixed non-empty grant actor/reason text.
+func NewPromoCreditLot(userID UserID, promo PromoCode, now, expiresAt time.Time) (CreditLot, error) {
+	if promo.ID == "" || promo.Points <= 0 {
+		return CreditLot{}, fmt.Errorf("promo lot requires a valid promo code")
+	}
+	lot := CreditLot{
+		ID:             NewCreditLotID(),
+		UserID:         userID,
+		Source:         CreditLotPromo,
+		MarketID:       PromoGlobalMarketID,
+		MarketTimezone: PromoGlobalMarketTimezone,
+		CreditsGranted: promo.Points,
+		ExpiresAt:      expiresAt.UTC(),
+		GrantedBy:      PromoGrantActor,
+		GrantReason:    PromoGrantReason,
+		CreatedAt:      now.UTC(),
+	}
+	if err := ValidatePromoCreditLot(lot, now); err != nil {
+		return CreditLot{}, err
+	}
+	return lot, nil
+}
+
+// ValidatePromoCreditLot verifies the promo-only lot shape: no purchase or offer, the
+// global sentinel, a positive grant, fixed actor/reason and an exclusive future expiry.
+func ValidatePromoCreditLot(lot CreditLot, now time.Time) error {
+	if lot.ID == "" || lot.UserID == "" || lot.Source != CreditLotPromo {
+		return fmt.Errorf("promo lot has an invalid identity or source")
+	}
+	if lot.PurchaseID != nil || lot.OfferID != "" || lot.OfferVersion != "" {
+		return fmt.Errorf("promo lot must not carry purchase or offer fields")
+	}
+	if lot.MarketID != PromoGlobalMarketID || lot.MarketTimezone != PromoGlobalMarketTimezone {
+		return fmt.Errorf("promo lot must use the global market sentinel")
+	}
+	if lot.CreditsGranted <= 0 || lot.GrantedBy != PromoGrantActor || lot.GrantReason != PromoGrantReason {
+		return fmt.Errorf("promo lot has invalid grant fields")
+	}
+	if lot.ExpiresAt.IsZero() || !lot.ExpiresAt.After(now) {
+		return fmt.Errorf("promo lot expiry must be in the future")
+	}
+	if lot.CreatedAt.IsZero() {
+		return fmt.Errorf("promo lot requires a creation time")
+	}
+	return nil
+}
 
 // NewPromoCode returns 12 uniformly random Crockford Base32 characters.
 func NewPromoCode() (string, error) {

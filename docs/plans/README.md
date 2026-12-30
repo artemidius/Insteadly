@@ -166,7 +166,9 @@ checkout and its uncommitted files are not touched. Merge authority: granted for
 **Owner decisions:** "points" means the existing spendable credits balance (1 point = 1
 credit). An admin's displayed balance is always 1000. A promo code has an activation limit
 (default 1), a points value and an "activate before" date. `ps.sborets@gmail.com` is seeded
-as the first admin manually; admins can promote/demote users in the Users tab. Boundaries:
+as the first admin manually; admins can promote/demote users in the Users tab. Later owner
+decisions: the activate-before date is an exclusive 00:00 UTC instant; promo points last
+12 months from activation and are global across markets. Boundaries:
 no live payments/provider traffic, no Stripe product/pricing changes, no new dependencies
 unless the plan flags them, no unrelated refactors, no secrets, and do not overload the
 existing account-lifecycle `status` field.
@@ -174,5 +176,5 @@ existing account-lifecycle `status` field.
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
 | 1 | Roles + admin access + Users tab: role/suspension, admin-only API and route, Account menu **Admin**, Users tab (user stats, suspend/unsuspend, promote/demote), admin balance always 1000, seed `ps.sborets@gmail.com` as admin | `feat/admin-users` | `docs/plans/admin-users.md` | ✅ merged [PR #75](https://github.com/artemidius/Insteadly/pull/75) (`005cfea`); deployed to `insteadly.org` 2026-12-30 (migration 0019, 47 tables, health version `005cfea`, target account seeded admin via operator CLI); Postgres-gated Go tests and backup-restore tests passed; CI skipped on owner instruction (queued platform backlog) |
-| 2 | Promotions tab: admin-only promo-code creation with points, activation limit (default 1) and activate-before date | `feat/admin-promotions` | `docs/plans/admin-promotions.md` | ⏳ pending |
+| 2 | Promotions tab: admin-only promo-code creation with points, activation limit (default 1) and activate-before date | `feat/admin-promotions` | `docs/plans/admin-promotions.md` | ✅ merged [PR #76](https://github.com/artemidius/Insteadly/pull/76) (`d5e6b07`); deployed to `insteadly.org` 2026-12-30 (migration 0020, 49 tables, health version `d5e6b07`); full Go/Postgres/race, web and admin Playwright suites passed; CI skipped on owner instruction (queued platform backlog) |
 | 3 | Promo redemption on the payments section: validate code and expiry, respect activation limit, credit points/credits | `feat/promo-redemption` | `docs/plans/promo-redemption.md` | ⏳ pending |

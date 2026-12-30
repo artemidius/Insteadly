@@ -58,6 +58,38 @@ type CreditStore interface {
 	ListAllWithdrawalRefundAttempts(ctx context.Context) ([]domain.WithdrawalRefundAttempt, error)
 
 	WithUserLock(ctx context.Context, userID domain.UserID, fn func(CreditTx) error) error
+
+	// RedeemPromo is the single customer promo-redemption transaction. The store locks
+	// the user then the promo row, checks replay/expiry/exhaustion, claims the total slot,
+	// calls Build for the core-owned grant rows, inserts lot/ledger/activation/audit, and
+	// commits or rolls the whole thing back.
+	RedeemPromo(ctx context.Context, in PromoRedemptionRequest) (PromoRedemptionResult, error)
+}
+
+// PromoRedemptionPlan is the complete core-constructed row set for one successful
+// activation. The core builds it inside the locked transaction at the service instant.
+type PromoRedemptionPlan struct {
+	Lot        domain.CreditLot
+	Ledger     domain.CreditLedgerEntry
+	Activation domain.PromoCodeActivation
+	Audit      domain.OperatorAuditEvent
+}
+
+// PromoRedemptionRequest is one validated customer redemption. Code is already canonical.
+type PromoRedemptionRequest struct {
+	UserID domain.UserID
+	Code   string
+	// Now is the service clock read after the user and promo locks are held.
+	Now func() time.Time
+	// Build runs after the slot is claimed and returns the global-market promo lot, its
+	// grant ledger entry, the activation row and the fixed audit row.
+	Build func(now time.Time, promo domain.PromoCode) (PromoRedemptionPlan, error)
+}
+
+// PromoRedemptionResult reports the immutable promo and the committed grant plan.
+type PromoRedemptionResult struct {
+	Promo domain.PromoCode
+	Plan  PromoRedemptionPlan
 }
 
 // CreditTx is the transaction-scoped credit store view used inside WithUserLock. All

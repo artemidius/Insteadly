@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { api, ApiError, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
@@ -63,6 +63,10 @@ export function CreditsPage() {
   const [ledger, setLedger] = useState<CreditLedgerEntry[]>([])
   const [ledgerCursor, setLedgerCursor] = useState('')
   const [purchases, setPurchases] = useState<CreditPurchase[]>([])
+  const [promoCode, setPromoCode] = useState('')
+  const [promoSubmitting, setPromoSubmitting] = useState(false)
+  const [promoError, setPromoError] = useState<string | null>(null)
+  const [promoSuccess, setPromoSuccess] = useState<{ credits: number; expiresAt: string } | null>(null)
   const [withdrawals, setWithdrawals] = useState<CreditWithdrawalRequest[]>([])
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [withdrawalError, setWithdrawalError] = useState<string | null>(null)
@@ -277,6 +281,41 @@ export function CreditsPage() {
       }
     } finally {
       setWithdrawing(null)
+    }
+  }
+
+  async function handlePromoSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (promoSubmitting) return
+    const code = promoCode.trim()
+    if (!code) {
+      setPromoSuccess(null)
+      setPromoError(t('credits_promo_required'))
+      return
+    }
+    setPromoSubmitting(true)
+    setPromoError(null)
+    setPromoSuccess(null)
+    try {
+      const result = await api.creditsRedeemPromo({ code })
+      setPromoSuccess({ credits: result.credits_granted, expiresAt: result.expires_at })
+      setPromoCode('')
+      await loadCredits()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'promo_code_invalid') {
+        setPromoError(t('credits_promo_invalid'))
+      } else if (err instanceof ApiError && err.code === 'promo_code_expired') {
+        setPromoError(t('credits_promo_expired'))
+      } else if (err instanceof ApiError && err.code === 'promo_code_exhausted') {
+        setPromoError(t('credits_promo_exhausted'))
+      } else if (err instanceof ApiError && err.code === 'promo_code_already_activated') {
+        setPromoError(t('credits_promo_already_activated'))
+        await loadCredits()
+      } else {
+        setPromoError(t('credits_promo_error'))
+      }
+    } finally {
+      setPromoSubmitting(false)
     }
   }
 
@@ -517,6 +556,46 @@ export function CreditsPage() {
             {loadError} <button type="button" onClick={() => void loadCredits()}>{t('credits_retry')}</button>
           </p>
         )}
+
+        <section aria-labelledby="credits-promo-heading">
+          <h2 id="credits-promo-heading">{t('credits_promo_title')}</h2>
+          <form className="auth-form-body" onSubmit={(event) => void handlePromoSubmit(event)}>
+            <label>
+              {t('credits_promo_label')}
+              <input
+                type="text"
+                name="promo_code"
+                value={promoCode}
+                onChange={(event) => setPromoCode(event.target.value)}
+                autoComplete="off"
+                maxLength={64}
+                aria-describedby="credits-promo-helper"
+                disabled={promoSubmitting}
+              />
+            </label>
+            <p id="credits-promo-helper" className="muted">
+              {t('credits_promo_helper')}
+            </p>
+            <button type="submit" disabled={promoSubmitting}>
+              {promoSubmitting ? t('credits_promo_submitting') : t('credits_promo_submit')}
+            </button>
+          </form>
+          <div aria-live="polite">
+            {promoSuccess && (
+              <p role="status" className="notice">
+                {t('credits_promo_success', {
+                  credits: promoSuccess.credits,
+                  expires: formatDateTime(promoSuccess.expiresAt),
+                })}
+              </p>
+            )}
+          </div>
+          {promoError && (
+            <p role="alert" className="error">
+              {promoError}
+            </p>
+          )}
+        </section>
 
         <section aria-labelledby="credits-balance-heading">
           <h2 id="credits-balance-heading">{t('credits_balance_title')}</h2>

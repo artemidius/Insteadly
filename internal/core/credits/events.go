@@ -281,6 +281,10 @@ func (s *Service) applyPaidTx(tx ports.CreditTx, p *domain.Purchase, ev domain.P
 		return "", err
 	}
 	if !hasLot {
+		if p.MarketID == domain.PromoGlobalMarketID {
+			p.Status = domain.PurchaseNeedsReview
+			return "needs_review", nil
+		}
 		expiresAt, err := expiringValidity(paidAt, p.MarketTimezone, p.ValidityMonths)
 		if err != nil {
 			p.Status = domain.PurchaseNeedsReview

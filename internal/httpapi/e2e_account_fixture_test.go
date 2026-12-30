@@ -691,6 +691,75 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 			http.Redirect(w, r, base+"/app/credits?checkout=success&purchase="+url.QueryEscape(string(purchase.ID)), http.StatusFound)
 		})
 	}
+	mux.HandleFunc("/__e2e/promos/create", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		user, err := store.GetUserByEmail(r.Context(), strings.TrimSpace(q.Get("email")))
+		if err != nil {
+			http.Error(w, "user not found", http.StatusNotFound)
+			return
+		}
+		if user.Role.Normalized() != domain.UserRoleAdmin {
+			http.Error(w, "promo creator must be an admin", http.StatusForbidden)
+			return
+		}
+		points := 250
+		if raw := strings.TrimSpace(q.Get("points")); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed <= 0 {
+				http.Error(w, "points must be a positive integer", http.StatusBadRequest)
+				return
+			}
+			points = parsed
+		}
+		limit := 1
+		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed <= 0 {
+				http.Error(w, "limit must be a positive integer", http.StatusBadRequest)
+				return
+			}
+			limit = parsed
+		}
+		date := strings.TrimSpace(q.Get("activate_before"))
+		if date == "" {
+			date = "2035-01-01"
+		}
+		deadline, err := domain.ParsePromoActivateBefore(date)
+		if err != nil {
+			http.Error(w, "activate_before must be a YYYY-MM-DD UTC date", http.StatusBadRequest)
+			return
+		}
+		for attempt := 0; attempt < 5; attempt++ {
+			code, err := domain.NewPromoCode()
+			if err != nil {
+				http.Error(w, "promo generation failed", http.StatusInternalServerError)
+				return
+			}
+			promo := domain.PromoCode{
+				ID: domain.NewPromoCodeID(), Code: code, Points: points,
+				ActivateBefore: deadline, ActivationLimit: limit, ActivationsUsed: 0,
+				CreatedBy: user.ID, CreatedAt: clockNow().UTC(),
+			}
+			audit := domain.OperatorAuditEvent{
+				ID: domain.NewOperatorAuditID(), OccurredAt: promo.CreatedAt, ActorKind: "admin",
+				ActorUserID: user.ID, ActorRole: "admin", Action: domain.PromoActionCodeCreate,
+				SubjectType: domain.PromoSubjectType, SubjectID: promo.ID,
+				Outcome: "allowed", ReasonCode: domain.PromoReasonCodeCreated,
+			}
+			if err := store.CreatePromoCode(r.Context(), promo, audit); err != nil {
+				if errors.Is(err, ports.ErrConflict) {
+					continue
+				}
+				http.Error(w, "promo create failed", http.StatusInternalServerError)
+				return
+			}
+			writeFixtureJSON(w, http.StatusOK, map[string]any{
+				"id": promo.ID, "code": promo.Code, "points": promo.Points,
+			})
+			return
+		}
+		http.Error(w, "promo generation attempts exhausted", http.StatusInternalServerError)
+	})
 	if pilotMode {
 		mux.HandleFunc("/__e2e/clock", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()

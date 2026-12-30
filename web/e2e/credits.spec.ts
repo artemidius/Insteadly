@@ -158,6 +158,54 @@ test('keyboard purchase and public-pricing navigation path', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'Pricing' })).toBeVisible()
 })
 
+test('promo code redemption adds a real promo lot, clears the input and refuses replay without echo', async ({ page, request }) => {
+  const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const adminEmail = `promo-admin-${unique}@example.test`
+  const seedAdmin = new URLSearchParams({ email: adminEmail, uid: `promo-admin-uid-${unique}`, admin: '1' })
+  expect((await request.get(`${ACCOUNT}/__e2e/seed-session?${seedAdmin.toString()}`)).ok()).toBeTruthy()
+  const created = await request.get(
+    `${ACCOUNT}/__e2e/promos/create?${new URLSearchParams({
+      email: adminEmail,
+      points: '25',
+      activate_before: '2035-01-01',
+    }).toString()}`,
+  )
+  expect(created.ok()).toBeTruthy()
+  const { code } = (await created.json()) as { id: string; code: string; points: number }
+  expect(code).toMatch(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/)
+
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  const email = `credits-promo-${unique}@example.test`
+  const query = new URLSearchParams({ email, uid: `credits-promo-uid-${unique}`, phone: 'verified' })
+  await page.goto(`/__e2e/seed-session?${query.toString()}`)
+  await expect(page).toHaveURL(/\/app\/account/)
+  await page.goto('/app/credits')
+  const input = page.getByRole('textbox', { name: 'Promo code' })
+  const formatted = code.toLowerCase().replace(/(.{4})(?=.)/g, '$1-')
+  await input.fill(` ${formatted} `)
+  await page.getByRole('button', { name: 'Apply code' }).click()
+  const status = page.getByRole('status').filter({ hasText: 'Promo code applied' })
+  await expect(status).toContainText('25')
+  await expect(input).toHaveValue('')
+  expect(page.url()).not.toContain(code)
+  const balance = page.locator('section[aria-labelledby="credits-balance-heading"]')
+  await expect(balance.getByText('Promo code').first()).toBeVisible()
+  await expect(balance.locator('dd').first()).toHaveText('25')
+  expect(await page.evaluate(() => `${JSON.stringify(window.localStorage)}${JSON.stringify(window.sessionStorage)}`)).not.toContain(
+    code,
+  )
+
+  await input.fill(code)
+  await page.getByRole('button', { name: 'Apply code' }).click()
+  await expect(page.getByText('You have already activated this promo code.')).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(code)
+  await expect(balance.locator('dd').first()).toHaveText('25')
+  expect(errors.filter((text) => !text.includes('409 (Conflict)'))).toEqual([])
+})
+
 test.describe('credits expiry via the fixture clock', () => {
   test.use({ baseURL: PILOT })
 
