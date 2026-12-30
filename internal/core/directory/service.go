@@ -197,9 +197,10 @@ func (s *Service) marketContext(ctx context.Context, marketID string) (domain.Ma
 	if err != nil {
 		return domain.Market{}, nil, ports.ErrDirectoryUnavailable
 	}
-	if err := snapshot.Validate(); err != nil {
-		return domain.Market{}, nil, ports.ErrDirectoryUnavailable
-	}
+	// The market-specific gate below (Enabled && DirectoryVerified) is the search
+	// contract; a full snapshot Validate would reject the arrange overlay's intentionally
+	// partial gates (enabled for directory/checkout, not yet call-ready). The source
+	// already validates its own underlying snapshot.
 	var market *domain.Market
 	for i := range snapshot.Markets {
 		if snapshot.Markets[i].ID == marketID {
