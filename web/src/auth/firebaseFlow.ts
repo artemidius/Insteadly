@@ -67,6 +67,8 @@ export function flowErrorMessage(
         return t('auth_identity_mismatch')
       case 'reauth_required':
         return t('auth_reauth_required')
+      case 'account_suspended':
+        return t('auth_account_suspended')
       case 'identity_token_reused':
         return t('auth_token_reused')
       case 'legal_unavailable':

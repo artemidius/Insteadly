@@ -173,6 +173,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                     >
                       {t('account_link')}
                     </a>
+                    {user.role === 'admin' && (
+                      <a
+                        className="app-shell__menu-item"
+                        role="menuitem"
+                        href="/app/admin"
+                        onClick={(event) => go('/app/admin', event)}
+                      >
+                        {t('account_menu_admin')}
+                      </a>
+                    )}
                     <a
                       className="app-shell__menu-item"
                       role="menuitem"

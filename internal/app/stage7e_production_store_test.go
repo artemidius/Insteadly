@@ -82,7 +82,7 @@ func TestStage7EProductionStartupDoesNotAutoMigrate(t *testing.T) {
 		_ = a.Close(ctxClose)
 		cancel()
 		_ = a.CloseStorage()
-		assertStoreState(t, ctx, dsn, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, 47)
+		assertStoreState(t, ctx, dsn, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, 47)
 	})
 
 	t.Run("dirty compiled store refuses", func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestStage7EProductionStartupDoesNotAutoMigrate(t *testing.T) {
 		if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "clean-store") {
 			t.Fatalf("production startup on dirty store error = %v", err)
 		}
-		assertStoreState(t, ctx, dsn, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, 47)
+		assertStoreState(t, ctx, dsn, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, 47)
 	})
 
 	t.Run("table count drift refuses", func(t *testing.T) {
@@ -125,7 +125,7 @@ func TestStage7EProductionStartupDoesNotAutoMigrate(t *testing.T) {
 		if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "table count") {
 			t.Fatalf("production startup on table-count drift error = %v", err)
 		}
-		assertStoreState(t, ctx, dsn, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, 48)
+		assertStoreState(t, ctx, dsn, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, 48)
 	})
 }
 

@@ -217,6 +217,10 @@ func (a *API) serveUserAuthMode() bool {
 }
 
 func (a *API) writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ports.ErrAccountSuspended) || errors.Is(err, ports.ErrAccountDeletionPending) {
+		a.writeIdentityError(w, r, err)
+		return
+	}
 	a.log.Error("auth request failed",
 		"error", err,
 		"method", r.Method,

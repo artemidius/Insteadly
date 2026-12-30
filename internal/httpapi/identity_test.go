@@ -17,6 +17,7 @@ import (
 	legalfake "github.com/artemidius/insteadly/internal/adapters/legal/fake"
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	"github.com/artemidius/insteadly/internal/app"
+	coreadmin "github.com/artemidius/insteadly/internal/core/admin"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/domain"
@@ -66,6 +67,7 @@ func firebaseAppForTest(t *testing.T, cfg config.Config) (*app.App, *idfake.Fake
 		Config:     cfg,
 		Storage:    store,
 		Identity:   service,
+		Admin:      &coreadmin.Service{Store: store, Users: store},
 		Legal:      legal,
 		PublicSite: site,
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),

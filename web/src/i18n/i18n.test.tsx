@@ -34,6 +34,32 @@ describe('i18n', () => {
     expect(reviewedCatalogs.en.messages.sign_in_title).toBeTruthy()
   })
 
+  it('defines the reviewed admin and suspended-account strings', () => {
+    const messages = reviewedCatalogs.en.messages
+    for (const key of [
+      'account_menu_admin',
+      'admin_title',
+      'admin_tab_users',
+      'admin_users_email',
+      'admin_users_registered',
+      'admin_users_calls',
+      'admin_users_spent',
+      'admin_users_role',
+      'admin_users_status',
+      'admin_action_promote',
+      'admin_action_demote',
+      'admin_action_suspend',
+      'admin_action_unsuspend',
+      'admin_confirm_suspend_title',
+      'admin_users_empty',
+      'admin_error',
+      'admin_retry',
+      'auth_account_suspended',
+    ]) {
+      expect(messages[key], key).toBeTruthy()
+    }
+  })
+
   it('ignores server locales without a compiled reviewed catalog', () => {
     window.localStorage.setItem('insteadly.locale.v1', 'de')
     render(

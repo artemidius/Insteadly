@@ -99,6 +99,9 @@ func (s *Service) Login(ctx context.Context, email, password string) (domain.Use
 	if !s.hasher.Verify(ctx, password, user.PasswordHash) {
 		return domain.User{}, "", ErrBadCredentials
 	}
+	if user.Suspended() {
+		return domain.User{}, "", ports.ErrAccountSuspended
+	}
 	token, err := s.openSession(ctx, user.ID)
 	if err != nil {
 		return domain.User{}, "", err
@@ -141,6 +144,9 @@ func (s *Service) Authenticate(ctx context.Context, rawToken string) (domain.Use
 			return domain.User{}, ErrUnauthenticated
 		}
 		return domain.User{}, fmt.Errorf("get user: %w", err)
+	}
+	if user.Suspended() {
+		return domain.User{}, ports.ErrAccountSuspended
 	}
 	return user, nil
 }

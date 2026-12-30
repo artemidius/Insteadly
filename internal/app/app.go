@@ -18,6 +18,7 @@ import (
 	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	cataloguelive "github.com/artemidius/insteadly/internal/adapters/catalogue/live"
 	"github.com/artemidius/insteadly/internal/adapters/catalogue/paymenttest"
+	coreadmin "github.com/artemidius/insteadly/internal/core/admin"
 	"github.com/artemidius/insteadly/internal/core/agent"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
@@ -71,6 +72,7 @@ type App struct {
 	Payments  ports.Payments            // stub or stripe (C6)
 	Auth      *coreauth.Service         // legacy cookie sessions; nil in firebase mode
 	Identity  *coreauth.FirebaseService // Firebase exchange/session/account service
+	Admin     *coreadmin.Service        // account role/suspension and Users-tab service
 	Legal     ports.LegalDocumentSource // reviewed required legal versions
 	Notify    ports.Notifier            // nil when notify.provider=off (the default)
 	Log       *slog.Logger
@@ -835,6 +837,10 @@ func New(cfg config.Config) (*App, error) {
 			supportService.Metrics = metricsRegistry
 		}
 	}
+	var adminService *coreadmin.Service
+	if adminStore, ok := authStore.(ports.AdminStore); ok {
+		adminService = &coreadmin.Service{Store: adminStore, Users: authStore}
+	}
 	application := &App{
 		Config:        cfg,
 		Storage:       storage,
@@ -845,6 +851,7 @@ func New(cfg config.Config) (*App, error) {
 		Payments:      payments,
 		Auth:          authService,
 		Identity:      firebaseAuth,
+		Admin:         adminService,
 		Legal:         publicSite,
 		Notify:        notifier,
 		Log:           log,

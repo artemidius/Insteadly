@@ -31,6 +31,7 @@ import (
 	"github.com/artemidius/insteadly/internal/adapters/storage/local"
 	translatorfake "github.com/artemidius/insteadly/internal/adapters/translator/fake"
 	"github.com/artemidius/insteadly/internal/app"
+	coreadmin "github.com/artemidius/insteadly/internal/core/admin"
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/calls"
@@ -470,6 +471,7 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		Config:        cfg,
 		Storage:       store,
 		Identity:      identity,
+		Admin:         &coreadmin.Service{Store: store, Users: store},
 		Legal:         legal,
 		PublicSite:    site,
 		Catalogue:     testCatalogue,
@@ -1115,10 +1117,18 @@ func TestE2EAccountFixtureServer(t *testing.T) {
 		for _, doc := range docs {
 			accepted = append(accepted, domain.LegalDocumentVersion{ID: doc.ID, Version: doc.Version})
 		}
-		_, session, _, err := identity.Exchange(r.Context(), makeE2EToken(claims), accepted)
+		seedUser, session, _, err := identity.Exchange(r.Context(), makeE2EToken(claims), accepted)
 		if err != nil {
 			http.Error(w, "seed exchange failed: "+err.Error(), http.StatusInternalServerError)
 			return
+		}
+		// Test-only admin fixture: no production route grants the first admin.
+		if query.Get("admin") == "1" {
+			if _, err := store.SetUserRole(r.Context(), seedUser.ID, seedUser.ID, domain.UserRoleAdmin, "operator", now); err != nil {
+				http.Error(w, "seed admin failed: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			seedUser.Role = domain.UserRoleAdmin
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     cfg.Auth.CookieName,

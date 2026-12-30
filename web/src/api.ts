@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  AdminUsersResponse,
   AssistantDraftResponse,
   CallCard,
   CallCardConfirmInput,
@@ -184,6 +185,28 @@ export const api = {
       throw new ApiError(response.status, code, message)
     }
     return response.blob()
+  },
+
+  adminUsers(limit = 25, cursor = ''): Promise<AdminUsersResponse> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return request<AdminUsersResponse>(`/api/v1/admin/users?${params.toString()}`)
+  },
+
+  adminPromote(id: string): Promise<void> {
+    return request<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/promote`, { method: 'POST' })
+  },
+
+  adminDemote(id: string): Promise<void> {
+    return request<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/demote`, { method: 'POST' })
+  },
+
+  adminSuspend(id: string): Promise<void> {
+    return request<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/suspend`, { method: 'POST' })
+  },
+
+  adminUnsuspend(id: string): Promise<void> {
+    return request<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/unsuspend`, { method: 'POST' })
   },
 
   listOrders(): Promise<Order[]> {

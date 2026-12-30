@@ -28,10 +28,11 @@ function json(body: unknown, status = 200): Response {
 }
 
 function Probe() {
-  const { user, loading } = useAuth()
+  const { user, loading, suspended } = useAuth()
   return (
     <div>
       <span data-testid="user">{loading ? 'loading' : user ? user.email : 'signed-out'}</span>
+      <span data-testid="suspended">{suspended ? 'suspended' : 'active'}</span>
       <button type="button" onClick={() => void api.creditBalance().catch(() => undefined)}>
         call api
       </button>
@@ -66,6 +67,28 @@ describe('AuthProvider session handling', () => {
     await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('user@example.test'))
     fireEvent.click(screen.getByRole('button', { name: 'call api' }))
     await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('signed-out'))
+    expect(screen.getByTestId('suspended')).toHaveTextContent('active')
     expect(window.location.pathname).toBe('/')
+  })
+
+  it('clears the user and records the dedicated suspended state from /me', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString()
+        if (url.endsWith('/api/v1/public/client-config')) return json(config)
+        if (url.endsWith('/api/v1/auth/me')) {
+          return json({ error: { code: 'account_suspended', message: 'account access is suspended' } }, 403)
+        }
+        return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+      }),
+    )
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('signed-out'))
+    expect(screen.getByTestId('suspended')).toHaveTextContent('suspended')
   })
 })

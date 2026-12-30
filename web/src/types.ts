@@ -80,13 +80,36 @@ export interface OrderCreateInput {
   patient: Patient
 }
 
+export type UserRole = 'user' | 'admin'
+
 export interface User {
   id: string
   email: string
   email_verified: boolean
   phone_number?: string
   phone_verified: boolean
+  role?: UserRole
   created_at: string
+}
+
+export interface MoneySpent {
+  currency: string
+  amount_minor: number
+}
+
+export interface AdminUserSummary {
+  id: string
+  email: string
+  role: UserRole
+  suspended: boolean
+  created_at: string
+  calls_made: number
+  money_spent: MoneySpent[]
+}
+
+export interface AdminUsersResponse {
+  users: AdminUserSummary[]
+  next_cursor: string
 }
 
 export interface LegalDocumentVersion {

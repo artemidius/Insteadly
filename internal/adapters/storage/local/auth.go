@@ -36,6 +36,8 @@ type localUser struct {
 	FirebaseUID         string                   `json:"firebase_uid,omitempty"`
 	AuthSource          domain.AuthSource        `json:"auth_source,omitempty"`
 	Status              domain.UserStatus        `json:"status,omitempty"`
+	Role                domain.UserRole          `json:"role,omitempty"`
+	SuspendedAt         *time.Time               `json:"suspended_at,omitempty"`
 	UpdatedAt           time.Time                `json:"updated_at,omitempty"`
 	LegalAcceptances    []domain.LegalAcceptance `json:"legal_acceptances,omitempty"`
 	DeletionRequestedAt *time.Time               `json:"deletion_requested_at,omitempty"`
@@ -71,6 +73,7 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (dom
 		PasswordHash: passwordHash,
 		AuthSource:   domain.AuthSourceLegacyPassword,
 		Status:       domain.UserActive,
+		Role:         domain.UserRoleUser,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -81,6 +84,7 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (dom
 		CreatedAt:    user.CreatedAt,
 		AuthSource:   user.AuthSource,
 		Status:       user.Status,
+		Role:         user.Role,
 		UpdatedAt:    now,
 	}
 	users[email] = record
@@ -195,6 +199,7 @@ func (s *Store) UpsertFirebaseUser(ctx context.Context, in domain.FirebaseUserIn
 		CreatedAt:   now,
 		AuthSource:  domain.AuthSourceFirebase,
 		Status:      domain.UserActive,
+		Role:        domain.UserRoleUser,
 		UpdatedAt:   now,
 		FirebaseUID: in.FirebaseUID,
 	}
@@ -525,6 +530,8 @@ func (r localUser) user() domain.User {
 		PasswordHash:    r.PasswordHash,
 		AuthSource:      source,
 		Status:          status,
+		Role:            r.Role.Normalized(),
+		SuspendedAt:     r.SuspendedAt,
 		CreatedAt:       r.CreatedAt,
 		UpdatedAt:       updated,
 	}

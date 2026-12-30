@@ -32,6 +32,15 @@ var (
 	ErrAccountDeletionPending      = errors.New("account deletion pending")
 	ErrPhoneVerificationRequired   = errors.New("phone verification required")
 	ErrAccountRestricted           = errors.New("account restricted")
+	ErrAccountSuspended            = errors.New("account suspended")
+)
+
+// Admin account-management sentinels. The store evaluates the last-admin guard in the
+// same transaction as the mutation and audit row.
+var (
+	ErrAdminForbidden = errors.New("admin access required")
+	ErrSelfAction     = errors.New("self action refused")
+	ErrLastAdmin      = errors.New("last eligible admin")
 )
 
 // Stage 3A directory, call-card, intake and assistant sentinels. Adapters wrap them so

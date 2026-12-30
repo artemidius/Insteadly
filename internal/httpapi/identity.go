@@ -419,6 +419,8 @@ func (a *API) writeIdentityError(w http.ResponseWriter, r *http.Request, err err
 		status, code, message = http.StatusConflict, "identity_mismatch", "identity does not match the signed-in account"
 	case errors.Is(err, ports.ErrAccountDeletionPending):
 		status, code, message = http.StatusForbidden, "account_deletion_pending", "account deletion is pending"
+	case errors.Is(err, ports.ErrAccountSuspended):
+		status, code, message = http.StatusForbidden, "account_suspended", "account access is suspended"
 	case errors.Is(err, ports.ErrLegalUnavailable):
 		status, code, message = http.StatusServiceUnavailable, "legal_unavailable", "legal documents are not available"
 	case errors.Is(err, ports.ErrIdentityProviderUnavailable):
