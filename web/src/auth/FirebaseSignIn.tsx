@@ -14,7 +14,7 @@ import {
 import { exchangeWithRecovery, flowErrorMessage, isConsentRequired } from './firebaseFlow'
 
 export function FirebaseSignIn() {
-  const { config, setUser, setPendingIdentity, refreshConfig } = useAuth()
+  const { config, setUser, setPendingIdentity, refreshConfig, suspended } = useAuth()
   const { navigate, search } = useRouter()
   const { t, locale } = useI18n()
   const [email, setEmail] = useState('')
@@ -117,6 +117,12 @@ export function FirebaseSignIn() {
         <div role="status" className="ds-state ds-state--success">
           <strong>{t('account_deleted_title')}</strong>
           <p>{t('account_deleted_body')}</p>
+        </div>
+      )}
+      {suspended && (
+        <div role="status" className="ds-state ds-state--error">
+          <strong>{t('sign_in_suspended_title')}</strong>
+          <p>{t('auth_account_suspended')}</p>
         </div>
       )}
       {methods.includes('password') && (

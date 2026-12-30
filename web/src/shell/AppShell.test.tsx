@@ -106,6 +106,7 @@ describe('AppShell', () => {
       'href',
       '/app/privacy',
     )
+    expect(within(menu).queryByRole('menuitem', { name: 'Admin' })).not.toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(button).toHaveFocus()
@@ -162,5 +163,14 @@ describe('AppShell', () => {
     expect(screen.queryByRole('link', { name: 'Requests' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Appointments' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Call credits' })).toBeInTheDocument()
+  })
+
+  it('shows the Admin menu item only for an admin account', async () => {
+    renderShell('/app/', { ...testUser, role: 'admin' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Account' }))
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getByRole('menuitem', { name: 'Admin' })).toHaveAttribute('href', '/app/admin')
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Admin' }))
+    await waitFor(() => expect(window.location.pathname).toBe('/app/admin'))
   })
 })

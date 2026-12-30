@@ -9,9 +9,11 @@ history, logs, tickets or evidence.
 Scripts/commands: `cmd/insteadly-migrate`, `cmd/insteadly-preflight`,
 [backup-restore.md](backup-restore.md). The verified production baseline is Postgres 18
 database `insteadly_prod` with applied migrations **1–16** and **44** public base tables
-(including `schema_migrations`). The compiled release in this branch is **1–18** with
-**47** tables: `0017_notifications_production.sql` adds `email_feedback_pending` and
-`0018_support_requests.sql` adds `support_requests` and `support_request_events`.
+(including `schema_migrations`). The compiled release in this branch is **1–19** with
+**47** tables: `0017_notifications_production.sql` adds `email_feedback_pending`,
+`0018_support_requests.sql` adds `support_requests` and `support_request_events`, and
+`0019_account_roles.sql` adds `users.role` and `users.suspended_at` (columns only, so the
+table count stays 47).
 Version 3 stays reserved and absent. Do not edit or reapply merged/applied migrations
 0015/0016; a later correction is a follow-up migration.
 
@@ -85,7 +87,7 @@ never delete data without a backup and explicit approval.
    ```
 
    Expected: applied set
-   `1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18`, `migrations.tables=47`,
+   `1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19`, `migrations.tables=47`,
    `migrations.version3_present=false`, `clean_store.clean=true` and
    `local_preflight=ok`. `insteadly-preflight` also verifies the table count and clean-store
    markers; it does not serve traffic, switch the host or enable production.

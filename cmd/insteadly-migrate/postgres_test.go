@@ -22,7 +22,7 @@ import (
 
 // TestStage7EControlledMigrationApplyAndCleanStoreRefusal runs the operator command
 // against a synthetic Postgres 18 database seeded with the production 1-16/44 baseline.
-// It proves the explicit apply moves only to the exact 1-18/47 compiled set and that a
+// It proves the explicit apply moves only to the exact 1-19/47 compiled set and that a
 // synthetic demo/test row makes the read-only and apply checks refuse. No production
 // credentials or data are used.
 func TestStage7EControlledMigrationApplyAndCleanStoreRefusal(t *testing.T) {
@@ -57,7 +57,7 @@ func TestStage7EControlledMigrationApplyAndCleanStoreRefusal(t *testing.T) {
 	for _, want := range []string{
 		"migrations.applied_before=1,2,4,5,6,7,8,9,10,11,12,13,14,15,16",
 		"migrations.tables_before=44",
-		"migrations.applied_after=1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18",
+		"migrations.applied_after=1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19",
 		"migrations.tables_after=47",
 		"migration_apply=complete",
 	} {

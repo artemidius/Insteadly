@@ -10,7 +10,7 @@ func TestExpectedMigrationSetAndTableCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpectedMigrationVersions: %v", err)
 	}
-	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
+	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
 	if !reflect.DeepEqual(versions, want) {
 		t.Fatalf("compiled migration set = %v, want %v", versions, want)
 	}

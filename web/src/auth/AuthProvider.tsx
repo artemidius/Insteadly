@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 
-import { api, onUnauthorized } from '../api'
+import { api, ApiError, onUnauthorized } from '../api'
 import type { PublicClientConfig, User } from '../types'
 import { initializeFirebase, signOutFirebase } from './firebase'
 
@@ -24,6 +24,7 @@ export interface PendingIdentity {
 interface AuthContextValue {
   user: User | null
   loading: boolean
+  suspended: boolean
   config: PublicClientConfig | null
   logout: () => Promise<void>
   refresh: () => Promise<void>
@@ -68,6 +69,7 @@ function configureFirebase(config: PublicClientConfig): void {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  const [suspended, setSuspended] = useState(false)
   const [config, setConfig] = useState<PublicClientConfig | null>(null)
   const [pendingIdentity, setPendingIdentity] = useState<PendingIdentity | null>(null)
 
@@ -109,9 +111,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       try {
         const current = await api.me()
-        if (!cancelled) setUser(current)
-      } catch {
-        if (!cancelled) setUser(null)
+        if (!cancelled) {
+          setUser(current)
+          setSuspended(false)
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setUser(null)
+          setSuspended(error instanceof ApiError && error.code === 'account_suspended')
+        }
       }
       if (!cancelled) setLoading(false)
     }
@@ -136,14 +144,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setPendingIdentity(null)
     setUser(null)
+    setSuspended(false)
     if (failure) throw failure
   }, [])
 
   const refresh = useCallback(async () => {
     try {
-      setUser(await api.me())
-    } catch {
+      const current = await api.me()
+      setUser(current)
+      setSuspended(false)
+    } catch (error) {
       setUser(null)
+      setSuspended(error instanceof ApiError && error.code === 'account_suspended')
     }
   }, [])
 
@@ -151,6 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       loading,
+      suspended,
       config,
       logout,
       refresh,
@@ -159,7 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pendingIdentity,
       setPendingIdentity,
     }),
-    [user, loading, config, logout, refresh, refreshConfig, pendingIdentity],
+    [user, loading, suspended, config, logout, refresh, refreshConfig, pendingIdentity],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

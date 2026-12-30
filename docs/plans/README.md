@@ -154,3 +154,25 @@ from normal navigation.
 |---|---|---|---|---|
 | A | Hide public sign-up (public site CTAs + SPA route/links; tests updated) | `fix/hide-signup-ui` | `docs/plans/hide-signup-ui.md` | ✅ merged [PR #68](https://github.com/artemidius/Insteadly/pull/68) (`98bb0dc`); web e2e pilot support flake deferred |
 | B | README Stripe wrap-up notes + local service boot verification | `docs/stripe-mvp-notes` | `docs/plans/stripe-mvp-notes.md` | ✅ merged [PR #69](https://github.com/artemidius/Insteadly/pull/69) (`efafa59`); `/healthz` 200 stubs verified; pilot e2e flake deferred |
+
+## User roles, admin page and promo codes (2026-12-30, run 7 · team-zygote)
+
+Kickoff: add `user` and `admin` roles; admins always see 1000 points, get an **Admin** entry
+in the Account menu, and can manage users and promo codes. Repo `artemidius/Insteadly`,
+base `main` (`3b7983b`). Worktree `/Users/q/Insteadly/.local/admin-run`; the primary stale
+checkout and its uncommitted files are not touched. Merge authority: granted for this run
+(squash, delete branch after merge).
+
+**Owner decisions:** "points" means the existing spendable credits balance (1 point = 1
+credit). An admin's displayed balance is always 1000. A promo code has an activation limit
+(default 1), a points value and an "activate before" date. `ps.sborets@gmail.com` is seeded
+as the first admin manually; admins can promote/demote users in the Users tab. Boundaries:
+no live payments/provider traffic, no Stripe product/pricing changes, no new dependencies
+unless the plan flags them, no unrelated refactors, no secrets, and do not overload the
+existing account-lifecycle `status` field.
+
+| # | Stage | Branch | Plan | Status |
+|---|---|---|---|---|
+| 1 | Roles + admin access + Users tab: role/suspension, admin-only API and route, Account menu **Admin**, Users tab (user stats, suspend/unsuspend, promote/demote), admin balance always 1000, seed `ps.sborets@gmail.com` as admin | `feat/admin-users` | `docs/plans/admin-users.md` | ⏳ in progress |
+| 2 | Promotions tab: admin-only promo-code creation with points, activation limit (default 1) and activate-before date | `feat/admin-promotions` | `docs/plans/admin-promotions.md` | ⏳ pending |
+| 3 | Promo redemption on the payments section: validate code and expiry, respect activation limit, credit points/credits | `feat/promo-redemption` | `docs/plans/promo-redemption.md` | ⏳ pending |

@@ -88,7 +88,7 @@ func TestPreflightEmptyLocalStoreIsReadOnlyAndSafe(t *testing.T) {
 	want := map[string]string{
 		"storage.provider":                       "local",
 		"storage.reachable":                      "true",
-		"migrations.expected":                    "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18",
+		"migrations.expected":                    "1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19",
 		"migrations.expected_tables":             "47",
 		"migrations.applied":                     "not-applicable-local",
 		"migrations.tables":                      "not-applicable-local",
@@ -351,7 +351,7 @@ func TestCheckTableCountRequiresExactCompiledCount(t *testing.T) {
 }
 
 func TestCheckMigrationSetRejectsGapMismatchAndVersion3(t *testing.T) {
-	expected := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
+	expected := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
 	if err := checkMigrationSet(expected, expected); err != nil {
 		t.Fatalf("exact expected set rejected: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestCheckMigrationSetRejectsGapMismatchAndVersion3(t *testing.T) {
 	if err := checkMigrationSet(expected, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}); err == nil {
 		t.Fatal("reserved version 3 was accepted")
 	}
-	if err := checkMigrationSet(expected, append(append([]int{}, expected...), 19)); err == nil {
+	if err := checkMigrationSet(expected, append(append([]int{}, expected...), 20)); err == nil {
 		t.Fatal("extra applied migration was accepted")
 	}
 	if err := checkMigrationSet([]int{1, 2, 3}, []int{1, 2, 3}); err == nil {

@@ -85,6 +85,14 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/auth/logout", noStore(a.sessionAuth(a.rateLimited("auth", a.logout))))
 	mux.HandleFunc("GET /api/v1/auth/me", noStore(a.sessionAuth(a.rateLimited("general", a.me))))
 
+	// Stage 1 admin account management: Firebase admin session only, no-store/nosniff.
+	// The admin role is read from storage on every request; no client role is accepted.
+	mux.HandleFunc("GET /api/v1/admin/users", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminUsers))))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/promote", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminPromote))))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/demote", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminDemote))))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/suspend", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminSuspend))))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/unsuspend", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminUnsuspend))))
+
 	// Stage 3A directory routes: authenticated account only (phone not required). Search
 	// text is in the POST body, never in the URL or logs; no public directory route exists.
 	mux.HandleFunc("POST /api/v1/directory/search", noStore(a.arrangeSurface(a.requireAccountSession(a.rateLimited("general", a.directorySearch)))))

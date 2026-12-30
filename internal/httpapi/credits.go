@@ -145,6 +145,11 @@ func (a *API) creditsBalance(w http.ResponseWriter, r *http.Request) {
 		a.writeCreditsError(w, r, err)
 		return
 	}
+	if user.Role.Normalized() == domain.UserRoleAdmin {
+		// Display-only projection: the real ledger, reservation and spend paths still use
+		// user.ID and the real balance.
+		balance.Available = adminDisplayedCredits
+	}
 	resp := creditsBalanceResponse{
 		Available: balance.Available, Reserved: balance.Reserved, Held: balance.Held,
 		WithdrawalsAvailable: credits.WithdrawalsOpen(),

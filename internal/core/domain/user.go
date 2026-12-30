@@ -30,6 +30,25 @@ const (
 	UserDeletionRequested UserStatus = "deletion_requested"
 )
 
+// UserRole is the account role. It is an account property, never a provider claim.
+type UserRole string
+
+const (
+	UserRoleUser  UserRole = "user"
+	UserRoleAdmin UserRole = "admin"
+)
+
+// NormalizedRole defaults missing/legacy roles to the ordinary user role.
+func (r UserRole) Normalized() UserRole {
+	if r == UserRoleAdmin {
+		return UserRoleAdmin
+	}
+	return UserRoleUser
+}
+
+// Valid reports whether the role is one of the fixed account roles.
+func (r UserRole) Valid() bool { return r == UserRoleUser || r == UserRoleAdmin }
+
 // User is a registered account. PasswordHash, FirebaseUID, AuthSource and Status are
 // internal and never serialized. PhoneNumber and Email are server-derived from a
 // verified identity token, never from client-supplied request fields.
@@ -44,8 +63,32 @@ type User struct {
 	PasswordHash    string     `json:"-"`
 	AuthSource      AuthSource `json:"-"`
 	Status          UserStatus `json:"-"`
+	Role            UserRole   `json:"role"`
+	SuspendedAt     *time.Time `json:"-"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"-"`
+}
+
+// Suspended reports whether the account is currently access-suspended.
+func (u User) Suspended() bool { return u.SuspendedAt != nil }
+
+// AdminUserSummary is one admin-only Users-tab row. CallsMade counts started call
+// attempts; MoneySpent is a recorded live-mode lifetime net-spend projection per
+// currency, never summed across currencies.
+type AdminUserSummary struct {
+	ID         UserID       `json:"id"`
+	Email      string       `json:"email"`
+	Role       UserRole     `json:"role"`
+	Suspended  bool         `json:"suspended"`
+	CreatedAt  time.Time    `json:"created_at"`
+	CallsMade  int          `json:"calls_made"`
+	MoneySpent []MoneySpent `json:"money_spent"`
+}
+
+// MoneySpent is an integer minor-unit net amount for one currency.
+type MoneySpent struct {
+	Currency    string `json:"currency"`
+	AmountMinor int64  `json:"amount_minor"`
 }
 
 // FirebaseUserInput is the verified identity claim set stored by the identity store.
@@ -109,3 +152,18 @@ type Session struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// Admin account-action audit codes. They are fixed and content-free; no request reason
+// text or personal data is stored.
+const (
+	AdminActionRolePromote = "account.role.promote"
+	AdminActionRoleDemote  = "account.role.demote"
+	AdminActionSuspend     = "account.suspend"
+	AdminActionUnsuspend   = "account.unsuspend"
+
+	AdminReasonPromoted     = "admin_role_granted"
+	AdminReasonDemoted      = "admin_role_revoked"
+	AdminReasonSuspended    = "account_suspended"
+	AdminReasonUnsuspended  = "account_unsuspended"
+	AdminReasonBootstrapped = "admin_bootstrapped"
+)

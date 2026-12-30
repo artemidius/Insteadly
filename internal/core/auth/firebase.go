@@ -67,6 +67,9 @@ func (s *FirebaseService) Exchange(ctx context.Context, idToken string,
 		if existing.Status == domain.UserDeletionRequested {
 			return domain.User{}, "", false, ports.ErrAccountDeletionPending
 		}
+		if existing.Suspended() {
+			return domain.User{}, "", false, ports.ErrAccountSuspended
+		}
 		if existing.AuthSource != domain.AuthSourceFirebase {
 			return domain.User{}, "", false, ports.ErrAccountConflict
 		}
@@ -125,6 +128,9 @@ func (s *FirebaseService) Authenticate(ctx context.Context, rawSession string) (
 	}
 	if user.Status == domain.UserDeletionRequested {
 		return domain.User{}, ports.ErrAccountDeletionPending
+	}
+	if user.Suspended() {
+		return domain.User{}, ports.ErrAccountSuspended
 	}
 	return user, nil
 }

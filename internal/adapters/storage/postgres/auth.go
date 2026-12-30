@@ -22,7 +22,7 @@ var (
 )
 
 const userColumns = `id, email, password_hash, created_at, email_verified, phone_number,
-	phone_verified_at, firebase_uid, auth_source, status, updated_at`
+	phone_verified_at, firebase_uid, auth_source, status, role, suspended_at, updated_at`
 
 // CreateUser inserts a user with an already-hashed password. A duplicate email
 // (case-insensitive because the stored form is normalized) returns ports.ErrConflict.
@@ -41,6 +41,7 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (dom
 		PasswordHash: passwordHash,
 		AuthSource:   domain.AuthSourceLegacyPassword,
 		Status:       domain.UserActive,
+		Role:         domain.UserRoleUser,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -216,6 +217,7 @@ func (s *Store) UpsertFirebaseUser(ctx context.Context, in domain.FirebaseUserIn
 		FirebaseUID:     in.FirebaseUID,
 		AuthSource:      domain.AuthSourceFirebase,
 		Status:          domain.UserActive,
+		Role:            domain.UserRoleUser,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -493,10 +495,12 @@ func scanUser(row rowScanner) (domain.User, error) {
 		uid         sql.NullString
 		source      string
 		status      string
+		role        string
+		suspendedAt sql.NullTime
 		updatedAt   time.Time
 	)
 	if err := row.Scan(&id, &email, &hash, &createdAt, &emailVerify, &phone, &phoneAt,
-		&uid, &source, &status, &updatedAt); err != nil {
+		&uid, &source, &status, &role, &suspendedAt, &updatedAt); err != nil {
 		return domain.User{}, err
 	}
 	user.ID = domain.UserID(id)
@@ -514,6 +518,11 @@ func scanUser(row rowScanner) (domain.User, error) {
 	user.FirebaseUID = uid.String
 	user.AuthSource = domain.AuthSource(source)
 	user.Status = domain.UserStatus(status)
+	user.Role = domain.UserRole(role).Normalized()
+	if suspendedAt.Valid {
+		t := suspendedAt.Time
+		user.SuspendedAt = &t
+	}
 	user.UpdatedAt = updatedAt
 	return user, nil
 }

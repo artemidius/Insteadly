@@ -69,7 +69,7 @@ billing/SMS region and Google OAuth origins remain owner-verified external state
 - **Postgres:** supply the production DSN/database/host arrangement and backup/restore
   readiness. Run the controlled migration path in
   [production-migration.md](production-migration.md) (baseline 1–16/44; compiled target
-  1–18/47) with a verified encrypted/off-site backup, confirm the exact applied set and
+  1–19/47) with a verified encrypted/off-site backup, confirm the exact applied set and
   table count, then run the production restart drill. Do not use the demo service to
   migrate or point old demo data at `insteadly_prod`; the demo mode selector is retired in
   the 7F PR2 code.

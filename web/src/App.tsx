@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 
 import { Account } from './account/Account'
+import { AdminPage } from './admin/AdminPage'
 import { PrivacyPage } from './account/PrivacyPage'
 import { initializeConsentAnalytics } from './analytics'
 import { AuthLayout } from './auth/AuthLayout'
@@ -190,6 +191,13 @@ function Routes() {
     return (
       <CustomerRoute>
         <PrivacyPage />
+      </CustomerRoute>
+    )
+  }
+  if (path === '/app/admin' || path === '/app/admin/') {
+    return (
+      <CustomerRoute>
+        <AdminPage />
       </CustomerRoute>
     )
   }
