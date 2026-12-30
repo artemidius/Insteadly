@@ -41,8 +41,8 @@ func TestAdminRoleSuspensionMigrationPersistenceAndAggregates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tables != 47 {
-		t.Fatalf("table count = %d, want 47", tables)
+	if tables != 49 {
+		t.Fatalf("table count = %d, want 49", tables)
 	}
 
 	suffix := time.Now().UnixNano()

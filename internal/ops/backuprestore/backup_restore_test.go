@@ -232,7 +232,7 @@ func TestBackupRestoreLocalDrill(t *testing.T) {
 		versions = append(versions, version)
 	}
 	rows.Close()
-	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
+	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
 	if !reflect.DeepEqual(versions, want) {
 		t.Fatalf("restored migrations = %v, want %v", versions, want)
 	}
@@ -253,8 +253,8 @@ func TestBackupRestoreLocalDrill(t *testing.T) {
 		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`).Scan(&tables); err != nil {
 		t.Fatalf("target table count: %v", err)
 	}
-	if tables != wantTables || tables != 47 {
-		t.Fatalf("restored tables = %d, want %d (compiled expected 47)", tables, wantTables)
+	if tables != wantTables || tables != 49 {
+		t.Fatalf("restored tables = %d, want %d (compiled expected 49)", tables, wantTables)
 	}
 
 	// A second restore into the now non-empty target without --confirm is refused and
@@ -568,7 +568,7 @@ esac
 		versions = append(versions, version)
 	}
 	rows.Close()
-	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
+	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
 	if !reflect.DeepEqual(versions, want) {
 		t.Fatalf("encrypted restore migrations = %v, want %v", versions, want)
 	}
@@ -581,8 +581,8 @@ esac
 		WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`).Scan(&tables); err != nil {
 		t.Fatalf("encrypted target table count: %v", err)
 	}
-	if tables != wantTables || tables != 47 {
-		t.Fatalf("encrypted target tables = %d, want %d (compiled expected 47)", tables, wantTables)
+	if tables != wantTables || tables != 49 {
+		t.Fatalf("encrypted target tables = %d, want %d (compiled expected 49)", tables, wantTables)
 	}
 	var syntheticUser int
 	if err := target.QueryRow(ctx, `SELECT count(*) FROM users WHERE email = 'synthetic-encrypted-drill@example.test'`).Scan(&syntheticUser); err != nil {

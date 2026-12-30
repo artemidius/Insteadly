@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { useI18n } from '../i18n'
 import { PageHeader } from '../shell/AppShell'
 import type { AdminUserSummary } from '../types'
+import { PromotionsTab } from './PromotionsTab'
 
 type AdminAction = 'promote' | 'demote' | 'suspend' | 'unsuspend'
 
@@ -48,6 +49,7 @@ export function AdminPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [pending, setPending] = useState<{ action: AdminAction; target: AdminUserSummary } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState<'users' | 'promotions'>('users')
   const isAdmin = user?.role === 'admin'
   const cursor = cursorStack[cursorStack.length - 1] ?? ''
 
@@ -109,11 +111,32 @@ export function AdminPage() {
       <PageHeader title={t('admin_title')} />
       <div className="page-body">
         <div role="tablist" aria-label={t('admin_tabs_label')}>
-          <button type="button" role="tab" aria-selected="true" className="ds-button ds-button--secondary">
+          <button
+            type="button"
+            role="tab"
+            id="admin-tab-users"
+            aria-selected={tab === 'users'}
+            aria-controls="admin-panel-users"
+            className={`ds-button ${tab === 'users' ? 'ds-button--secondary' : 'ds-button--quiet'}`}
+            onClick={() => setTab('users')}
+          >
             {t('admin_tab_users')}
           </button>
+          <button
+            type="button"
+            role="tab"
+            id="admin-tab-promotions"
+            aria-selected={tab === 'promotions'}
+            aria-controls="admin-panel-promotions"
+            className={`ds-button ${tab === 'promotions' ? 'ds-button--secondary' : 'ds-button--quiet'}`}
+            onClick={() => setTab('promotions')}
+          >
+            {t('admin_tab_promotions')}
+          </button>
         </div>
-        {actionError && (
+        {tab === 'users' ? (
+          <div role="tabpanel" id="admin-panel-users" aria-labelledby="admin-tab-users">
+            {actionError && (
           <p role="alert" className="error">
             {actionError}
           </p>
@@ -218,28 +241,34 @@ export function AdminPage() {
             </nav>
           </>
         )}
-        {pending && (
-          <div className="ds-dialog" role="dialog" aria-label={t(confirmTitles[pending.action])}>
-            <h2 className="ds-dialog__title">{t(confirmTitles[pending.action])}</h2>
-            <p>{t(confirmBodies[pending.action])}</p>
-            <div className="ds-dialog__actions">
-              <button
-                type="button"
-                className="ds-button ds-button--primary"
-                disabled={busy}
-                onClick={() => void runAction(pending.action, pending.target)}
-              >
-                {busy ? t('admin_action_busy') : t(actionLabels[pending.action])}
-              </button>
-              <button
-                type="button"
-                className="ds-button ds-button--quiet"
-                disabled={busy}
-                onClick={() => setPending(null)}
-              >
-                {t('admin_cancel_button')}
-              </button>
-            </div>
+            {pending && (
+              <div className="ds-dialog" role="dialog" aria-label={t(confirmTitles[pending.action])}>
+                <h2 className="ds-dialog__title">{t(confirmTitles[pending.action])}</h2>
+                <p>{t(confirmBodies[pending.action])}</p>
+                <div className="ds-dialog__actions">
+                  <button
+                    type="button"
+                    className="ds-button ds-button--primary"
+                    disabled={busy}
+                    onClick={() => void runAction(pending.action, pending.target)}
+                  >
+                    {busy ? t('admin_action_busy') : t(actionLabels[pending.action])}
+                  </button>
+                  <button
+                    type="button"
+                    className="ds-button ds-button--quiet"
+                    disabled={busy}
+                    onClick={() => setPending(null)}
+                  >
+                    {t('admin_cancel_button')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" id="admin-panel-promotions" aria-labelledby="admin-tab-promotions">
+            <PromotionsTab />
           </div>
         )}
       </div>

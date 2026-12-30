@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	coreadmin "github.com/artemidius/insteadly/internal/core/admin"
 	"github.com/artemidius/insteadly/internal/core/domain"
@@ -22,6 +24,50 @@ type adminUsersResponse struct {
 
 type adminMutationResponse struct {
 	Status string `json:"status"`
+}
+
+type adminPromoCodeResponse struct {
+	ID              string    `json:"id"`
+	Code            string    `json:"code"`
+	Points          int       `json:"points"`
+	ActivateBefore  string    `json:"activate_before"`
+	ActivationLimit int       `json:"activation_limit"`
+	ActivationsUsed int       `json:"activations_used"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type adminPromotionsResponse struct {
+	PromoCodes []adminPromoCodeResponse `json:"promo_codes"`
+	NextCursor string                   `json:"next_cursor"`
+}
+
+const maxAdminPromoBodyBytes = 4 << 10
+
+// adminPromoCodeCreateRequest deliberately has no code/id/creator/used fields. Unknown
+// fields are rejected by the strict decoder, and an explicit null activation_limit is
+// invalid rather than the omitted default.
+type adminPromoCodeCreateRequest struct {
+	Points          *int            `json:"points"`
+	ActivateBefore  *string         `json:"activate_before"`
+	ActivationLimit optionalJSONInt `json:"activation_limit"`
+}
+
+type optionalJSONInt struct {
+	Set   bool
+	Value int
+}
+
+func (o *optionalJSONInt) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	if string(data) == "null" {
+		return errors.New("null is not a positive integer")
+	}
+	var value int
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	o.Value = value
+	return nil
 }
 
 // requireAdminSession composes the account middleware with the admin re-check. Off and
@@ -77,6 +123,80 @@ func (a *API) adminUsers(w http.ResponseWriter, r *http.Request) {
 		users = []domain.AdminUserSummary{}
 	}
 	writeJSON(w, http.StatusOK, adminUsersResponse{Users: users, NextCursor: next})
+}
+
+func (a *API) adminPromotions(w http.ResponseWriter, r *http.Request) {
+	service := a.adminService(w)
+	if service == nil {
+		return
+	}
+	user, ok := currentUser(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
+		return
+	}
+	limit := 25
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 100 {
+			writeError(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 100")
+			return
+		}
+		limit = parsed
+	}
+	promos, next, err := service.ListPromoCodes(r.Context(), user.ID, limit, strings.TrimSpace(r.URL.Query().Get("cursor")))
+	if err != nil {
+		a.writeAdminError(w, r, err)
+		return
+	}
+	views := make([]adminPromoCodeResponse, 0, len(promos))
+	for _, promo := range promos {
+		views = append(views, promoCodeView(promo))
+	}
+	writeJSON(w, http.StatusOK, adminPromotionsResponse{PromoCodes: views, NextCursor: next})
+}
+
+func (a *API) adminCreatePromoCode(w http.ResponseWriter, r *http.Request) {
+	service := a.adminService(w)
+	if service == nil {
+		return
+	}
+	user, ok := currentUser(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid session is required")
+		return
+	}
+	var req adminPromoCodeCreateRequest
+	if !a.decodeStrictJSONMax(w, r, &req, maxAdminPromoBodyBytes) {
+		return
+	}
+	if req.Points == nil || req.ActivateBefore == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "points and activate_before are required")
+		return
+	}
+	input := coreadmin.CreatePromoInput{Points: *req.Points, ActivateBefore: *req.ActivateBefore}
+	if req.ActivationLimit.Set {
+		value := req.ActivationLimit.Value
+		input.ActivationLimit = &value
+	}
+	promo, err := service.CreatePromoCode(r.Context(), user.ID, input)
+	if err != nil {
+		a.writeAdminError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, promoCodeView(promo))
+}
+
+func promoCodeView(promo domain.PromoCode) adminPromoCodeResponse {
+	return adminPromoCodeResponse{
+		ID:              promo.ID,
+		Code:            promo.Code,
+		Points:          promo.Points,
+		ActivateBefore:  domain.FormatPromoActivateBefore(promo.ActivateBefore),
+		ActivationLimit: promo.ActivationLimit,
+		ActivationsUsed: promo.ActivationsUsed,
+		CreatedAt:       promo.CreatedAt.UTC(),
+	}
 }
 
 func (a *API) adminPromote(w http.ResponseWriter, r *http.Request) {

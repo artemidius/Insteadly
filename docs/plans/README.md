@@ -173,6 +173,6 @@ existing account-lifecycle `status` field.
 
 | # | Stage | Branch | Plan | Status |
 |---|---|---|---|---|
-| 1 | Roles + admin access + Users tab: role/suspension, admin-only API and route, Account menu **Admin**, Users tab (user stats, suspend/unsuspend, promote/demote), admin balance always 1000, seed `ps.sborets@gmail.com` as admin | `feat/admin-users` | `docs/plans/admin-users.md` | ⏳ in progress |
+| 1 | Roles + admin access + Users tab: role/suspension, admin-only API and route, Account menu **Admin**, Users tab (user stats, suspend/unsuspend, promote/demote), admin balance always 1000, seed `ps.sborets@gmail.com` as admin | `feat/admin-users` | `docs/plans/admin-users.md` | ✅ merged [PR #75](https://github.com/artemidius/Insteadly/pull/75) (`005cfea`); deployed to `insteadly.org` 2026-12-30 (migration 0019, 47 tables, health version `005cfea`, target account seeded admin via operator CLI); Postgres-gated Go tests and backup-restore tests passed; CI skipped on owner instruction (queued platform backlog) |
 | 2 | Promotions tab: admin-only promo-code creation with points, activation limit (default 1) and activate-before date | `feat/admin-promotions` | `docs/plans/admin-promotions.md` | ⏳ pending |
 | 3 | Promo redemption on the payments section: validate code and expiry, respect activation limit, credit points/credits | `feat/promo-redemption` | `docs/plans/promo-redemption.md` | ⏳ pending |

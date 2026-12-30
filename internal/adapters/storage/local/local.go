@@ -115,7 +115,7 @@ func New(dir string) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("local storage: dir is required")
 	}
-	for _, sub := range []string{"orders", "blobs", "directory", "callcard", "credits", "notifications", "support", "dataprivacy"} {
+	for _, sub := range []string{"orders", "blobs", "directory", "callcard", "credits", "notifications", "support", "dataprivacy", "promo"} {
 		p := filepath.Join(dir, sub)
 		if err := os.MkdirAll(p, 0o750); err != nil {
 			return nil, fmt.Errorf("local storage: create %s: %w", p, err)

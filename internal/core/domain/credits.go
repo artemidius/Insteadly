@@ -73,12 +73,14 @@ type Purchase struct {
 	UpdatedAt               time.Time
 }
 
-// CreditLotSource distinguishes a purchased lot from an operator/pilot grant.
+// CreditLotSource distinguishes a purchased lot from an operator/pilot grant and a
+// future promo-code grant.
 type CreditLotSource string
 
 const (
 	CreditLotPurchase   CreditLotSource = "purchase"
 	CreditLotAdminGrant CreditLotSource = "admin_grant"
+	CreditLotPromo      CreditLotSource = "promo"
 )
 
 // CreditLot is one expiring grant of credits. Purchase lots have exactly one purchase;

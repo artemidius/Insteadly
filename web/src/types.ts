@@ -112,6 +112,27 @@ export interface AdminUsersResponse {
   next_cursor: string
 }
 
+export interface PromoCode {
+  id: string
+  code: string
+  points: number
+  activate_before: string
+  activation_limit: number
+  activations_used: number
+  created_at: string
+}
+
+export interface PromoCodesResponse {
+  promo_codes: PromoCode[]
+  next_cursor: string
+}
+
+export interface PromoCodeCreateInput {
+  points: number
+  activate_before: string
+  activation_limit?: number
+}
+
 export interface LegalDocumentVersion {
   document_id: string
   version: string

@@ -137,6 +137,42 @@ describe('AdminPage', () => {
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/v1/admin'))).toBe(false)
   })
 
+  it('switches from Users to Promotions and loads promo codes only then', async () => {
+    const adminCalls: string[] = []
+    renderAdmin(adminUser, (url) => {
+      adminCalls.push(url)
+      if (url.includes('/api/v1/admin/users')) return json(page())
+      if (url.includes('/api/v1/admin/promotions')) {
+        return json({
+          promo_codes: [
+            {
+              id: 'promo-1',
+              code: '0123456789AB',
+              points: 250,
+              activate_before: '2027-01-02',
+              activation_limit: 1,
+              activations_used: 0,
+              created_at: '2026-12-30T12:00:00Z',
+            },
+          ],
+          next_cursor: '',
+        })
+      }
+      return json({ error: { code: 'not_found', message: 'missing' } }, 404)
+    })
+    expect(await screen.findByRole('tab', { name: 'Users' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('admin@example.test')).toBeInTheDocument()
+    expect(adminCalls.some((url) => url.includes('/api/v1/admin/promotions'))).toBe(false)
+    fireEvent.click(screen.getByRole('tab', { name: 'Promotions' }))
+    expect(await screen.findByRole('heading', { name: 'Create a promo code' })).toBeInTheDocument()
+    expect(await screen.findByText('0123456789AB')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Promotions' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Users' })).toHaveAttribute('aria-selected', 'false')
+    expect(adminCalls.some((url) => url.includes('/api/v1/admin/promotions'))).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: 'Users' }))
+    expect(await screen.findByText('admin@example.test')).toBeInTheDocument()
+  })
+
   it('confirms an action, refetches and closes the confirmation', async () => {
     let mutations = 0
     const fetchMock = renderAdmin(adminUser, (url, init) => {

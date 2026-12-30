@@ -92,6 +92,9 @@ func (a *API) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/demote", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminDemote))))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/suspend", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminSuspend))))
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/unsuspend", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminUnsuspend))))
+	// Stage 2 admin promo-code creation and listing. No redemption/activation route.
+	mux.HandleFunc("GET /api/v1/admin/promotions", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminPromotions))))
+	mux.HandleFunc("POST /api/v1/admin/promotions", noSniffNoStore(a.requireAdminSession(a.rateLimited("account", a.adminCreatePromoCode))))
 
 	// Stage 3A directory routes: authenticated account only (phone not required). Search
 	// text is in the POST body, never in the URL or logs; no public directory route exists.

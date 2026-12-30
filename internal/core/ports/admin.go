@@ -25,4 +25,10 @@ type AdminStore interface {
 	// BootstrapAdmin grants the admin role only when no eligible admin exists. It is
 	// the documented recovery path and writes an operator-kind audit row.
 	BootstrapAdmin(ctx context.Context, actorLabel, reason string, targetID domain.UserID, at time.Time) (bool, error)
+	// CreatePromoCode atomically inserts one promo code and its audit row. A duplicate
+	// code returns ErrConflict; no promo or audit row is left behind on failure.
+	CreatePromoCode(ctx context.Context, promo domain.PromoCode, audit domain.OperatorAuditEvent) error
+	// ListPromoCodes returns promo codes newest first with a stable opaque cursor. It
+	// exposes no activation rows.
+	ListPromoCodes(ctx context.Context, limit int, cursor string) ([]domain.PromoCode, string, error)
 }

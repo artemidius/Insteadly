@@ -10,7 +10,7 @@ func TestExpectedMigrationSetAndTableCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpectedMigrationVersions: %v", err)
 	}
-	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
+	want := []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
 	if !reflect.DeepEqual(versions, want) {
 		t.Fatalf("compiled migration set = %v, want %v", versions, want)
 	}
@@ -23,8 +23,8 @@ func TestExpectedMigrationSetAndTableCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExpectedTableCount: %v", err)
 	}
-	if tables != 47 {
-		t.Fatalf("compiled table count = %d, want 47 (including schema_migrations)", tables)
+	if tables != 49 {
+		t.Fatalf("compiled table count = %d, want 49 (including schema_migrations)", tables)
 	}
 	for _, tc := range []struct {
 		versions []int
@@ -33,7 +33,9 @@ func TestExpectedMigrationSetAndTableCounts(t *testing.T) {
 		{versions: nil, tables: 0},
 		{versions: want[:15], tables: 44}, // production 1-16 baseline
 		{versions: want[:16], tables: 45},
-		{versions: want, tables: 47},
+		{versions: want[:17], tables: 47},
+		{versions: want[:18], tables: 47},
+		{versions: want, tables: 49},
 	} {
 		got, ok := ExpectedTableCountForVersions(tc.versions)
 		if !ok || got != tc.tables {
