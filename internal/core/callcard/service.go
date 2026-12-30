@@ -367,9 +367,8 @@ func (s *Service) market(ctx context.Context, marketID string) (domain.Market, e
 	if err != nil {
 		return domain.Market{}, catalogue.ErrMarketUnavailable
 	}
-	if err := snapshot.Validate(); err != nil {
-		return domain.Market{}, catalogue.ErrMarketUnavailable
-	}
+	// Enabled && DirectoryVerified below is the arrangement contract; the arrange overlay
+	// intentionally leaves call-engine gates false, which a full snapshot Validate rejects.
 	for _, m := range snapshot.Markets {
 		if m.ID == marketID {
 			if !m.Enabled || !m.Gates.DirectoryVerified {

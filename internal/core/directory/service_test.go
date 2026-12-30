@@ -127,6 +127,30 @@ func TestSearchFailsClosedWithoutGatedMarketOrReader(t *testing.T) {
 	}
 }
 
+func TestSearchWorksWithArrangeOverlayMarket(t *testing.T) {
+	ctx := context.Background()
+	embedded, err := catalogueembedded.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlaid := catalogue.WithArrangeMarket(embedded)
+	store, err := directoryfixture.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &directory.Service{Reader: store, Catalogue: overlaid, AllowSynthetic: true}
+	page, err := svc.Search(ctx, domain.DirectoryQuery{MarketID: "at-vienna"})
+	if err != nil {
+		t.Fatalf("arrange overlay search: %v", err)
+	}
+	if len(page.Practices) == 0 {
+		t.Fatal("arrange overlay market returned no practices")
+	}
+	if _, err := svc.Specialties(ctx, "at-vienna"); err != nil {
+		t.Fatalf("arrange overlay specialties: %v", err)
+	}
+}
+
 func TestImportValidationRejectsSyntheticAndIncompleteRecords(t *testing.T) {
 	store, err := directoryfixture.New()
 	if err != nil {
