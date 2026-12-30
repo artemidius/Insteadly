@@ -37,7 +37,7 @@ billing/SMS region and Google OAuth origins remain owner-verified external state
 |---|---|---|
 | Firebase web config + Admin credentials | Host may have a project/config, but this pass created and printed nothing. `firebase.credentials_configured`/Admin initialization must be checked by the owner. | Startup log shows `auth.mode=firebase`, environment `production`, `storage.provider=postgres`, `firebase.credentials_configured=true` (or deliberate ADC) and no secret values. |
 | Reviewed legal identity and legal versions | **Blocked** — shipped pages/identity are provisional | Owner/counsel-approved content and `legal.ready=true`; production legal gate passes. |
-| Production Postgres DSN, database and backup | **Blocked** — no production DSN/host arrangement was supplied | Fresh non-demo Postgres database, backup/restore readiness, migrations through `0018` (47 tables; baseline 1–16/44 before the owner-authorized window), restart drill. See [production-migration.md](production-migration.md) and [backup-restore.md](backup-restore.md). |
+| Production Postgres DSN, database and backup | **Blocked** — no production DSN/host arrangement was supplied | Fresh non-demo Postgres database, backup/restore readiness, migrations through `0020` (49 tables; baseline 1–16/44 before the owner-authorized window), restart drill. See [production-migration.md](production-migration.md) and [backup-restore.md](backup-restore.md). |
 | Google / email/password on the production origin | Partially configured; production-origin smoke not recorded | Real sign-in and email-action smoke on `https://insteadly.org`. |
 | Authorized domains / Google OAuth origins | **Unverified** | Firebase Authentication → Settings → Authorized domains and Google Cloud OAuth origins/redirect URIs match the production host/auth domain; confirm with real Google sign-in and an email-action link. |
 | Apple | **Blocked** — Apple provider configuration missing | Apple Developer Service ID/key/team + Firebase Apple provider, then a real Apple sign-in; production config currently refuses `apple`, so adding it also requires an intentional code change. |
@@ -69,7 +69,7 @@ billing/SMS region and Google OAuth origins remain owner-verified external state
 - **Postgres:** supply the production DSN/database/host arrangement and backup/restore
   readiness. Run the controlled migration path in
   [production-migration.md](production-migration.md) (baseline 1–16/44; compiled target
-  1–19/47) with a verified encrypted/off-site backup, confirm the exact applied set and
+  1–20/49) with a verified encrypted/off-site backup, confirm the exact applied set and
   table count, then run the production restart drill. Do not use the demo service to
   migrate or point old demo data at `insteadly_prod`; the demo mode selector is retired in
   the 7F PR2 code.

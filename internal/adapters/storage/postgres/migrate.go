@@ -147,8 +147,9 @@ func ExpectedMigrationVersions() ([]int, error) {
 // expectedTableCounts maps a compiled or production migration set to the exact number
 // of public base tables (including schema_migrations) that set produces. The production
 // baseline 1-16 created 44 tables; 0017 adds one, 0018 adds two. 0019 only adds columns to
-// users, so the 47-table count is unchanged. Keep this table and the embedded migrations
-// in lockstep; the migration tests fail when they drift.
+// users, so the 47-table count is unchanged. 0020 adds promo_codes and
+// promo_code_activations, taking the compiled count to 49. Keep this table and the
+// embedded migrations in lockstep; the migration tests fail when they drift.
 var expectedTableCounts = []struct {
 	versions []int
 	tables   int
@@ -158,6 +159,7 @@ var expectedTableCounts = []struct {
 	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}, tables: 45},
 	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, tables: 47},
 	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, tables: 47},
+	{versions: []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}, tables: 49},
 }
 
 func migrationSetKey(versions []int) string {

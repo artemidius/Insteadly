@@ -74,8 +74,8 @@ func TestStage7ECleanStoreAndTableCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("table count: %v", err)
 	}
-	if tables != wantTables || tables != 47 {
-		t.Fatalf("table count = %d, want %d (compiled expected 47)", tables, wantTables)
+	if tables != wantTables || tables != 49 {
+		t.Fatalf("table count = %d, want %d (compiled expected 49)", tables, wantTables)
 	}
 	counts, err := store.CleanStoreCounts(ctx)
 	if err != nil {

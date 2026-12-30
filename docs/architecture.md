@@ -806,10 +806,10 @@ sender are refused in production. `App.Start` starts the notification loop
 (idempotent sweeps + email worker) and `App.Close` stops it. The legacy
 `internal/core/notify` worker, SMS/patient-phone fallback and Order semantics are
 untouched. After 5A the applied set was `{1,2,4,5,6,7,8,9,10}`; version 3 stays absent.
-The compiled release now includes `0015`–`0019`; production's verified baseline remains
+The compiled release now includes `0015`–`0020`; production's verified baseline remains
 1–16/44 tables until the owner-authorized 7E migration window. Stage 7E PR4 adds the
 controlled operator path `cmd/insteadly-migrate` (`--check`, `--clean-store`, explicit
-`--apply`): it verifies the exact compiled migration set and table count (1–19/47 public
+`--apply`): it verifies the exact compiled migration set and table count (1–20/49 public
 base tables including `schema_migrations`), refuses unknown baselines and runs a
 read-only clean-store count check covering demo/test accounts, test-mode purchases,
 demo-seeded credits/requests/appointments/notifications and synthetic directory rows.

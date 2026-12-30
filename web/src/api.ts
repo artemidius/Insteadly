@@ -1,6 +1,9 @@
 import type {
   ApiErrorBody,
   AdminUsersResponse,
+  PromoCode,
+  PromoCodeCreateInput,
+  PromoCodesResponse,
   AssistantDraftResponse,
   CallCard,
   CallCardConfirmInput,
@@ -207,6 +210,19 @@ export const api = {
 
   adminUnsuspend(id: string): Promise<void> {
     return request<void>(`/api/v1/admin/users/${encodeURIComponent(id)}/unsuspend`, { method: 'POST' })
+  },
+
+  adminPromotions(limit = 25, cursor = ''): Promise<PromoCodesResponse> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return request<PromoCodesResponse>(`/api/v1/admin/promotions?${params.toString()}`)
+  },
+
+  adminCreatePromotion(input: PromoCodeCreateInput): Promise<PromoCode> {
+    return request<PromoCode>('/api/v1/admin/promotions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
   },
 
   listOrders(): Promise<Order[]> {

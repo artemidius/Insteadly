@@ -41,6 +41,22 @@ test('admin account menu reaches the Users tab and promotes another user', async
   await dialog.getByRole('button', { name: 'Promote' }).click()
   await expect(dialog).toBeHidden()
   await expect(row.getByRole('button', { name: 'Demote' })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Promotions' }).click()
+  await expect(page.getByRole('heading', { name: 'Create a promo code' })).toBeVisible()
+  await page.getByLabel('Points').fill('250')
+  await page.getByLabel('Activate before (UTC)').fill('2030-01-01')
+  await expect(page.getByLabel('Activation limit')).toHaveValue('1')
+  await page.getByRole('button', { name: 'Create promo code' }).click()
+  const success = page.getByRole('status').filter({ hasText: 'Promo code created' })
+  await expect(success).toBeVisible()
+  const code = (await success.locator('code').innerText()).trim()
+  expect(code).toMatch(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/)
+  const promoRow = page.getByRole('row').filter({ hasText: code })
+  await expect(promoRow).toBeVisible()
+  await expect(promoRow).toContainText('250')
+  await expect(promoRow).toContainText('2030-01-01')
+  await expect(promoRow).toContainText('0 / 1')
 })
 
 test('a non-admin account has no Admin menu item and is refused the route', async ({ page }) => {

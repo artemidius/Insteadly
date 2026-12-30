@@ -30,5 +30,5 @@ func TestProductionNotifyCLIDoesNotAutoMigrate(t *testing.T) {
 		t.Fatalf("production notify CLI on compiled store: %v", err)
 	}
 	_ = closer.Close()
-	pgtest.AssertState(t, compiled, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}, 47)
+	pgtest.AssertState(t, compiled, []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}, 49)
 }
