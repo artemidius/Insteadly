@@ -57,16 +57,20 @@ var (
 
 // Stage 3B credit/payment sentinels.
 var (
-	ErrPaymentsUnavailable = errors.New("payments unavailable")
-	ErrNotPurchasable      = errors.New("not purchasable")
-	ErrCreditsUnavailable  = errors.New("credits unavailable")
-	ErrInsufficientCredits = errors.New("insufficient credits")
-	ErrReservationState    = errors.New("reservation state conflict")
-	ErrLotNotActive        = errors.New("credit lot is not active")
-	ErrWithdrawalBlocked   = errors.New("withdrawal blocked by an open reservation or purchase state")
-	ErrWithdrawalState     = errors.New("withdrawal state conflict")
-	ErrWithdrawalsClosed   = errors.New("withdrawals are not approved")
-	ErrWithdrawalConfirm   = errors.New("withdrawal refund requires explicit confirmation")
+	ErrPaymentsUnavailable       = errors.New("payments unavailable")
+	ErrNotPurchasable            = errors.New("not purchasable")
+	ErrCreditsUnavailable        = errors.New("credits unavailable")
+	ErrInsufficientCredits       = errors.New("insufficient credits")
+	ErrReservationState          = errors.New("reservation state conflict")
+	ErrLotNotActive              = errors.New("credit lot is not active")
+	ErrWithdrawalBlocked         = errors.New("withdrawal blocked by an open reservation or purchase state")
+	ErrWithdrawalState           = errors.New("withdrawal state conflict")
+	ErrWithdrawalsClosed         = errors.New("withdrawals are not approved")
+	ErrWithdrawalConfirm         = errors.New("withdrawal refund requires explicit confirmation")
+	ErrPromoCodeInvalid          = errors.New("promo code is not valid")
+	ErrPromoCodeExpired          = errors.New("promo code has expired")
+	ErrPromoCodeExhausted        = errors.New("promo code activation limit reached")
+	ErrPromoCodeAlreadyActivated = errors.New("promo code already activated by this user")
 	// ErrRefundNotSubmitted marks a definitive refund-create failure that happened before
 	// any provider refund-create request was sent (local validation, PaymentIntent read or a
 	// provider 4xx rejection). The durable attempt may be marked failed so the operator can

@@ -74,7 +74,7 @@ type Purchase struct {
 }
 
 // CreditLotSource distinguishes a purchased lot from an operator/pilot grant and a
-// future promo-code grant.
+// promo-code grant.
 type CreditLotSource string
 
 const (
@@ -82,6 +82,25 @@ const (
 	CreditLotAdminGrant CreditLotSource = "admin_grant"
 	CreditLotPromo      CreditLotSource = "promo"
 )
+
+// Promo credits are global across markets. The reserved sentinel is the only global
+// market representation; purchased and admin-granted lots stay market/timezone scoped.
+const (
+	PromoGlobalMarketID       = "*"
+	PromoGlobalMarketTimezone = "UTC"
+)
+
+// CreditLotEligibleForMarket is the single eligibility rule for a request market: a
+// market-scoped lot matches its own market, and a global promo lot matches every market.
+func CreditLotEligibleForMarket(lot CreditLot, requestMarketID string) bool {
+	if requestMarketID == "" {
+		return false
+	}
+	if lot.MarketID == requestMarketID {
+		return true
+	}
+	return lot.MarketID == PromoGlobalMarketID && lot.MarketTimezone == PromoGlobalMarketTimezone
+}
 
 // CreditLot is one expiring grant of credits. Purchase lots have exactly one purchase;
 // admin grants have an explicit expiry, actor and reason.

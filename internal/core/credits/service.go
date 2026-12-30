@@ -306,7 +306,7 @@ func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (CheckoutResul
 		return CheckoutResult{}, err
 	}
 	market, ok := marketByID(snapshot, in.MarketID)
-	if !ok {
+	if !ok || market.ID == domain.PromoGlobalMarketID {
 		return CheckoutResult{}, ports.ErrNotPurchasable
 	}
 	var offer *domain.PackOffer
@@ -793,7 +793,7 @@ func (s *Service) Reserve(ctx context.Context, in ReserveInput) (domain.CreditRe
 			return lots[i].ID < lots[j].ID
 		})
 		for _, lot := range lots {
-			if lot.MarketID != req.MarketID {
+			if !domain.CreditLotEligibleForMarket(lot, req.MarketID) {
 				continue
 			}
 			if lot.PurchaseID != nil && heldPurchases[*lot.PurchaseID] {
@@ -1054,7 +1054,8 @@ func (s *Service) ReleaseTx(ctx context.Context, tx ports.CreditTx, in ReleaseIn
 // GrantAdmin creates an admin/pilot lot with explicit expiry and audit fields.
 func (s *Service) GrantAdmin(ctx context.Context, in AdminGrantInput) (domain.CreditLot, error) {
 	if in.UserID == "" || in.Credits <= 0 || strings.TrimSpace(in.MarketID) == "" ||
-		strings.TrimSpace(in.MarketTimezone) == "" || in.ExpiresAt.IsZero() {
+		strings.TrimSpace(in.MarketTimezone) == "" || in.ExpiresAt.IsZero() ||
+		in.MarketID == domain.PromoGlobalMarketID {
 		return domain.CreditLot{}, ports.ErrInvalidInput
 	}
 	if err := requireAudit(in.Actor, in.Reason, in.IdempotencyKey); err != nil {

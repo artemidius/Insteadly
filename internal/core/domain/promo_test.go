@@ -68,3 +68,80 @@ func TestNewPromoCodeUsesCrockfordBase32LengthAndAlphabet(t *testing.T) {
 		t.Fatal("generator produced no variation")
 	}
 }
+
+func TestNormalizePromoCodeAcceptsSeparatorsAndRejectsAmbiguity(t *testing.T) {
+	for _, input := range []string{
+		"0123456789AB", "  0123-4567-89ab  ", "0123 4567\n89\tAB",
+		"0123\r\n4567-89ab",
+	} {
+		got, ok := NormalizePromoCode(input)
+		if !ok || got != "0123456789AB" {
+			t.Errorf("NormalizePromoCode(%q) = %q, %v; want 0123456789AB, true", input, got, ok)
+		}
+	}
+	for _, input := range []string{
+		"", "   ", "0123456789A", "0123456789ABC", "0123456789A!",
+		"0123456789IL", "0123456789OU", "0123456789aI", strings.Repeat("A", 65),
+	} {
+		if got, ok := NormalizePromoCode(input); ok || got != "" {
+			t.Errorf("NormalizePromoCode(%q) = %q, %v; want invalid", input, got, ok)
+		}
+	}
+}
+
+func TestPromoCreditLotUsesGlobalSentinelAndFixedGrantFields(t *testing.T) {
+	now := time.Date(2028, 2, 29, 10, 0, 0, 0, time.UTC)
+	promo := PromoCode{ID: "promo-1", Points: 25}
+	expires := time.Date(2029, 3, 1, 0, 0, 0, 0, time.UTC)
+	lot, err := NewPromoCreditLot(domainUserForTest("user-1"), promo, now, expires)
+	if err != nil {
+		t.Fatalf("NewPromoCreditLot: %v", err)
+	}
+	if lot.Source != CreditLotPromo || lot.PurchaseID != nil || lot.OfferID != "" || lot.OfferVersion != "" ||
+		lot.MarketID != PromoGlobalMarketID || lot.MarketTimezone != PromoGlobalMarketTimezone ||
+		lot.CreditsGranted != 25 || !lot.ExpiresAt.Equal(expires) ||
+		lot.GrantedBy != PromoGrantActor || lot.GrantReason != PromoGrantReason {
+		t.Fatalf("promo lot = %+v", lot)
+	}
+	if err := ValidatePromoCreditLot(lot, now); err != nil {
+		t.Fatalf("ValidatePromoCreditLot: %v", err)
+	}
+	bad := lot
+	bad.MarketID = "at-vienna"
+	if err := ValidatePromoCreditLot(bad, now); err == nil {
+		t.Fatal("market-scoped promo lot was accepted")
+	}
+	bad = lot
+	bad.PurchaseID = new(PurchaseID)
+	*bad.PurchaseID = "purchase-1"
+	if err := ValidatePromoCreditLot(bad, now); err == nil {
+		t.Fatal("promo lot with a purchase was accepted")
+	}
+	bad = lot
+	if err := ValidatePromoCreditLot(bad, expires); err == nil {
+		t.Fatal("promo lot with an equal expiry was accepted")
+	}
+}
+
+func TestCreditLotEligibilityIsTheSingleGlobalMarketRule(t *testing.T) {
+	global := CreditLot{MarketID: PromoGlobalMarketID, MarketTimezone: PromoGlobalMarketTimezone}
+	if !CreditLotEligibleForMarket(global, "at-vienna") || !CreditLotEligibleForMarket(global, "de-berlin") {
+		t.Fatal("global promo lot was not eligible from another market")
+	}
+	if CreditLotEligibleForMarket(global, "") {
+		t.Fatal("global promo lot was eligible for an empty request market")
+	}
+	scoped := CreditLot{MarketID: "at-vienna", MarketTimezone: "Europe/Vienna"}
+	if !CreditLotEligibleForMarket(scoped, "at-vienna") {
+		t.Fatal("market-scoped lot was not eligible for its own market")
+	}
+	if CreditLotEligibleForMarket(scoped, "de-berlin") {
+		t.Fatal("market-scoped lot crossed markets")
+	}
+	fakeGlobal := CreditLot{MarketID: PromoGlobalMarketID, MarketTimezone: "Europe/Vienna"}
+	if CreditLotEligibleForMarket(fakeGlobal, "de-berlin") {
+		t.Fatal("lot with only the global market id was treated as global")
+	}
+}
+
+func domainUserForTest(id string) UserID { return UserID(id) }

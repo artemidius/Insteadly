@@ -95,10 +95,24 @@ function installFetch(
     withdrawalsAvailable?: boolean
     withdrawals?: Record<string, unknown>[]
     purchases?: (typeof purchase)[]
+    promoStatus?: number
+    promoErrorCode?: string
+    promoResponse?: { credits_granted: number; expires_at: string }
+    promoDelay?: Promise<void>
   } = {},
 ) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
+    if (url.endsWith('/api/v1/credits/promo')) {
+      if (options.promoDelay) await options.promoDelay
+      if (options.promoStatus) {
+        return json(
+          { error: { code: options.promoErrorCode ?? 'promo_code_invalid', message: 'stable message' } },
+          options.promoStatus,
+        )
+      }
+      return json(options.promoResponse ?? { credits_granted: 250, expires_at: '2027-01-02T00:00:00Z' })
+    }
     if (url.endsWith('/api/v1/public/client-config')) {
       return json({
         locales: [{ code: 'en', dir: 'ltr', reviewed: true }],
@@ -523,5 +537,124 @@ describe('CreditsPage', () => {
     renderCredits()
     expect(await screen.findByText('Call-pack checkout is not enabled in this deployment.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Buy' })).not.toBeInTheDocument()
+  })
+
+  it('renders the promo redemption section on the existing credits page', async () => {
+    installFetch()
+    renderCredits()
+    expect(await screen.findByRole('heading', { name: 'Promo code' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Promo code' })).toBeInTheDocument()
+    expect(screen.getByText('The code is checked by the server. Its points become spendable credits.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply code' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Apply code' })).toHaveAttribute('type', 'submit')
+  })
+
+  it('applies a promo code once, shows points and expiry, clears the input and refreshes credits', async () => {
+    const fetchMock = installFetch()
+    const consoleSpies = [
+      vi.spyOn(console, 'log'),
+      vi.spyOn(console, 'info'),
+      vi.spyOn(console, 'warn'),
+      vi.spyOn(console, 'error'),
+    ]
+    try {
+      renderCredits()
+      const input = await screen.findByRole('textbox', { name: 'Promo code' })
+      fireEvent.change(input, { target: { value: ' 0123-4567-89ab ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Apply code' }))
+      const status = await screen.findByRole('status')
+      expect(status).toHaveTextContent('Promo code applied: 250 credits added.')
+      expect(status).toHaveTextContent('2027')
+      await waitFor(() => expect(screen.getByRole('textbox', { name: 'Promo code' })).toHaveValue(''))
+      const promoCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/v1/credits/promo'))
+      expect(promoCall).toBeTruthy()
+      expect(JSON.parse(String(promoCall?.[1]?.body))).toEqual({ code: '0123-4567-89ab' })
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/credits/balance')).length,
+      ).toBeGreaterThanOrEqual(2)
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/credits/ledger')).length,
+      ).toBeGreaterThanOrEqual(2)
+      expect(window.location.href).not.toContain('0123456789AB')
+      expect(window.location.href).not.toContain('0123-4567-89ab')
+      for (const storage of [window.localStorage, window.sessionStorage]) {
+        for (let i = 0; i < storage.length; i++) {
+          const key = storage.key(i) ?? ''
+          expect(storage.getItem(key) ?? '').not.toContain('0123456789AB')
+        }
+      }
+      expect(document.body.textContent).not.toContain('0123456789AB')
+      for (const spy of consoleSpies) {
+        expect(spy.mock.calls.flat().map(String).join(' ')).not.toContain('0123456789AB')
+      }
+    } finally {
+      consoleSpies.forEach((spy) => spy.mockRestore())
+    }
+  })
+
+  it.each([
+    {
+      code: 'promo_code_invalid',
+      status: 422,
+      message: 'This promo code is not valid. Check the code and try again.',
+      refreshes: false,
+    },
+    { code: 'promo_code_expired', status: 422, message: 'This promo code has expired.', refreshes: false },
+    {
+      code: 'promo_code_exhausted',
+      status: 409,
+      message: 'This promo code has reached its activation limit.',
+      refreshes: false,
+    },
+    {
+      code: 'promo_code_already_activated',
+      status: 409,
+      message: 'You have already activated this promo code.',
+      refreshes: true,
+    },
+    { code: 'internal', status: 500, message: 'The promo code could not be applied. Try again.', refreshes: false },
+  ])('maps $code to a stable message without echoing the code', async ({ code, status, message, refreshes }) => {
+    const fetchMock = installFetch({ promoStatus: status, promoErrorCode: code })
+    renderCredits()
+    const input = await screen.findByRole('textbox', { name: 'Promo code' })
+    fireEvent.change(input, { target: { value: ' 0123-4567-89ab ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply code' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('0123456789AB')
+    expect(document.body.textContent).not.toContain('0123-4567-89ab')
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/credits/promo'))).toHaveLength(1)
+    const balanceCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/api/v1/credits/balance'),
+    ).length
+    expect(balanceCalls).toBe(refreshes ? 2 : 1)
+  })
+
+  it('disables submit while the request is in flight and ignores duplicate clicks', async () => {
+    let release: () => void = () => {}
+    const promoDelay = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const fetchMock = installFetch({ promoDelay })
+    renderCredits()
+    const input = await screen.findByRole('textbox', { name: 'Promo code' })
+    fireEvent.change(input, { target: { value: '0123456789AB' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply code' }))
+    const submitting = await screen.findByRole('button', { name: 'Applying…' })
+    expect(submitting).toBeDisabled()
+    fireEvent.click(submitting)
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/credits/promo'))).toHaveLength(1)
+    release()
+    expect(await screen.findByRole('status')).toHaveTextContent('Promo code applied')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply code' })).toBeEnabled())
+  })
+
+  it('requires a promo code and makes no API call for blank input', async () => {
+    const fetchMock = installFetch()
+    renderCredits()
+    const input = await screen.findByRole('textbox', { name: 'Promo code' })
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply code' }))
+    expect(await screen.findByText('Enter a promo code.')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/v1/credits/promo'))).toHaveLength(0)
   })
 })

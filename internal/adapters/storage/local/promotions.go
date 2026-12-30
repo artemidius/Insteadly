@@ -17,11 +17,19 @@ import (
 )
 
 type promoState struct {
-	PromoCodes map[string]domain.PromoCode `json:"promo_codes"`
+	PromoCodes  map[string]domain.PromoCode           `json:"promo_codes"`
+	Activations map[string]domain.PromoCodeActivation `json:"activations,omitempty"`
 }
 
 func emptyPromoState() *promoState {
-	return &promoState{PromoCodes: map[string]domain.PromoCode{}}
+	return &promoState{
+		PromoCodes:  map[string]domain.PromoCode{},
+		Activations: map[string]domain.PromoCodeActivation{},
+	}
+}
+
+func promoActivationKey(promoID string, userID domain.UserID) string {
+	return promoID + "\x00" + string(userID)
 }
 
 func (s *Store) promoStatePath() string { return filepath.Join(s.dir, "promo", "state.json") }
@@ -42,6 +50,9 @@ func (s *Store) loadPromoState() (*promoState, error) {
 	}
 	if state.PromoCodes == nil {
 		state.PromoCodes = map[string]domain.PromoCode{}
+	}
+	if state.Activations == nil {
+		state.Activations = map[string]domain.PromoCodeActivation{}
 	}
 	return state, nil
 }
@@ -148,4 +159,135 @@ func (s *Store) ListPromoCodes(ctx context.Context, limit int, cursor string) ([
 		next = strconv.FormatInt(last.CreatedAt.UnixNano(), 10) + ":" + last.ID
 	}
 	return out, next, nil
+}
+
+// RedeemPromo is the local single-process approximation of the Postgres redemption
+// transaction. It holds the existing support and credit locks and persists only when the
+// whole grant succeeds; a failed later write restores the prior state files.
+func (s *Store) RedeemPromo(ctx context.Context, in ports.PromoRedemptionRequest) (ports.PromoRedemptionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	if in.UserID == "" || in.Code == "" || in.Now == nil || in.Build == nil {
+		return ports.PromoRedemptionResult{}, ports.ErrInvalidInput
+	}
+	s.supportMu.Lock()
+	defer s.supportMu.Unlock()
+	s.creditsMu.Lock()
+	defer s.creditsMu.Unlock()
+	promoState, err := s.loadPromoState()
+	if err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	creditState, err := s.loadCreditState()
+	if err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	oldPromo, err := json.Marshal(promoState)
+	if err != nil {
+		return ports.PromoRedemptionResult{}, fmt.Errorf("local promo: snapshot state: %w", err)
+	}
+	oldCredit, err := json.Marshal(creditState)
+	if err != nil {
+		return ports.PromoRedemptionResult{}, fmt.Errorf("local credits: snapshot state: %w", err)
+	}
+
+	var promo domain.PromoCode
+	found := false
+	for _, candidate := range promoState.PromoCodes {
+		if candidate.Code == in.Code {
+			promo, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeInvalid
+	}
+	if _, ok := promoState.Activations[promoActivationKey(promo.ID, in.UserID)]; ok {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+	}
+	key := domain.PromoActivationLedgerKey(promo.ID, in.UserID)
+	for _, entry := range creditState.Ledger {
+		if entry.IdempotencyKey == key {
+			return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+		}
+	}
+	now := in.Now().UTC()
+	if !domain.PromoActivationOpen(promo.ActivateBefore, now) {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeExpired
+	}
+	if promo.ActivationsUsed >= promo.ActivationLimit {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeExhausted
+	}
+	promo.ActivationsUsed++
+	promoState.PromoCodes[promo.ID] = promo
+	plan, err := in.Build(now, promo)
+	if err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	if !promoRedemptionPlanMatches(in.UserID, promo.ID, key, plan) {
+		return ports.PromoRedemptionResult{}, ports.ErrInvalidInput
+	}
+	if _, ok := creditState.Lots[plan.Lot.ID]; ok {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+	}
+	if _, ok := creditState.Ledger[plan.Ledger.ID]; ok {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+	}
+	for _, entry := range creditState.Ledger {
+		if entry.IdempotencyKey == plan.Ledger.IdempotencyKey {
+			return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+		}
+	}
+	if _, ok := promoState.Activations[promoActivationKey(plan.Activation.PromoCodeID, plan.Activation.UserID)]; ok {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+	}
+	creditState.Lots[plan.Lot.ID] = plan.Lot
+	creditState.Ledger[plan.Ledger.ID] = plan.Ledger
+	promoState.Activations[promoActivationKey(promo.ID, in.UserID)] = plan.Activation
+
+	if err := s.saveCreditState(creditState); err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	if err := s.savePromoState(promoState); err != nil {
+		if restoreErr := s.restoreCreditStateBytes(oldCredit); restoreErr != nil {
+			return ports.PromoRedemptionResult{}, fmt.Errorf("local promo: save promo: %v; restore credit: %w", err, restoreErr)
+		}
+		return ports.PromoRedemptionResult{}, err
+	}
+	if err := s.appendOperatorAuditLocked(plan.Audit); err != nil {
+		restorePromoErr := s.restorePromoStateBytes(oldPromo)
+		restoreCreditErr := s.restoreCreditStateBytes(oldCredit)
+		if restorePromoErr != nil || restoreCreditErr != nil {
+			return ports.PromoRedemptionResult{}, fmt.Errorf("local promo: append audit: %v; restore promo: %v; restore credit: %v",
+				err, restorePromoErr, restoreCreditErr)
+		}
+		return ports.PromoRedemptionResult{}, err
+	}
+	return ports.PromoRedemptionResult{Promo: promo, Plan: plan}, nil
+}
+
+func (s *Store) restoreCreditStateBytes(data []byte) error {
+	return writeAtomic(s.creditPath(), 0o600, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+func (s *Store) restorePromoStateBytes(data []byte) error {
+	return writeAtomic(s.promoStatePath(), 0o600, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+func promoRedemptionPlanMatches(userID domain.UserID, promoID, key string, plan ports.PromoRedemptionPlan) bool {
+	return plan.Lot.UserID == userID &&
+		plan.Activation.PromoCodeID == promoID &&
+		plan.Activation.UserID == userID &&
+		plan.Activation.CreditLotID == plan.Lot.ID &&
+		plan.Ledger.UserID == userID &&
+		plan.Ledger.LotID == plan.Lot.ID &&
+		plan.Ledger.IdempotencyKey == key &&
+		plan.Audit.SubjectID == promoID
 }

@@ -87,6 +87,27 @@ describe('i18n', () => {
     }
   })
 
+  it('defines the reviewed credits promo strings', () => {
+    const messages = reviewedCatalogs.en.messages
+    for (const key of [
+      'credits_source_promo',
+      'credits_promo_title',
+      'credits_promo_label',
+      'credits_promo_helper',
+      'credits_promo_submit',
+      'credits_promo_submitting',
+      'credits_promo_required',
+      'credits_promo_success',
+      'credits_promo_invalid',
+      'credits_promo_expired',
+      'credits_promo_exhausted',
+      'credits_promo_already_activated',
+      'credits_promo_error',
+    ]) {
+      expect(messages[key], key).toBeTruthy()
+    }
+  })
+
   it('ignores server locales without a compiled reviewed catalog', () => {
     window.localStorage.setItem('insteadly.locale.v1', 'de')
     render(

@@ -535,6 +535,15 @@ export interface CreditsCheckoutResponse {
   purchase_id: string
 }
 
+export interface CreditsPromoRedeemInput {
+  code: string
+}
+
+export interface CreditsPromoRedeemResponse {
+  credits_granted: number
+  expires_at: string
+}
+
 export interface CreditLot {
   id: string
   purchase_id?: string

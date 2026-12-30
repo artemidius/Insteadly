@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/artemidius/insteadly/internal/core/domain"
@@ -115,4 +116,131 @@ func (s *Store) ListPromoCodes(ctx context.Context, limit int, cursor string) ([
 		next = strconv.FormatInt(last.CreatedAt.UnixNano(), 10) + ":" + last.ID
 	}
 	return out, next, nil
+}
+
+// RedeemPromo runs one locked user+promo transaction. The promo row lock serializes the
+// last-slot race; the primary key and the deterministic ledger key are the durable replay
+// fences. Any failure or conflict rolls back the slot claim and every row.
+func (s *Store) RedeemPromo(ctx context.Context, in ports.PromoRedemptionRequest) (ports.PromoRedemptionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	if in.UserID == "" || in.Code == "" || in.Now == nil || in.Build == nil {
+		return ports.PromoRedemptionResult{}, ports.ErrInvalidInput
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var lockedUser string
+	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, string(in.UserID)).Scan(&lockedUser); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: user %s: %w", in.UserID, ports.ErrNotFound)
+		}
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: lock user: %w", err)
+	}
+	var (
+		promo      domain.PromoCode
+		id, code   string
+		createdBy  string
+		activateAt time.Time
+		createdAt  time.Time
+	)
+	if err := tx.QueryRow(ctx, `SELECT `+promoCodeColumns+` FROM promo_codes WHERE code = $1 FOR UPDATE`,
+		in.Code).Scan(&id, &code, &promo.Points, &activateAt, &promo.ActivationLimit,
+		&promo.ActivationsUsed, &createdBy, &createdAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.PromoRedemptionResult{}, ports.ErrPromoCodeInvalid
+		}
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: lock promo code: %w", err)
+	}
+	promo.ID = id
+	promo.Code = code
+	promo.ActivateBefore = activateAt.UTC()
+	promo.CreatedBy = domain.UserID(createdBy)
+	promo.CreatedAt = createdAt.UTC()
+
+	var activated bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM promo_code_activations WHERE promo_code_id = $1 AND user_id = $2)`,
+		promo.ID, string(in.UserID)).Scan(&activated); err != nil {
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: find promo activation: %w", err)
+	}
+	if activated {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+	}
+	key := domain.PromoActivationLedgerKey(promo.ID, in.UserID)
+	var ledgerExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM credit_ledger_entries WHERE idempotency_key = $1)`, key).Scan(&ledgerExists); err != nil {
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: find promo ledger fence: %w", err)
+	}
+	if ledgerExists {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+	}
+	now := in.Now().UTC()
+	if !domain.PromoActivationOpen(promo.ActivateBefore, now) {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeExpired
+	}
+	tag, err := tx.Exec(ctx, `UPDATE promo_codes SET activations_used = activations_used + 1
+		WHERE id = $1 AND activations_used < activation_limit AND activate_before > $2`,
+		promo.ID, now)
+	if err != nil {
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: claim promo activation: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ports.PromoRedemptionResult{}, ports.ErrPromoCodeExhausted
+	}
+	promo.ActivationsUsed++
+	plan, err := in.Build(now, promo)
+	if err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	if !promoPlanMatches(in.UserID, promo.ID, key, plan) {
+		return ports.PromoRedemptionResult{}, ports.ErrInvalidInput
+	}
+	creditTx := &postgresCreditTx{ctx: ctx, tx: tx, userID: in.UserID}
+	if err := creditTx.InsertLot(plan.Lot); err != nil {
+		if errors.Is(err, ports.ErrConflict) {
+			return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+		}
+		return ports.PromoRedemptionResult{}, err
+	}
+	if err := creditTx.InsertLedger(plan.Ledger); err != nil {
+		if errors.Is(err, ports.ErrConflict) {
+			return ports.PromoRedemptionResult{}, ports.ErrPromoCodeAlreadyActivated
+		}
+		return ports.PromoRedemptionResult{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO promo_code_activations
+		(promo_code_id, user_id, activated_at, credit_lot_id) VALUES ($1,$2,$3,$4)`,
+		plan.Activation.PromoCodeID, string(plan.Activation.UserID),
+		plan.Activation.ActivatedAt.UTC(), string(plan.Activation.CreditLotID)); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return ports.PromoRedemptionResult{}, fmt.Errorf("%w: %s", ports.ErrPromoCodeAlreadyActivated, pgErr.ConstraintName)
+		}
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: insert promo activation: %w", err)
+	}
+	if err := insertOperatorAudit(ctx, tx, plan.Audit); err != nil {
+		return ports.PromoRedemptionResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ports.PromoRedemptionResult{}, fmt.Errorf("postgres: commit promo redemption: %w", err)
+	}
+	return ports.PromoRedemptionResult{Promo: promo, Plan: plan}, nil
+}
+
+// promoPlanMatches guards the core-built rows against a mismatched user/promo/key so a
+// store bug cannot attach a grant to the wrong activation.
+func promoPlanMatches(userID domain.UserID, promoID, key string, plan ports.PromoRedemptionPlan) bool {
+	return plan.Lot.UserID == userID &&
+		plan.Activation.PromoCodeID == promoID &&
+		plan.Activation.UserID == userID &&
+		plan.Activation.CreditLotID == plan.Lot.ID &&
+		plan.Ledger.UserID == userID &&
+		plan.Ledger.LotID == plan.Lot.ID &&
+		plan.Ledger.IdempotencyKey == key &&
+		plan.Audit.SubjectID == promoID
 }

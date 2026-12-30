@@ -13,6 +13,8 @@ import type {
   CreditWithdrawalRequest,
   CreditsCheckoutInput,
   CreditsCheckoutResponse,
+  CreditsPromoRedeemInput,
+  CreditsPromoRedeemResponse,
   CreditsPacksResponse,
   CallCardFields,
   CallCardRequirements,
@@ -456,6 +458,13 @@ export const api = {
 
   creditsCheckout(input: CreditsCheckoutInput): Promise<CreditsCheckoutResponse> {
     return request<CreditsCheckoutResponse>('/api/v1/credits/checkout', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  creditsRedeemPromo(input: CreditsPromoRedeemInput): Promise<CreditsPromoRedeemResponse> {
+    return request<CreditsPromoRedeemResponse>('/api/v1/credits/promo', {
       method: 'POST',
       body: JSON.stringify(input),
     })
