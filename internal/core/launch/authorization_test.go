@@ -73,6 +73,36 @@ func TestAuthorizationValidSyntheticFixture(t *testing.T) {
 	}
 }
 
+func TestAuthorizationAcceptsArrangeCallsScope(t *testing.T) {
+	checkoutOnly := validAuthorization()
+	if !checkoutOnly.CheckoutOnly() || checkoutOnly.ArrangeCalls() {
+		t.Fatalf("checkout-only scope predicates: checkout=%v arrange=%v", checkoutOnly.CheckoutOnly(), checkoutOnly.ArrangeCalls())
+	}
+	arrange := validAuthorization()
+	arrange.Scope = ScopeArrangeCalls
+	if err := arrange.Validate(); err != nil {
+		t.Fatalf("valid arrange-calls authorization rejected: %v", err)
+	}
+	if !arrange.ArrangeCalls() || arrange.CheckoutOnly() {
+		t.Fatalf("arrange scope predicates: checkout=%v arrange=%v", arrange.CheckoutOnly(), arrange.ArrangeCalls())
+	}
+	path := filepath.Join(t.TempDir(), "arrange.json")
+	data, err := json.Marshal(arrange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadAuthorization(path)
+	if err != nil {
+		t.Fatalf("arrange-calls authorization not loaded: %v", err)
+	}
+	if !loaded.ArrangeCalls() || loaded.Scope != ScopeArrangeCalls {
+		t.Fatalf("loaded arrange scope = %q", loaded.Scope)
+	}
+}
+
 func TestLoadAuthorizationIsStrictAndExplicit(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {

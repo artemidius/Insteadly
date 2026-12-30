@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { api, errorMessage } from '../api'
 import { useAuth } from '../auth/AuthProvider'
@@ -8,6 +8,7 @@ import { useRouter } from '../router'
 import { PageHeader } from '../shell/AppShell'
 import type { CallRequest } from '../types'
 import { outcomeLabel, requestStatusLabel } from './labels'
+import { REQUEST_TABS, groupRequests, type RequestTab } from './requestTabs'
 
 export function RequestsPage() {
   const { t, formatDateTime } = useI18n()
@@ -17,6 +18,9 @@ export function RequestsPage() {
   const [requests, setRequests] = useState<CallRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<RequestTab>('upcoming')
+  const groups = useMemo(() => groupRequests(requests), [requests])
+  const activeRequests = groups[activeTab]
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -59,10 +63,28 @@ export function RequestsPage() {
               </button>
             </div>
           )}
+          {!loading && !error && (
+            <div role="tablist" aria-label={t('requests_tabs_label')}>
+              {REQUEST_TABS.map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab}
+                  onClick={() => setActiveTab(tab)}
+                >
+                  {t(`requests_tab_${tab}`)}
+                </button>
+              ))}
+            </div>
+          )}
           {!loading && !error && requests.length === 0 && <p>{t('requests_empty')}</p>}
-          {requests.length > 0 && (
+          {!loading && !error && requests.length > 0 && activeRequests.length === 0 && (
+            <p>{t('requests_tab_empty')}</p>
+          )}
+          {requests.length > 0 && activeRequests.length > 0 && (
             <ul className="result-list">
-              {requests.map((request) => (
+              {activeRequests.map((request) => (
                 <li key={request.id} className="result-card">
                   <h2>{request.target.mode === 'specific_practice' ? t('cards_target_specific') : t('cards_target_any')}</h2>
                   <dl>

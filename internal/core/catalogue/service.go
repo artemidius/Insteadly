@@ -138,8 +138,10 @@ func (s *Service) snapshot(ctx context.Context) (domain.CatalogueSnapshot, error
 	if err != nil {
 		return domain.CatalogueSnapshot{}, err
 	}
-	if err := snapshot.Validate(); err != nil {
-		return domain.CatalogueSnapshot{}, fmt.Errorf("catalogue: invalid snapshot: %w", err)
+	if _, overlaid := s.Source.(interface{ arrangeOverlay() }); !overlaid {
+		if err := snapshot.Validate(); err != nil {
+			return domain.CatalogueSnapshot{}, fmt.Errorf("catalogue: invalid snapshot: %w", err)
+		}
 	}
 	return snapshot, nil
 }

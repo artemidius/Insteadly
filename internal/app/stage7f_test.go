@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	catalogueembedded "github.com/artemidius/insteadly/internal/adapters/catalogue/embedded"
 	"github.com/artemidius/insteadly/internal/core/config"
 	"github.com/artemidius/insteadly/internal/core/launch"
 	"github.com/artemidius/insteadly/internal/publicsite"
@@ -101,6 +102,20 @@ func writeLaunchAuthorizationValue(t *testing.T, authorization *launch.Authoriza
 // withSyntheticTemporaryPublication substitutes the content gate and production store
 // gate so the app composition can be exercised with the shipped provisional content. The
 // concrete legal content and publication gate keep their own tests.
+// launchArrangeAuthorization is the otherwise-valid temporary record under the
+// arrange-calls scope.
+func launchArrangeAuthorization(t *testing.T, covered bool) *launch.Authorization {
+	t.Helper()
+	authorization := launchAuthorization(t, covered)
+	authorization.Scope = launch.ScopeArrangeCalls
+	return authorization
+}
+
+func writeArrangeLaunchAuthorization(t *testing.T, covered bool) string {
+	t.Helper()
+	return writeLaunchAuthorizationValue(t, launchArrangeAuthorization(t, covered))
+}
+
 func withSyntheticTemporaryPublication(t *testing.T) {
 	t.Helper()
 	oldApply := applyTemporaryPublication
@@ -368,15 +383,21 @@ func TestStage7FTemporaryScopeSetsNoCallWorkersAndNeedsPreCallNoticeForLive(t *t
 		_ = a.Close(ctx)
 		_ = a.CloseStorage()
 	})
-	if !a.TemporaryCheckoutOnly || a.CallsRunner != nil || a.CallsAgent != nil || a.Transcript != nil {
+	if !a.CheckoutOnly || a.CallsRunner != nil || a.CallsAgent != nil || a.Transcript != nil {
 		t.Fatalf("temporary scope workers: flag=%v runner=%v agent=%v transcript=%v",
-			a.TemporaryCheckoutOnly, a.CallsRunner, a.CallsAgent, a.Transcript)
+			a.CheckoutOnly, a.CallsRunner, a.CallsAgent, a.Transcript)
 	}
 	if a.Calls != nil && a.Calls.Runner != nil {
 		t.Fatal("temporary scope constructed a call runner")
 	}
 	if a.CallConsent != nil {
 		t.Fatal("temporary scope wired a call-consent source")
+	}
+	if a.CallCards != nil && a.CallCards.Legal != nil {
+		t.Fatal("checkout-only wired a call-card consent source")
+	}
+	if a.Calls != nil && a.Calls.Consent != nil {
+		t.Fatal("checkout-only wired a call-service consent source")
 	}
 
 	live := liveCatalogueConfig()
@@ -406,7 +427,132 @@ func TestStage7FTemporaryScopeSetsNoCallWorkersAndNeedsPreCallNoticeForLive(t *t
 		_ = liveApp.Close(ctx)
 		_ = liveApp.CloseStorage()
 	})
-	if liveApp.PublicSite == nil || !liveApp.TemporaryCheckoutOnly {
+	if liveApp.PublicSite == nil || !liveApp.CheckoutOnly {
 		t.Fatal("live temporary checkout was not marked temporary")
+	}
+}
+
+func TestStage7FArrangeScopeWiresConsentAndWrappedMarketWithoutWorkers(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cfg := firebaseAppConfig(t)
+	cfg.Environment = "production"
+	cfg.HTTP.PublicURL = "https://example.test"
+	cfg.Launch.AuthorizationFile = writeArrangeLaunchAuthorization(t, true)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New arrange scope: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.Close(ctx)
+		_ = a.CloseStorage()
+	})
+	if a.CheckoutOnly || !a.ArrangeCalls {
+		t.Fatalf("arrange scope flags: checkoutOnly=%v arrangeCalls=%v", a.CheckoutOnly, a.ArrangeCalls)
+	}
+	if a.CallsRunner != nil || a.CallsAgent != nil || a.Transcript != nil {
+		t.Fatalf("arrange scope built call workers: runner=%v agent=%v transcript=%v",
+			a.CallsRunner, a.CallsAgent, a.Transcript)
+	}
+	if a.CallConsent == nil || a.CallConsent != a.PublicSite {
+		t.Fatal("arrange scope did not wire the public site as call consent")
+	}
+	if a.CallCards == nil || a.CallCards.Legal != a.CallConsent {
+		t.Fatal("arrange scope did not give the call-card service its consent source")
+	}
+	if a.Calls == nil || a.Calls.Consent != a.CallConsent {
+		t.Fatal("arrange scope did not keep the consent source on the call service")
+	}
+
+	// The arrange composition uses the wrapped source, while the embedded seed stays
+	// disabled when read directly.
+	snapshot, err := a.Catalogue.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	arranged := false
+	for _, market := range snapshot.Markets {
+		if market.ID != "at-vienna" {
+			continue
+		}
+		arranged = market.Enabled && market.Gates.DirectoryVerified && market.Gates.CallLanguagesVerified
+		if market.Gates.All() {
+			t.Fatal("arrange market claimed every gate")
+		}
+	}
+	if !arranged {
+		t.Fatal("arrange composition does not use the wrapped at-vienna market")
+	}
+	seed, err := catalogueembedded.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSnapshot, err := seed.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, market := range seedSnapshot.Markets {
+		if market.ID == "at-vienna" && (market.Enabled || market.Gates.DirectoryVerified) {
+			t.Fatal("arrange wrapping mutated the embedded seed")
+		}
+	}
+}
+
+func TestStage7FArrangeScopeRefusesActiveCallComposition(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cases := map[string]func(*config.Config){
+		"calls": func(cfg *config.Config) {
+			cfg.Calls.Enabled = true
+			cfg.Transcript.Enabled = true
+			cfg.Transcript.Retention = time.Hour
+		},
+		"scheduler": func(cfg *config.Config) { cfg.Scheduler.Enabled = true },
+		"telephony": func(cfg *config.Config) { cfg.Telephony.Provider = "twilio" },
+		"speech":    func(cfg *config.Config) { cfg.STT.Provider = "giggy" },
+		"dialogue":  func(cfg *config.Config) { cfg.Dialogue.Provider = "deepseek" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := firebaseAppConfig(t)
+			cfg.Environment = "production"
+			cfg.HTTP.PublicURL = "https://example.test"
+			cfg.Launch.AuthorizationFile = writeArrangeLaunchAuthorization(t, true)
+			mutate(&cfg)
+			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "temporary checkout launch refuses") {
+				t.Fatalf("arrange composition accepted %s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestStage7FArrangeScopeAdmitsExplicitPhoneMethodInProduction(t *testing.T) {
+	withSyntheticTemporaryPublication(t)
+	stubIdentityBuilder(t)
+	cfg := firebaseAppConfig(t)
+	cfg.Environment = "production"
+	cfg.HTTP.PublicURL = "https://example.test"
+	cfg.Auth.Methods = []string{"password", "phone", "google"}
+	cfg.Launch.AuthorizationFile = writeArrangeLaunchAuthorization(t, true)
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatalf("production arrange composition with explicit phone method rejected: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = a.Close(ctx)
+		_ = a.CloseStorage()
+	})
+
+	rejected := firebaseAppConfig(t)
+	rejected.Environment = "production"
+	rejected.HTTP.PublicURL = "https://example.test"
+	rejected.Auth.Methods = []string{"password", "apple"}
+	rejected.Launch.AuthorizationFile = writeArrangeLaunchAuthorization(t, true)
+	if _, err := New(rejected); err == nil || !strings.Contains(err.Error(), "production only admits") {
+		t.Fatalf("production arrange composition accepted apple: %v", err)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	coreauth "github.com/artemidius/insteadly/internal/core/auth"
 	"github.com/artemidius/insteadly/internal/core/callcard"
 	"github.com/artemidius/insteadly/internal/core/calls"
+	"github.com/artemidius/insteadly/internal/core/catalogue"
 	"github.com/artemidius/insteadly/internal/core/config"
 	corecredits "github.com/artemidius/insteadly/internal/core/credits"
 	"github.com/artemidius/insteadly/internal/core/dataprivacy"
@@ -147,10 +148,14 @@ type App struct {
 	// PublicSite is the server-rendered public site (nil for hand-built test Apps).
 	PublicSite *publicsite.Site
 
-	// TemporaryCheckoutOnly is true only after the production launch authorization
-	// succeeds. It unmounts the call/directory/intake surfaces and keeps the scoped
-	// checkout path while the market gates stay false.
-	TemporaryCheckoutOnly bool
+	// CheckoutOnly is true only after a valid production launch authorization names the
+	// temporary-checkout-only scope. It unmounts every call/directory/intake surface and
+	// keeps the scoped checkout path while the market gates stay false. ArrangeCalls is
+	// the arrange-calls scope: it keeps the same publication surface, mounts the
+	// arrangement subset and refuses dialing. Neither is set without a valid
+	// production launch authorization.
+	CheckoutOnly bool
+	ArrangeCalls bool
 
 	// notifyWorker turns terminal outcomes into outbound notifications. It is nil when
 	// notifications are off (the default). Start/Close own its lifecycle.
@@ -181,12 +186,13 @@ func New(cfg config.Config) (*App, error) {
 	}
 	if cfg.Environment == "production" {
 		for _, method := range cfg.Auth.Methods {
-			if method != "password" && method != "google" {
-				return nil, fmt.Errorf("auth: production only admits live-verified password and google methods")
+			if method != "password" && method != "phone" && method != "google" {
+				return nil, fmt.Errorf("auth: production only admits live-verified password, phone and google methods")
 			}
 		}
 	}
 	var launchAuthorization *launch.Authorization
+	checkoutOnly, arrangeCalls := false, false
 	if cfg.Environment == "production" && strings.TrimSpace(cfg.Launch.AuthorizationFile) != "" {
 		auth, err := launch.LoadAuthorization(cfg.Launch.AuthorizationFile)
 		if err != nil {
@@ -195,6 +201,8 @@ func New(cfg config.Config) (*App, error) {
 		if err := validateTemporaryLaunchComposition(cfg); err != nil {
 			return nil, err
 		}
+		checkoutOnly = auth.CheckoutOnly()
+		arrangeCalls = auth.ArrangeCalls()
 		launchAuthorization = &auth
 	}
 	catalogueMode, err := validateCatalogueComposition(cfg)
@@ -294,11 +302,17 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("catalogue: %w", err)
 	}
+	// The arrange scope opens only at-vienna with the minimum gates the directory and
+	// call-card flow needs. The overlay wraps the configured source (shipping or live),
+	// so the live Price/tax facts survive.
+	if arrangeCalls {
+		catalogueSource = catalogue.WithArrangeMarket(catalogueSource)
+	}
 	publicSite, err := publicsite.New(cfg.PublicSite, catalogueSource, publicsite.Options{
 		CheckoutEnabled:   packMode == "test" || packMode == "live",
 		Live:              packMode == "live",
 		TaxDisplay:        cfg.CallPacks.TaxDisplay,
-		TemporaryCheckout: launchAuthorization != nil,
+		TemporaryCheckout: checkoutOnly || arrangeCalls,
 		PreCallNotice:     cfg.CallPacks.PreCallNotice,
 	})
 	if err != nil {
@@ -308,7 +322,7 @@ func New(cfg config.Config) (*App, error) {
 	// Firebase branch: another auth composition cannot bypass it. Development
 	// content stays provisional and keeps its explicit legal-unavailable states.
 	if cfg.Environment == "production" {
-		if launchAuthorization != nil {
+		if checkoutOnly || arrangeCalls {
 			if err := applyTemporaryPublication(publicSite, launchAuthorization); err != nil {
 				return nil, err
 			}
@@ -408,7 +422,7 @@ func New(cfg config.Config) (*App, error) {
 			return nil, fmt.Errorf("withdrawals: %w", err)
 		}
 		withdrawalGate = gate
-	} else if launchAuthorization != nil && launchAuthorization.Withdrawal != nil &&
+	} else if (checkoutOnly || arrangeCalls) && launchAuthorization.Withdrawal != nil &&
 		launchAuthorization.Withdrawal.Covered != nil && *launchAuthorization.Withdrawal.Covered {
 		coverage := launchAuthorization.Withdrawal
 		status := withdrawalPolicyStatus(publicSite, publicSite.DefaultLocaleCode())
@@ -432,7 +446,7 @@ func New(cfg config.Config) (*App, error) {
 		}
 		return nil, fmt.Errorf("call_packs mode live requires an approved withdrawal gate")
 	}
-	if launchAuthorization != nil && packMode == "live" && strings.TrimSpace(cfg.CallPacks.PreCallNotice) == "" {
+	if (checkoutOnly || arrangeCalls) && packMode == "live" && strings.TrimSpace(cfg.CallPacks.PreCallNotice) == "" {
 		if storageCloser != nil {
 			_ = storageCloser.Close()
 		}
@@ -449,9 +463,13 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	directoryService := &directory.Service{Reader: directoryStore, Catalogue: catalogueSource}
-	// The shipping call-consent scope is deliberately absent in the shipping composition;
-	// a test fixture supplies its own fixture consent versions.
+	// The arrange scope wires the published call-consent source so call-card requirements
+	// and confirmation work. Checkout-only and the shipping composition keep it nil and
+	// fail closed.
 	var callConsent ports.CallConsentSource
+	if arrangeCalls {
+		callConsent = publicSite
+	}
 	callCardService := &callcard.Service{
 		Store:           callCardStore,
 		Directory:       directoryService,
@@ -475,7 +493,7 @@ func New(cfg config.Config) (*App, error) {
 		Store: creditStore, Catalogue: catalogueSource, Requests: callCardStore,
 		Mode: domain.PaymentMode(packMode), TaxDisplay: cfg.CallPacks.TaxDisplay,
 		Withdrawals:       withdrawalGate,
-		TemporaryCheckout: launchAuthorization != nil,
+		TemporaryCheckout: checkoutOnly || arrangeCalls,
 		PreCallNotice:     cfg.CallPacks.PreCallNotice,
 	}
 	if privacyStore != nil {
@@ -818,43 +836,44 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	application := &App{
-		Config:                cfg,
-		Storage:               storage,
-		Telephony:             telephony,
-		STT:                   stt,
-		TTS:                   tts,
-		Dialogue:              dialogue,
-		Payments:              payments,
-		Auth:                  authService,
-		Identity:              firebaseAuth,
-		Legal:                 publicSite,
-		Notify:                notifier,
-		Log:                   log,
-		Agent:                 ag,
-		Runner:                run,
-		Scheduler:             sched,
-		Calls:                 callsService,
-		CallsAgent:            callsAgent,
-		CallsRunner:           callsRunner,
-		Transcript:            transcriptService,
-		Notifications:         notificationsService,
-		Support:               supportService,
-		DataPrivacy:           dataPrivacy,
-		Metrics:               metricsRegistry,
-		readiness:             storeReadiness,
-		Events:                hub,
-		Webhooks:              webhooks,
-		Catalogue:             catalogueSource,
-		Directory:             directoryService,
-		CallCards:             callCardService,
-		Assistant:             assistantService,
-		CallConsent:           callConsent,
-		Credits:               creditsService,
-		PackPayments:          packPayments,
-		PublicSite:            publicSite,
-		notifyWorker:          notifyWorker,
-		storageCloser:         storageCloser,
-		TemporaryCheckoutOnly: launchAuthorization != nil,
+		Config:        cfg,
+		Storage:       storage,
+		Telephony:     telephony,
+		STT:           stt,
+		TTS:           tts,
+		Dialogue:      dialogue,
+		Payments:      payments,
+		Auth:          authService,
+		Identity:      firebaseAuth,
+		Legal:         publicSite,
+		Notify:        notifier,
+		Log:           log,
+		Agent:         ag,
+		Runner:        run,
+		Scheduler:     sched,
+		Calls:         callsService,
+		CallsAgent:    callsAgent,
+		CallsRunner:   callsRunner,
+		Transcript:    transcriptService,
+		Notifications: notificationsService,
+		Support:       supportService,
+		DataPrivacy:   dataPrivacy,
+		Metrics:       metricsRegistry,
+		readiness:     storeReadiness,
+		Events:        hub,
+		Webhooks:      webhooks,
+		Catalogue:     catalogueSource,
+		Directory:     directoryService,
+		CallCards:     callCardService,
+		Assistant:     assistantService,
+		CallConsent:   callConsent,
+		Credits:       creditsService,
+		PackPayments:  packPayments,
+		PublicSite:    publicSite,
+		notifyWorker:  notifyWorker,
+		storageCloser: storageCloser,
+		CheckoutOnly:  checkoutOnly,
+		ArrangeCalls:  arrangeCalls,
 	}
 	return application, nil
 }
@@ -1138,10 +1157,10 @@ func normaliseCallPackMode(mode string) string {
 	return mode
 }
 
-// validateTemporaryLaunchComposition is the server-side shutdown for the Stage 7F
-// temporary checkout-only scope. Calls, the scheduler, transcript capture, call
-// providers and the intake/translator providers must be off before the scoped checkout
-// path may start. There is no config flag that can bypass this check.
+// validateTemporaryLaunchComposition is the server-side shutdown for both temporary
+// launch scopes (checkout-only and arrange-calls). Calls, the scheduler, transcript
+// capture, call providers and the intake/translator providers must be off before either
+// restricted path may start. There is no config flag that can bypass this check.
 func validateTemporaryLaunchComposition(cfg config.Config) error {
 	if cfg.Calls.Enabled {
 		return fmt.Errorf("temporary checkout launch refuses calls.enabled")
