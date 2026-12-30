@@ -207,6 +207,23 @@ go test ./internal/doctors/... ./cmd/insteadly-doctors-import
 go vet ./internal/doctors/... ./cmd/insteadly-doctors-import
 ```
 
+## Promote to directory batch
+
+Build a strict `DirectoryBatch` JSON from the landed rows, then import it with the
+existing reviewed importer. Build never calls import and never writes directory tables.
+
+```bash
+go run ./cmd/insteadly-directory-build -output /tmp/dir-batch.json
+go run ./cmd/insteadly-directory-import \
+  -file /tmp/dir-batch.json \
+  -operator <you> -source-name <name> -source-url <url> -source-license <licence>
+```
+
+`insteadly-directory-build` reads `DOCTORS_POSTGRES_DSN` (then `INSTEADLY_POSTGRES_DSN`),
+promotes the `vienna_arzttogd` source by default, and skips incomplete rows. Use
+`-dry-run` to validate without writing, and `-hours-json` / `-languages` to override the
+explicit defaults.
+
 ## Production gates before using this data for calls
 
 1. Confirm reuse licences and provenance for every source; replace `unspecified` with an

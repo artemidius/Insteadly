@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/artemidius/insteadly/internal/doctors"
@@ -233,6 +234,116 @@ func (s *Store) Counts(ctx context.Context) (doctors.Counts, error) {
 	result.UnverifiedFacilities = int(unverifiedFacilities)
 	result.UnverifiedDoctors = int(unverifiedDoctors)
 	return result, nil
+}
+
+// LatestImportRun returns the most recent import run for a source, or a clear
+// error when none exists.
+func (s *Store) LatestImportRun(ctx context.Context, sourceKey string) (doctors.ImportRun, error) {
+	var run doctors.ImportRun
+	err := s.pool.QueryRow(ctx, `SELECT
+		id, source_key, source_name, source_url, source_license, file_sha256,
+		source_row_count, facility_count, doctor_count, started_at, completed_at
+		FROM doctors_data.import_runs
+		WHERE source_key = $1
+		ORDER BY completed_at DESC, id DESC
+		LIMIT 1`, sourceKey).
+		Scan(&run.ID, &run.SourceKey, &run.SourceName, &run.SourceURL, &run.SourceLicense,
+			&run.FileSHA256, &run.SourceRowCount, &run.FacilityCount, &run.DoctorCount,
+			&run.StartedAt, &run.CompletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return doctors.ImportRun{}, fmt.Errorf("doctors postgres: no import run for source %q", sourceKey)
+	}
+	if err != nil {
+		return doctors.ImportRun{}, fmt.Errorf("doctors postgres: latest import run: %w", err)
+	}
+	return run, nil
+}
+
+// ListFacilities returns all facility rows for a source, unmarshalling the
+// JSONB columns the same way ImportBatch stored them.
+func (s *Store) ListFacilities(ctx context.Context, sourceKey string) ([]doctors.Facility, error) {
+	rows, err := s.pool.Query(ctx, `SELECT
+		source_key, source_record_id, record_type, country_code, region, name,
+		phone, website, address, specialties, payload, source_geometry,
+		verification_status, is_synthetic
+		FROM doctors_data.facilities
+		WHERE source_key = $1
+		ORDER BY source_record_id`, sourceKey)
+	if err != nil {
+		return nil, fmt.Errorf("doctors postgres: list facilities: %w", err)
+	}
+	defer rows.Close()
+	var facilities []doctors.Facility
+	for rows.Next() {
+		var f doctors.Facility
+		var addressJSON, specialtiesJSON, payloadJSON []byte
+		var sourceGeometry *string
+		if err := rows.Scan(&f.SourceKey, &f.SourceRecordID, &f.RecordType, &f.CountryCode,
+			&f.Region, &f.Name, &f.Phone, &f.Website, &addressJSON, &specialtiesJSON,
+			&payloadJSON, &sourceGeometry, &f.VerificationStatus, &f.IsSynthetic); err != nil {
+			return nil, fmt.Errorf("doctors postgres: scan facility: %w", err)
+		}
+		if err := json.Unmarshal(addressJSON, &f.Address); err != nil {
+			return nil, fmt.Errorf("doctors postgres: unmarshal facility address: %w", err)
+		}
+		if err := json.Unmarshal(specialtiesJSON, &f.Specialties); err != nil {
+			return nil, fmt.Errorf("doctors postgres: unmarshal facility specialties: %w", err)
+		}
+		if err := json.Unmarshal(payloadJSON, &f.Payload); err != nil {
+			return nil, fmt.Errorf("doctors postgres: unmarshal facility payload: %w", err)
+		}
+		if sourceGeometry != nil {
+			f.SourceGeometry = *sourceGeometry
+		}
+		facilities = append(facilities, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("doctors postgres: list facilities: %w", err)
+	}
+	return facilities, nil
+}
+
+// ListDoctors returns all doctor rows for a source, unmarshalling the JSONB
+// columns the same way ImportBatch stored them.
+func (s *Store) ListDoctors(ctx context.Context, sourceKey string) ([]doctors.Doctor, error) {
+	rows, err := s.pool.Query(ctx, `SELECT
+		source_key, source_record_id, facility_id, display_name, specialty, phone,
+		website, address, payload, source_geometry, verification_status, is_synthetic
+		FROM doctors_data.doctor_profiles
+		WHERE source_key = $1
+		ORDER BY source_record_id`, sourceKey)
+	if err != nil {
+		return nil, fmt.Errorf("doctors postgres: list doctors: %w", err)
+	}
+	defer rows.Close()
+	var doctorRows []doctors.Doctor
+	for rows.Next() {
+		var d doctors.Doctor
+		var addressJSON, payloadJSON []byte
+		var facilityID, sourceGeometry *string
+		if err := rows.Scan(&d.SourceKey, &d.SourceRecordID, &facilityID, &d.DisplayName,
+			&d.Specialty, &d.Phone, &d.Website, &addressJSON, &payloadJSON, &sourceGeometry,
+			&d.VerificationStatus, &d.IsSynthetic); err != nil {
+			return nil, fmt.Errorf("doctors postgres: scan doctor: %w", err)
+		}
+		if err := json.Unmarshal(addressJSON, &d.Address); err != nil {
+			return nil, fmt.Errorf("doctors postgres: unmarshal doctor address: %w", err)
+		}
+		if err := json.Unmarshal(payloadJSON, &d.Payload); err != nil {
+			return nil, fmt.Errorf("doctors postgres: unmarshal doctor payload: %w", err)
+		}
+		if facilityID != nil {
+			d.FacilityID = *facilityID
+		}
+		if sourceGeometry != nil {
+			d.SourceGeometry = *sourceGeometry
+		}
+		doctorRows = append(doctorRows, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("doctors postgres: list doctors: %w", err)
+	}
+	return doctorRows, nil
 }
 
 func nullableString(value string) any {
