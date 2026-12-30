@@ -17,7 +17,7 @@ func TestStage7FTemporaryScopeShutsDownCallAndDirectorySurfaces(t *testing.T) {
 	h := newStage3A(t, nil)
 	const uid = "uid-temporary-scope"
 	cookie := signInStage3A(t, h, uid, "temporary-scope@example.test", "+99900000000")
-	h.app.TemporaryCheckoutOnly = true
+	h.app.CheckoutOnly = true
 	ts := httptest.NewServer(New(h.cfg, h.app, "test").Handler)
 	t.Cleanup(ts.Close)
 
@@ -121,7 +121,7 @@ func TestStage7FTemporaryCheckoutWorksWithoutPhoneAndKeepsMarketUnavailable(t *t
 			TaxDisplay: "Approved synthetic tax display", PreCallNotice: "Synthetic owner-approved pre-call notice",
 		}
 	}, source)
-	h.app.TemporaryCheckoutOnly = true
+	h.app.CheckoutOnly = true
 	h.credits.TemporaryCheckout = true
 	h.credits.PreCallNotice = "Synthetic owner-approved pre-call notice"
 	ts := httptest.NewServer(New(h.cfg, h.app, "test").Handler)

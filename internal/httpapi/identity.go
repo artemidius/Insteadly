@@ -53,6 +53,7 @@ type clientOperationsConfig struct {
 	AccountDeletion bool `json:"account_deletion"`
 	SupportIntake   bool `json:"support_intake"`
 	// CallsAvailable is false only while the temporary checkout-only scope is active.
+	// The arrange-calls scope keeps it true so the search/cards/requests surfaces mount.
 	// The server remains the security boundary; this hides dead navigation/actions.
 	CallsAvailable bool `json:"calls_available"`
 	// TemporaryCheckoutOnly reports the scoped at-vienna checkout-only launch so the
@@ -137,8 +138,8 @@ func (a *API) clientConfig(w http.ResponseWriter, r *http.Request) {
 			AccountExport:         a.app.DataPrivacy != nil && a.app.Identity != nil,
 			AccountDeletion:       a.app.Identity != nil,
 			SupportIntake:         a.app.Support != nil,
-			CallsAvailable:        !a.app.TemporaryCheckoutOnly,
-			TemporaryCheckoutOnly: a.app.TemporaryCheckoutOnly,
+			CallsAvailable:        !a.checkoutOnly(),
+			TemporaryCheckoutOnly: a.checkoutOnly(),
 			PreCallNotice:         cfg.CallPacks.PreCallNotice,
 		}
 	}

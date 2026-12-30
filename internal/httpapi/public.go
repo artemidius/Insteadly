@@ -105,7 +105,7 @@ func (a *API) publicMarkets(w http.ResponseWriter, r *http.Request) {
 			languages = []string{}
 		}
 		checkoutAvailable := false
-		if a.app != nil && a.app.TemporaryCheckoutOnly && market.ID == catalogue.TemporaryCheckoutMarketID {
+		if (a.checkoutOnly() || a.arrangeCalls()) && market.ID == catalogue.TemporaryCheckoutMarketID {
 			if _, packs, err := a.catalogue.ActiveTemporaryCheckoutPacks(r.Context(), market.ID, a.now()); err == nil && len(packs) == 3 {
 				checkoutAvailable = true
 			}

@@ -130,7 +130,8 @@ function requestFixture(overrides: Partial<CallRequest> = {}): CallRequest {
   }
 }
 
-function installFetch(request: CallRequest, onCancel: (body: string) => Response) {
+function installFetch(request: CallRequest | CallRequest[], onCancel: (body: string) => Response) {
+  const requests = Array.isArray(request) ? request : [request]
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url.endsWith('/api/v1/public/client-config')) {
@@ -152,7 +153,7 @@ function installFetch(request: CallRequest, onCancel: (body: string) => Response
         user: { id: 'u1', email: 'u@example.test', email_verified: true, phone_verified: true, created_at: '2026-12-18T09:00:00Z' },
       })
     }
-    if (url.endsWith('/api/v1/call-requests')) return json([request])
+    if (url.endsWith('/api/v1/call-requests')) return json(requests)
     if (url.endsWith('/api/v1/call-requests/r1/cancel')) return onCancel(String(init?.body ?? ''))
     if (url.endsWith('/api/v1/call-requests/r1/transcript')) {
       return json({
@@ -165,7 +166,7 @@ function installFetch(request: CallRequest, onCancel: (body: string) => Response
         next_seq: 0,
       })
     }
-    if (url.endsWith('/api/v1/call-requests/r1')) return json(request)
+    if (url.endsWith('/api/v1/call-requests/r1')) return json(requests[0])
     return json({ error: { code: 'not_found', message: 'missing' } }, 404)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -260,6 +261,57 @@ describe('request pages', () => {
     expect(screen.getByText('Dr Synthetic')).toBeInTheDocument()
     expect(screen.getByText('CONF-1')).toBeInTheDocument()
     expect(screen.getByText('Call history')).toBeInTheDocument()
+  })
+
+  it('shows only the active request tab and switches to each group', async () => {
+    const upcoming = requestFixture({ id: 'r-upcoming', status: 'confirmed', outcome: null, appointment: null, calls: [], market_id: 'm-upcoming' })
+    const done = requestFixture({ id: 'r-done', status: 'completed', outcome: { kind: 'booked' }, market_id: 'm-done' })
+    const failed = requestFixture({
+      id: 'r-failed',
+      status: 'completed',
+      outcome: { kind: 'callback_needed' },
+      appointment: null,
+      calls: [],
+      market_id: 'm-failed',
+    })
+    const canceled = requestFixture({
+      id: 'r-canceled',
+      status: 'cancelled',
+      outcome: null,
+      appointment: null,
+      calls: [],
+      market_id: 'm-canceled',
+    })
+    installFetch([upcoming, done, failed, canceled], () => json(upcoming))
+    renderAt('/app/requests', <RequestsPage />)
+
+    expect(await screen.findByText('m-upcoming')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Upcoming' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('m-done')).not.toBeInTheDocument()
+    expect(screen.queryByText('m-failed')).not.toBeInTheDocument()
+    expect(screen.queryByText('m-canceled')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Done' }))
+    expect(screen.getByText('m-done')).toBeInTheDocument()
+    expect(screen.queryByText('m-upcoming')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Done' })).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Failed' }))
+    expect(screen.getByText('m-failed')).toBeInTheDocument()
+    expect(screen.queryByText('m-done')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Canceled' }))
+    expect(screen.getByText('m-canceled')).toBeInTheDocument()
+    expect(screen.queryByText('m-failed')).not.toBeInTheDocument()
+  })
+
+  it('shows an empty-group message when the active tab has no requests', async () => {
+    const upcoming = requestFixture({ id: 'r1', status: 'confirmed', outcome: null, appointment: null, calls: [] })
+    installFetch([upcoming], () => json(upcoming))
+    renderAt('/app/requests', <RequestsPage />)
+    await screen.findByText('Upcoming')
+    fireEvent.click(screen.getByRole('tab', { name: 'Done' }))
+    expect(await screen.findByText('No call requests in this group.')).toBeInTheDocument()
   })
 
   it('shows a completed 409 as a refresh, not a fake cancellation', async () => {

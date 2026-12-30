@@ -36,16 +36,26 @@ func TestLaunchAuthorizationConfigIsProductionOnly(t *testing.T) {
 }
 
 func TestProductionAuthMethodsAdmitOnlyPasswordAndGoogle(t *testing.T) {
-	for _, method := range []string{"password", "google", "password,google"} {
+	for _, method := range []string{"password", "phone", "google", "password,phone", "phone,google", "password,phone,google"} {
 		env := replaceEnv(productionFirebaseEnv(), "INSTEADLY_AUTH_METHODS="+method)
 		if _, err := load("", env); err != nil {
 			t.Errorf("production method %q rejected: %v", method, err)
 		}
 	}
-	for _, method := range []string{"phone", "apple", "password,phone", "google,apple"} {
+	for _, method := range []string{"apple", "password,apple", "google,apple"} {
 		env := replaceEnv(productionFirebaseEnv(), "INSTEADLY_AUTH_METHODS="+method)
 		if _, err := load("", env); err == nil {
 			t.Errorf("production method %q accepted", method)
+		}
+	}
+	// Phone is explicit: the default production list does not gain it.
+	cfg, err := load("", productionFirebaseEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range cfg.Auth.Methods {
+		if method == "phone" {
+			t.Fatal("production config added phone without being listed")
 		}
 	}
 }

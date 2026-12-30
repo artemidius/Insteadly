@@ -1004,8 +1004,8 @@ func (c Config) validateAuth() error {
 	}
 	if environment == "production" {
 		for method := range seen {
-			if method != "password" && method != "google" {
-				return fmt.Errorf("config: auth.methods: production only admits live-verified password and google, not %q", method)
+			if method != "password" && method != "phone" && method != "google" {
+				return fmt.Errorf("config: auth.methods: production only admits live-verified password, phone and google, not %q", method)
 			}
 		}
 	}

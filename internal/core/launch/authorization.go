@@ -19,8 +19,11 @@ const (
 	SchemaVersion = "launch-authorization-v1"
 	// EnvironmentProduction is the only environment a launch authorization can cover.
 	EnvironmentProduction = "production"
-	// ScopeTemporaryCheckoutOnly is the only authorized temporary launch scope.
+	// ScopeTemporaryCheckoutOnly is the authorized temporary checkout launch scope.
 	ScopeTemporaryCheckoutOnly = "temporary-checkout-only"
+	// ScopeArrangeCalls is the authorized arrange-calls launch scope. It keeps the
+	// temporary checkout/legal publication surface and adds the arrangement flow.
+	ScopeArrangeCalls = "arrange-calls"
 	// SupportedWithdrawalCalculationVersion is the one deterministic withdrawal
 	// calculation the temporary gate may use. It is shared with the final gate.
 	SupportedWithdrawalCalculationVersion = "pro-rata-floor-v1"
@@ -216,8 +219,10 @@ func (a Authorization) Validate() error {
 	if a.Environment != EnvironmentProduction {
 		return fmt.Errorf("launch authorization: environment must be %q", EnvironmentProduction)
 	}
-	if a.Scope != ScopeTemporaryCheckoutOnly {
-		return fmt.Errorf("launch authorization: scope must be %q", ScopeTemporaryCheckoutOnly)
+	switch a.Scope {
+	case ScopeTemporaryCheckoutOnly, ScopeArrangeCalls:
+	default:
+		return fmt.Errorf("launch authorization: scope must be one of %q or %q", ScopeTemporaryCheckoutOnly, ScopeArrangeCalls)
 	}
 	if strings.TrimSpace(a.Owner) == "" {
 		return errors.New("launch authorization: owner is required")
@@ -463,6 +468,16 @@ func requireExactSet(name string, got, want []string) error {
 		}
 	}
 	return nil
+}
+
+// CheckoutOnly reports the temporary checkout-only scope.
+func (a Authorization) CheckoutOnly() bool {
+	return a.Scope == ScopeTemporaryCheckoutOnly
+}
+
+// ArrangeCalls reports the arrange-calls scope.
+func (a Authorization) ArrangeCalls() bool {
+	return a.Scope == ScopeArrangeCalls
 }
 
 // FindPage returns the authorized page for a locale and ID.
